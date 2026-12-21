@@ -5,7 +5,7 @@ import type { Implement, Services } from '../app.ts';
 
 const OK = { ok: true as const };
 
-export function registerAuthRoutes(implement: Implement, { accounts, audit, artwork, blocklist, passkeys, mail }: Services) {
+export function registerAuthRoutes(implement: Implement, { accounts, audit, artwork, blocklist, passkeys, mail, pairing }: Services) {
   implement(routes.login, async ({ body, req }) => {
     try {
       return await accounts.login({ ...body, address: req.from });
@@ -63,6 +63,21 @@ export function registerAuthRoutes(implement: Implement, { accounts, audit, artw
   });
 
   implement(routes.signInMethods, () => ({ password: true, passkeys: passkeys.enabled, mail: mail.enabled }));
+
+  implement(routes.startPairing, ({ user }) => pairing.start(user.id));
+  implement(routes.finishPairing, ({ body, req }) => {
+    try {
+      const signedIn = pairing.finish(body.code, body.device, body.kind);
+      audit.record({ event: 'login.paired', actor: signedIn.user, target: signedIn.user.name, address: req.from, details: { device: body.device } });
+      return signedIn;
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 401) {
+        audit.record({ event: 'login.failed', target: 'pairing code', address: req.from });
+        if (blocklist.failed(req.from, 'pairing code')) audit.record({ event: 'address.blocked', target: req.from, address: req.from });
+      }
+      throw err;
+    }
+  });
 
   /** A wrong mailed code is a failed sign-in like a wrong password is. */
   const counted = async <T>(req: { from: string }, who: string, run: () => T | Promise<T>): Promise<T> => {

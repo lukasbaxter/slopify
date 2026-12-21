@@ -3,6 +3,7 @@
 import path from 'node:path';
 import { Accounts } from './auth/accounts.ts';
 import { Passkeys } from './auth/passkeys.ts';
+import { Pairing } from './auth/pairing.ts';
 import { Mail } from './mail/mail.ts';
 import { sendMail, type SendMail } from './mail/smtp.ts';
 import { Audit } from './auth/audit.ts';
@@ -118,6 +119,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     log,
     accounts,
     passkeys: new Passkeys(db, config, accounts, now),
+    pairing: new Pairing(accounts, now),
     mail: new Mail({ db, config, accounts, now, send: options.sendMail ?? sendMail, log }),
     library,
     likes,

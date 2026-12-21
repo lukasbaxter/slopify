@@ -78,6 +78,8 @@ version is on `main`.
   like its name does; a forgotten password is replaced with a mailed code;
   a mailed code signs in. Without a mail server, `slopify reset-password`
   is the way back in.
+- Pairing: a signed-in device shows a code, another (a TV, a friend's
+  laptop) signs in by typing it.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.

@@ -176,6 +176,17 @@ export const authRoutes = {
       mail: z.boolean().describe('The server sends mail: a forgotten password can be replaced by a mailed code, and a mailed code signs in'),
     }),
   }),
+  startPairing: route({
+    id: 'startPairing', method: 'POST', path: '/auth/pair', access: 'user',
+    summary: 'A code that signs another device in to this account: show it here, type it there. Works once, for five minutes.',
+    response: z.object({ code: z.string(), expiresAt: Timestamp }),
+  }),
+  finishPairing: route({
+    id: 'finishPairing', method: 'POST', path: '/auth/pair/finish', access: 'public',
+    summary: 'Sign in with a code another device of the account is showing',
+    body: z.object({ code: z.string().trim().min(10).max(16), device: z.string().max(80).default(''), kind: SignInKind.default('phone') }),
+    response: SignedIn,
+  }),
   forgotPassword: route({
     id: 'forgotPassword', method: 'POST', path: '/auth/password/forgot', access: 'public',
     summary:

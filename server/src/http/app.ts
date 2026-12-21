@@ -30,17 +30,20 @@ import type { Tickets } from '../playback/tickets.ts';
 import type { Transcoder } from '../playback/transcoder.ts';
 import { registerLibraryRoutes } from './routes/library.ts';
 import { registerLyricsRoutes } from './routes/lyrics.ts';
+import type { Mixer } from '../reco/mixer.ts';
 import type { Sessions } from '../session/sessions.ts';
 import type { Scheduler } from '../tasks/scheduler.ts';
 import type { Likes } from '../user/likes.ts';
 import type { Playlists } from '../user/playlists.ts';
 import type { Plays } from '../user/plays.ts';
+import type { Hidden } from '../user/hidden.ts';
 import type { Prefs } from '../user/prefs.ts';
 import type { Scrobbling } from '../user/scrobbling.ts';
 import type { YourLibrary } from '../user/yourlibrary.ts';
 import { registerYourLibraryRoutes } from './routes/yourlibrary.ts';
 import { registerListeningRoutes } from './routes/listening.ts';
 import { registerPlaybackRoutes } from './routes/playback.ts';
+import { registerRecoRoutes } from './routes/reco.ts';
 import { registerScrobblingRoutes } from './routes/scrobbling.ts';
 import { registerSessionRoutes } from './routes/session.ts';
 import { registerTaskRoutes } from './routes/tasks.ts';
@@ -72,6 +75,8 @@ export interface Services {
   yourLibrary: YourLibrary;
   scheduler: Scheduler;
   sessions: Sessions;
+  mixer: Mixer;
+  hidden: Hidden;
   scrobbling: Scrobbling;
   events: Events;
   /** For things that happen outside a request, e.g. a scan. */
@@ -244,6 +249,7 @@ export async function buildApp(services: Services) {
   registerLyricsRoutes(implement, services);
   registerSessionRoutes(implement, services);
   registerScrobblingRoutes(implement, services);
+  registerRecoRoutes(implement, services);
   await registerSessionSocket(app, services);
 
   // The server must do everything the contract promises.

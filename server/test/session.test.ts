@@ -7,7 +7,7 @@ const laptop = { id: 'web-1', name: 'Laptop', kind: 'web', canPlay: true };
 const remote = { id: 'remote-1', name: 'Remote', kind: 'service', canPlay: false };
 
 /** A server with one album of five songs (a b c d e, three minutes each), and a playlist of e, a. */
-async function setup(options: { random?: () => number } = {}) {
+async function setup(options: { random?: () => number; autoplay?: boolean } = {}) {
   const s = await testServer({}, options);
   for (const [i, title] of ['a', 'b', 'c', 'd', 'e'].entries()) {
     s.music.add(`Band/LP/0${i + 1} ${title}.mp3`, { artists: ['Band'], albumArtist: 'Band', album: 'LP', title, trackNo: i + 1 });
@@ -34,6 +34,8 @@ async function setup(options: { random?: () => number } = {}) {
   const here = (device: typeof phone) => report(device, null, 0, false);
   /** The session as text: the current song, then what is coming. */
   const show = (session: any) => `[${session.current?.track.title ?? ''}] ${session.upNext.map((e: any) => e.track.title).join(' ')}`.trim();
+  // These tests are about the queue as the listener made it; what the server adds by itself has its own tests.
+  if (!options.autoplay) await ok('PATCH', '/prefs', { autoplay: false });
   const playAlbum = (extra: object = {}, from = phone) => ok('POST', '/session/play', { source: { kind: 'album', id: albumId }, ...extra }, from);
   return { ...s, token, track, albumId, artistId, api, ok, report, here, show, playAlbum };
 }
@@ -43,7 +45,7 @@ test('nothing yet: an empty session', async () => {
   const session = await s.ok('GET', '/session');
   assert.deepEqual(
     { ...session, at: 0, serverTime: 0 },
-    { rev: 0, playing: false, positionMs: 0, at: 0, serverTime: 0, controlSeq: 0, repeat: 'off', shuffle: false, context: null, sleep: null, device: null, current: null, upNext: [], length: 0, index: -1 },
+    { rev: 0, playing: false, positionMs: 0, at: 0, serverTime: 0, controlSeq: 0, repeat: 'off', shuffle: 'off', context: null, sleep: null, device: null, current: null, upNext: [], length: 0, index: -1 },
   );
   assert.equal((await s.call('GET', '/session')).status, 401);
 });
@@ -94,7 +96,7 @@ test('other things to play: a playlist, an artist, liked songs, a list of songs,
 
   session = await s.ok('POST', '/session/play', { source: { kind: 'library' } }, phone);
   assert.equal(session.length, 6);
-  assert.equal(session.shuffle, false);
+  assert.equal(session.shuffle, 'off');
 });
 
 test('pause, resume, seek, next, previous', async () => {
@@ -292,15 +294,15 @@ test('shuffle and repeat are part of the session', async () => {
   await s.here(phone);
   await s.playAlbum();
   await s.ok('POST', '/session/queue', { trackIds: [s.track('z')], where: 'next' });
-  let session = await s.ok('POST', '/session/shuffle', { shuffle: true });
+  let session = await s.ok('POST', '/session/shuffle', { shuffle: 'on' });
   assert.ok(s.show(session).startsWith('[a] z '));
-  assert.equal(session.shuffle, true);
+  assert.equal(session.shuffle, 'on');
   assert.equal(session.upNext.slice(1).map((e: any) => e.track.title).sort().join(''), 'bcde');
-  session = await s.ok('POST', '/session/shuffle', { shuffle: false });
+  session = await s.ok('POST', '/session/shuffle', { shuffle: 'off' });
   assert.equal(s.show(session), '[a] z b c d e');
 
   // The next thing played is shuffled too while it is on; a picked song still starts it.
-  await s.ok('POST', '/session/shuffle', { shuffle: true });
+  await s.ok('POST', '/session/shuffle', { shuffle: 'on' });
   session = await s.playAlbum({ startTrackId: s.track('d') });
   assert.equal(session.current.track.title, 'd');
   assert.equal(session.upNext.map((e: any) => e.track.title).sort().join(''), 'abce');

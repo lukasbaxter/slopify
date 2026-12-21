@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {
-  add, advance, back, clearUpcoming, emptyQueue, jump, MAX_ENTRIES, move, moveToNext, plan, remove, restore, setShuffle, start,
+  add, advance, back, clearUpcoming, dropRecommended, emptyQueue, insertRecommended, jump, MAX_ENTRIES, move, moveToNext, plan, recommendedWanted, remove, restore,
+  setShuffle, start, upcomingCount,
   type Queue,
 } from '../src/session/queue.ts';
 
@@ -20,7 +21,7 @@ function seeded(seed = 7) {
 }
 /** The queue as text: history, [current], upcoming; "next" entries marked with ^. */
 const show = (q: Queue) =>
-  q.entries.map((e, i) => `${i === q.index ? '[' : ''}${e.trackId}${e.origin === 'next' ? '^' : ''}${i === q.index ? ']' : ''}`).join(' ');
+  q.entries.map((e, i) => `${i === q.index ? '[' : ''}${e.trackId}${e.origin === 'next' ? '^' : e.origin === 'recommended' ? '*' : ''}${i === q.index ? ']' : ''}`).join(' ');
 const of = (tracks: string, at = 0, newId = ids()) => start(emptyQueue(), tracks.split(''), at, false, newId, seeded());
 const id = (q: Queue, track: string) => q.entries.find((e) => e.trackId === track)!.id;
 
@@ -194,4 +195,35 @@ test('the plan a device plays from: the current song and those after it', () => 
   assert.deepEqual(plan(q, 1).map((e) => e.trackId), ['d']);
   assert.deepEqual(plan({ ...q, repeat: 'all' }, 4).map((e) => e.trackId), ['d', 'e', 'a', 'b']);
   assert.deepEqual(plan(emptyQueue(), 5), []);
+});
+
+test('smart shuffle: a recommendation after every third song; turning it off takes them out again', () => {
+  const newId = ids();
+  let q = add(of('abcdefgh', 0, newId), ['x'], 'next', newId).queue;
+  assert.equal(upcomingCount(q), 8);
+  assert.equal(recommendedWanted(q), 3, 'one for every three of the seven after the "next" song');
+  assert.equal(recommendedWanted(of('abcd')), 0, 'too little left to mix into');
+
+  q = setShuffle(q, true, seeded());
+  const before = show(q);
+  q = insertRecommended(q, ['R', 'S', 'T'], newId);
+  const shown = show(q).split(' ');
+  assert.deepEqual(shown.slice(0, 2), ['[a]', 'x^']);
+  assert.deepEqual([shown[5], shown[9]], ['R*', 'S*'], show(q));
+  assert.equal(shown.includes('T*'), false, 'seven songs have room for two');
+  assert.equal(q.smart, true);
+
+  // One of them plays; then smart shuffle goes off: the one that played stays as history.
+  q = jump(q, q.entries[5]!.id);
+  const plain = dropRecommended(q);
+  assert.equal(show(plain).includes('S*'), false);
+  assert.ok(show(plain).includes('[R*]'));
+  assert.equal(plain.smart, false);
+  assert.equal(plain.shuffle, true, 'still shuffled');
+  assert.equal(show(dropRecommended(insertRecommended(setShuffle(of('abcdefgh'), true, seeded()), ['R'], ids()))).includes('*'), false);
+  assert.ok(before);
+
+  // Shuffle off altogether: the old order, and no recommendations left ahead.
+  const off = setShuffle(insertRecommended(setShuffle(of('abcdefgh'), true, seeded()), ['R', 'S'], ids()), false, seeded());
+  assert.equal(show(off), '[a] b c d e f g h');
 });

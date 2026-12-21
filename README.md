@@ -33,6 +33,10 @@ version is on `main`.
   reach. Listening is logged from its reports (plays, and how each song was
   left). Live over a WebSocket at `/api/v1/session/socket`; its messages are
   `ClientMessage` and `ServerMessage` in `packages/contract/src/session.ts`.
+- What plays next, picked from the library and the listener's own history
+  alone (who is credited with whom, genre tags, plays, likes): autoplay when
+  the queue runs out, smart shuffle, radio stations around a song, artist,
+  album or playlist, an endless "Shuffle All". Hidden songs are never picked.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.

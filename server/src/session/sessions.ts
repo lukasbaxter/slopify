@@ -15,24 +15,32 @@ import type { Db } from '../core/db.ts';
 import { badRequest, conflict, notFound } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import type { Library } from '../library/library.ts';
+import type { Mixer, Seed } from '../reco/mixer.ts';
 import type { Likes } from '../user/likes.ts';
 import type { Playlists } from '../user/playlists.ts';
 import type { Plays } from '../user/plays.ts';
+import type { Prefs } from '../user/prefs.ts';
 import * as Q from './queue.ts';
 
 export interface DeviceInfo { id: string; name: string; kind: 'web' | 'phone' | 'desktop' | 'tv' | 'speaker' | 'service'; canPlay: boolean }
 export type Sleep = { at: number } | { afterCurrent: true } | null;
-export interface Context { kind: 'album' | 'playlist' | 'artist' | 'liked' | 'library' | 'tracks'; id: string | null; name: string | null }
+export interface Context { kind: 'album' | 'playlist' | 'artist' | 'liked' | 'library' | 'tracks' | 'radio'; id: string | null; name: string | null }
+export type ShuffleMode = 'off' | 'on' | 'smart';
 export type Source =
   | { kind: 'album' | 'playlist' | 'artist'; id: string }
   | { kind: 'liked' | 'library' }
+  | { kind: 'radio'; seed: Seed; fresh?: boolean | undefined }
   | { kind: 'tracks'; ids: string[]; name?: string | undefined };
 export interface Report { entryId: string | null; positionMs: number; playing: boolean; controlSeq?: number | undefined }
 
 /** Songs sent along after the current one. */
 const UP_NEXT = 20;
-/** How many songs "Shuffle All" and other large picks put in the queue. */
-const LARGE_PICK = 500;
+/** How many songs "Shuffle All" puts in the queue at a time. */
+const LARGE_PICK = 250;
+/** With fewer songs than this left after the current one, more are lined up. */
+const LOW_WATER = 2;
+/** How many songs autoplay adds at a time. */
+const AUTOPLAY = 25;
 /** A device with no connection that has not reported for this long is offline. */
 const ONLINE_MS = 30_000;
 /** A session whose playing device went offline is shown as paused after this. */
@@ -85,16 +93,20 @@ export class Sessions {
   private readonly likes: Likes;
   private readonly playlists: Playlists;
   private readonly plays: Plays;
+  private readonly prefs: Prefs;
+  private readonly mixer: Mixer;
   private readonly now: () => number;
   private readonly random: Q.Random;
   private readonly live = new Map<string, Live>();
 
-  constructor(deps: { db: Db; library: Library; likes: Likes; playlists: Playlists; plays: Plays; now: () => number; random?: Q.Random }) {
+  constructor(deps: { db: Db; library: Library; likes: Likes; playlists: Playlists; plays: Plays; prefs: Prefs; mixer: Mixer; now: () => number; random?: Q.Random }) {
     this.db = deps.db;
     this.library = deps.library;
     this.likes = deps.likes;
     this.playlists = deps.playlists;
     this.plays = deps.plays;
+    this.prefs = deps.prefs;
+    this.mixer = deps.mixer;
     this.now = deps.now;
     this.random = deps.random ?? Math.random;
   }
@@ -111,10 +123,10 @@ export class Sessions {
     if (s) return s;
     const row = this.db.get<{ state: string; entries: string; updated_at: number }>(
       'SELECT state, entries, updated_at FROM sessions WHERE user_id = ?', userId);
-    const saved = row ? (JSON.parse(row.state) as Partial<Live> & { index: number; repeat: Q.Repeat; shuffle: boolean; unshuffled: string[] | null }) : null;
+    const saved = row ? (JSON.parse(row.state) as Partial<Live> & { index: number; repeat: Q.Repeat; shuffle: boolean; unshuffled: string[] | null; smart?: boolean }) : null;
     const entries: Q.Entry[] = row ? JSON.parse(row.entries) : [];
     s = {
-      queue: saved ? { entries, index: saved.index, repeat: saved.repeat, shuffle: saved.shuffle, unshuffled: saved.unshuffled } : Q.emptyQueue(),
+      queue: saved ? { entries, index: saved.index, repeat: saved.repeat, shuffle: saved.shuffle, unshuffled: saved.unshuffled, smart: !!saved.smart } : Q.emptyQueue(),
       rev: saved?.rev ?? 0,
       // Nothing is playing after a restart until a device says it is. Where
       // it had got to by the last save is where it stands.
@@ -138,7 +150,7 @@ export class Sessions {
 
   private save(userId: string, s: Live) {
     const state = JSON.stringify({
-      index: s.queue.index, repeat: s.queue.repeat, shuffle: s.queue.shuffle, unshuffled: s.queue.unshuffled,
+      index: s.queue.index, repeat: s.queue.repeat, shuffle: s.queue.shuffle, unshuffled: s.queue.unshuffled, smart: s.queue.smart,
       rev: s.rev, playing: s.playing, positionMs: s.positionMs, at: s.at, controlSeq: s.controlSeq,
       context: s.context, sleep: s.sleep, device: s.device,
     });
@@ -198,6 +210,7 @@ export class Sessions {
 
   /** The change is done: count it, keep it, tell the account's devices. */
   private changed(userId: string, s: Live): SessionView {
+    this.extend(userId, s);
     s.rev++;
     this.save(userId, s);
     const session = this.view(userId);
@@ -240,7 +253,7 @@ export class Sessions {
       serverTime: this.now(),
       controlSeq: s.controlSeq,
       repeat: s.queue.repeat,
-      shuffle: s.queue.shuffle,
+      shuffle: (s.queue.smart ? 'smart' : s.queue.shuffle ? 'on' : 'off') as ShuffleMode,
       context: s.context,
       sleep: s.sleep,
       device: s.device ? { ...s.device, online: !!this.online(s, s.device.id) } : null,
@@ -464,11 +477,15 @@ export class Sessions {
         return { ids: this.likes.tracks(userId, 0, Q.MAX_ENTRIES).items.map((i) => i.track.id), context: { kind: 'liked', id: null, name: null } };
       case 'library':
         return {
-          ids: this.db.all<{ id: string }>('SELECT id FROM tracks WHERE missing_since IS NULL ORDER BY random() LIMIT ?', LARGE_PICK).map((r) => r.id),
+          ids: this.mixer.anything(userId, LARGE_PICK, new Set()),
           context: { kind: 'library', id: null, name: null },
         };
       case 'tracks':
         return { ids: this.library.tracks(source.ids).map((t) => t.id), context: { kind: 'tracks', id: null, name: source.name ?? null } };
+      case 'radio': {
+        const radio = this.mixer.radio(userId, source.seed, source.fresh);
+        return { ids: radio.trackIds, context: { kind: 'radio', id: `${source.seed.kind}:${source.seed.id}`, name: radio.name } };
+      }
     }
   }
 
@@ -477,13 +494,16 @@ export class Sessions {
     const device = this.target(s, input.deviceId, asking);
     const { ids, context } = this.resolve(userId, input.source);
     if (!ids.length) throw notFound('song to play');
-    // The whole library is a random pick already; it is not "shuffled" on top.
-    const shuffle = input.source.kind === 'library' ? false : (input.shuffle ?? s.queue.shuffle);
+    // The whole library is a random pick already, and a station is in its own order: neither is shuffled on top.
+    const asIs = input.source.kind === 'library' || input.source.kind === 'radio';
+    const shuffle = asIs ? false : (input.shuffle ?? s.queue.shuffle);
+    const smart = shuffle && s.queue.smart;
     let startAt = input.startIndex ?? (input.startTrackId ? ids.indexOf(input.startTrackId) : shuffle ? -1 : 0);
     if (input.startTrackId && startAt < 0) throw notFound('song in what was picked');
     if (input.startIndex !== undefined && input.startTrackId && ids[input.startIndex] !== input.startTrackId) startAt = ids.indexOf(input.startTrackId);
     s.queue = Q.start(s.queue, ids, startAt, shuffle, newId, this.random);
     s.context = context;
+    if (smart) this.recommend(userId, s);
     s.device = device;
     s.playing = true;
     s.positionMs = 0;
@@ -540,10 +560,64 @@ export class Sessions {
     return this.changed(userId, s);
   }
 
-  setShuffle(userId: string, on: boolean) {
+  setShuffle(userId: string, mode: ShuffleMode) {
     const s = this.of(userId);
-    s.queue = Q.setShuffle(s.queue, on, this.random);
+    if (mode === 'off') s.queue = Q.setShuffle(s.queue, false, this.random);
+    else {
+      // From smart back to plain shuffle: the recommendations go, the order stays.
+      if (s.queue.smart) s.queue = Q.dropRecommended(s.queue);
+      s.queue = Q.setShuffle(s.queue, true, this.random);
+      if (mode === 'smart') this.recommend(userId, s);
+    }
     return this.changed(userId, s);
+  }
+
+  /** Smart shuffle: mixes recommendations into what is coming up. */
+  private recommend(userId: string, s: Live) {
+    const wanted = Q.recommendedWanted(s.queue);
+    const inQueue = new Set(s.queue.entries.map((e) => e.trackId));
+    // Recommended from what is coming up, not from what has already played.
+    const around = s.queue.entries.slice(Math.max(0, s.queue.index), s.queue.index + 12).map((e) => e.trackId);
+    const ids = wanted ? this.mixer.continueFrom(userId, around, wanted, inQueue) : [];
+    s.queue = { ...Q.insertRecommended(s.queue, ids, newId), smart: true };
+  }
+
+  /**
+   * Keeps the music going: when the queue is about to run out while
+   * playing, more is lined up. After "Shuffle All", more of the library;
+   * otherwise songs that go with the last ones (autoplay, which a listener
+   * can turn off with the setting "autoplay": false). Not while repeating.
+   */
+  private extend(userId: string, s: Live) {
+    if (!s.playing || !this.current(s) || s.queue.repeat !== 'off' || Q.upcomingCount(s.queue) >= LOW_WATER) return;
+    const inQueue = new Set(s.queue.entries.map((e) => e.trackId));
+    let ids: string[];
+    let origin: Q.Origin;
+    if (s.context?.kind === 'library') {
+      ids = this.mixer.anything(userId, LARGE_PICK, inQueue);
+      origin = 'context';
+    } else {
+      if (this.prefs.get(userId).autoplay === false) return;
+      const last = s.queue.entries.slice(-5).map((e) => e.trackId);
+      ids = this.mixer.continueFrom(userId, last, AUTOPLAY, inQueue);
+      origin = 'autoplay';
+    }
+    if (!ids.length) return;
+    // A queue that has been playing for days: the oldest history makes room.
+    const over = s.queue.entries.length + ids.length - Q.MAX_ENTRIES;
+    if (over > 0) s.queue = Q.remove(s.queue, s.queue.entries.slice(0, Math.min(over, s.queue.index)).map((e) => e.id)).queue;
+    s.queue = Q.add(s.queue, ids.slice(0, Q.MAX_ENTRIES - s.queue.entries.length), 'end', newId, origin).queue;
+  }
+
+  /** A song was hidden: what the server itself had lined up of it goes. */
+  hide(userId: string, trackId: string) {
+    const s = this.of(userId);
+    const gone = s.queue.entries
+      .filter((e, i) => i > s.queue.index && e.trackId === trackId && (e.origin === 'autoplay' || e.origin === 'recommended'))
+      .map((e) => e.id);
+    if (!gone.length) return;
+    s.queue = Q.remove(s.queue, gone).queue;
+    this.changed(userId, s);
   }
 
   transfer(userId: string, deviceId: string, play: boolean | undefined) {

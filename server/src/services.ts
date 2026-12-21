@@ -19,12 +19,14 @@ import { Loudness } from './playback/loudness.ts';
 import { Sources } from './playback/sources.ts';
 import { Tickets } from './playback/tickets.ts';
 import { Transcoder } from './playback/transcoder.ts';
+import { Mixer } from './reco/mixer.ts';
 import { Sessions } from './session/sessions.ts';
 import { addBuiltinTasks } from './tasks/builtin.ts';
 import { Scheduler } from './tasks/scheduler.ts';
 import { Likes } from './user/likes.ts';
 import { Playlists } from './user/playlists.ts';
 import { Plays } from './user/plays.ts';
+import { Hidden } from './user/hidden.ts';
 import { Prefs } from './user/prefs.ts';
 import { Scrobbling, type Fetch } from './user/scrobbling.ts';
 import { YourLibrary } from './user/yourlibrary.ts';
@@ -87,7 +89,9 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   });
   const scheduler = new Scheduler(db, now, log);
   addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics });
-  const sessions = new Sessions({ db, library, likes, playlists, plays, now, ...(options.random && { random: options.random }) });
+  const prefs = new Prefs(db, now);
+  const mixer = new Mixer({ db, now, ...(options.random && { random: options.random }) });
+  const sessions = new Sessions({ db, library, likes, playlists, plays, prefs, mixer, now, ...(options.random && { random: options.random }) });
   const scrobbling = new Scrobbling({ db, config, plays, now, log, ...(options.fetch && { fetch: options.fetch }) });
   return {
     lyrics,
@@ -104,7 +108,9 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     yourLibrary: new YourLibrary(db, playlists, likes, artwork, now),
     playlists,
     plays,
-    prefs: new Prefs(db, now),
+    prefs,
+    mixer,
+    hidden: new Hidden(db, now),
     audit: new Audit(db, now),
     events: new Events(),
     artwork,

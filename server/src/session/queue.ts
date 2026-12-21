@@ -18,7 +18,9 @@ export type Origin =
   /** Put in by "Add to queue". */
   | 'queue'
   /** Added by the server so the music does not stop. */
-  | 'autoplay';
+  | 'autoplay'
+  /** Mixed in by smart shuffle. Taken out again when smart shuffle is turned off. */
+  | 'recommended';
 
 export interface Entry { id: string; trackId: string; origin: Origin }
 export type Repeat = 'off' | 'all' | 'one';
@@ -31,9 +33,11 @@ export interface Queue {
   shuffle: boolean;
   /** While shuffling: the entry ids in their unshuffled order, to go back to. */
   unshuffled: string[] | null;
+  /** Smart shuffle: shuffling, with recommendations mixed in. */
+  smart: boolean;
 }
 
-export const emptyQueue = (): Queue => ({ entries: [], index: -1, repeat: 'off', shuffle: false, unshuffled: null });
+export const emptyQueue = (): Queue => ({ entries: [], index: -1, repeat: 'off', shuffle: false, unshuffled: null, smart: false });
 
 export type Random = () => number;
 type NewId = () => string;
@@ -65,7 +69,7 @@ function nextBoundary(q: Queue): number {
 /** Replaces the queue with something newly picked, current entry at `startAt`. */
 export function start(q: Queue, trackIds: string[], startAt: number, shuffle: boolean, newId: NewId, random: Random): Queue {
   const entries: Entry[] = trackIds.slice(0, MAX_ENTRIES).map((trackId) => ({ id: newId(), trackId, origin: 'context' }));
-  const next: Queue = { entries, index: entries.length ? Math.min(Math.max(0, startAt), entries.length - 1) : -1, repeat: q.repeat, shuffle: false, unshuffled: null };
+  const next: Queue = { entries, index: entries.length ? Math.min(Math.max(0, startAt), entries.length - 1) : -1, repeat: q.repeat, shuffle: false, unshuffled: null, smart: false };
   if (!shuffle || !entries.length) return next;
   // Shuffle from a pick: a song that was chosen plays first; with none chosen, any.
   if (startAt < 0) next.index = Math.floor(random() * entries.length);
@@ -89,11 +93,12 @@ export function setShuffle(q: Queue, on: boolean, random: Random, originalOrder?
       entries: [...q.entries.slice(0, boundary), ...shuffled(q.entries.slice(boundary), random)],
     };
   }
+  q = dropRecommended(q);
   const place = new Map((q.unshuffled ?? []).map((id, i) => [id, i]));
   const playing = current(q);
   // Anything the saved order does not know (it should know everything) keeps its place at the end.
   const entries = [...q.entries].sort((a, b) => (place.get(a.id) ?? Infinity) - (place.get(b.id) ?? Infinity));
-  return { ...q, shuffle: false, unshuffled: null, entries, index: playing ? entries.indexOf(playing) : -1 };
+  return { ...q, shuffle: false, smart: false, unshuffled: null, entries, index: playing ? entries.indexOf(playing) : -1 };
 }
 
 /** "Add to queue" (the end) or "Play next". On an empty queue the first added becomes current. */
@@ -217,3 +222,36 @@ export function plan(q: Queue, count: number): Entry[] {
   if (q.repeat === 'all' && ahead.length < count) ahead.push(...q.entries.slice(0, Math.min(q.index, count - ahead.length)));
   return ahead;
 }
+
+// --- smart shuffle -----------------------------------------------------------
+
+/** How many recommendations smart shuffle wants for the songs coming up: one for every three, at most 40. */
+export function recommendedWanted(q: Queue): number {
+  const upcoming = q.entries.length - nextBoundary(q);
+  return upcoming >= 4 ? Math.min(40, Math.ceil(upcoming / 3)) : 0;
+}
+
+/** Mixes recommendations into what is coming up: one after every third song. */
+export function insertRecommended(q: Queue, trackIds: string[], newId: NewId): Queue {
+  const boundary = nextBoundary(q);
+  const upcoming = q.entries.slice(boundary);
+  const mixed: Entry[] = [];
+  let used = 0;
+  upcoming.forEach((entry, i) => {
+    mixed.push(entry);
+    if (i % 3 === 2 && used < trackIds.length && q.entries.length + used < MAX_ENTRIES) {
+      mixed.push({ id: newId(), trackId: trackIds[used++]!, origin: 'recommended' });
+    }
+  });
+  return { ...q, smart: true, entries: [...q.entries.slice(0, boundary), ...mixed] };
+}
+
+/** Takes out the recommendations that have not played yet. */
+export function dropRecommended(q: Queue): Queue {
+  const playing = current(q);
+  const entries = q.entries.filter((e, i) => e.origin !== 'recommended' || i <= q.index);
+  return { ...q, smart: false, entries, index: playing ? entries.indexOf(playing) : -1 };
+}
+
+/** How many songs are left after the current one. */
+export const upcomingCount = (q: Queue): number => (q.index < 0 ? 0 : q.entries.length - q.index - 1);

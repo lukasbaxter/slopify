@@ -5,6 +5,7 @@
 import { z } from 'zod';
 import { Timestamp } from './common.ts';
 import { Track } from './library.ts';
+import { RadioSeed } from './reco.ts';
 import { route } from './route.ts';
 
 export const DeviceInfo = z
@@ -19,8 +20,9 @@ export const DeviceInfo = z
 export const QueueEntry = z
   .object({
     id: z.string().describe('This place in the queue. A song can be in the queue twice.'),
-    origin: z.enum(['context', 'next', 'queue', 'autoplay']).describe(
-      'context: part of what was picked. next: put in by "Play next". queue: "Add to queue". autoplay: added so the music does not stop.',
+    origin: z.enum(['context', 'next', 'queue', 'autoplay', 'recommended']).describe(
+      'context: part of what was picked. next: put in by "Play next". queue: "Add to queue". ' +
+      'autoplay: added so the music does not stop. recommended: mixed in by smart shuffle.',
     ),
     track: Track,
   })
@@ -29,8 +31,8 @@ export const QueueEntry = z
 /** What was picked to play, for display ("Playing from ...") and for Home. */
 export const PlayContext = z
   .object({
-    kind: z.enum(['album', 'playlist', 'artist', 'liked', 'library', 'tracks']),
-    id: z.string().nullable(),
+    kind: z.enum(['album', 'playlist', 'artist', 'liked', 'library', 'tracks', 'radio']),
+    id: z.string().nullable().describe('For radio: "<seed kind>:<seed id>"'),
     name: z.string().nullable(),
   })
   .meta({ id: 'PlayContext' });
@@ -47,7 +49,7 @@ export const Session = z
       'The playing device obeys the session when this changes; otherwise its own position is the truth.',
     ),
     repeat: z.enum(['off', 'all', 'one']),
-    shuffle: z.boolean(),
+    shuffle: z.enum(['off', 'on', 'smart']).describe('smart: shuffled, with a recommendation mixed in after every third song'),
     context: PlayContext.nullable(),
     sleep: z
       .union([z.object({ at: Timestamp }), z.object({ afterCurrent: z.literal(true) })])
@@ -66,7 +68,8 @@ const Source = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('playlist'), id: z.string() }),
   z.object({ kind: z.literal('artist'), id: z.string() }),
   z.object({ kind: z.literal('liked') }),
-  z.object({ kind: z.literal('library') }).describe('Shuffle All: a random pick from the whole library'),
+  z.object({ kind: z.literal('library') }).describe('Shuffle All: a random pick from the whole library, topped up as it plays'),
+  z.object({ kind: z.literal('radio'), seed: RadioSeed, fresh: z.boolean().optional().describe('Put the station together anew') }),
   z.object({ kind: z.literal('tracks'), ids: z.array(z.string().max(64)).min(1).max(5000), name: z.string().max(120).optional() }),
 ]);
 
@@ -120,7 +123,7 @@ export const sessionRoutes = {
       source: Source,
       startTrackId: z.string().optional().describe('The song to start at. Default: the first, or any when shuffling.'),
       startIndex: z.number().int().min(0).optional().describe('The position to start at, when a song is in the source twice'),
-      shuffle: z.boolean().optional().describe('Default: as the session is set'),
+      shuffle: z.boolean().optional().describe('Default: as the session is set. True keeps smart shuffle if that was on.'),
       deviceId: z.string().optional().describe('Where to play. Default: the device asking (x-device-id), else the device already playing.'),
     }),
     response: Session,
@@ -146,8 +149,10 @@ export const sessionRoutes = {
   }),
   setShuffle: route({
     id: 'setShuffle', method: 'POST', path: '/session/shuffle', access: 'user',
-    summary: 'Shuffle what is coming up, or put it back in order. "Play next" songs stay next either way.',
-    body: z.object({ shuffle: z.boolean() }), response: Session,
+    summary:
+      'Shuffle what is coming up, put it back in order, or smart shuffle (shuffled, with recommendations mixed in; ' +
+      'turning that off takes them out again). "Play next" songs stay next either way.',
+    body: z.object({ shuffle: z.enum(['off', 'on', 'smart']) }), response: Session,
   }),
   transfer: route({
     id: 'transferPlayback', method: 'POST', path: '/session/transfer', access: 'user',

@@ -115,6 +115,13 @@ export class Accounts {
     return { token: this.issueToken(row.id, input.device, input.kind), user: toAccount(row) };
   }
 
+  /** A sign-in for an account whose owner was recognised some other way than by password (a passkey). */
+  signInAs(userId: string, device: string, kind: DeviceKind): { token: string; user: Account } {
+    const row = this.mustFind(userId);
+    this.db.run('UPDATE users SET last_seen_at = ? WHERE id = ?', this.now(), row.id);
+    return { token: this.issueToken(row.id, device, kind), user: toAccount(row) };
+  }
+
   /** Too many tries from one place: refuse. Otherwise returns a function that counts a miss. */
   private attempt(key: string): () => void {
     const recent = (this.misses.get(key) ?? []).filter((t) => this.now() - t < MINUTE);
@@ -272,7 +279,7 @@ export class Accounts {
     return true;
   }
 
-  private async mustKnowPassword(userId: string, password: string): Promise<UserRow> {
+  async mustKnowPassword(userId: string, password: string): Promise<UserRow> {
     const row = this.mustFind(userId);
     const key = `two-step|${userId}`;
     const miss = this.attempt(key);

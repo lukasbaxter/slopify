@@ -70,6 +70,9 @@ version is on `main`.
 - Two-step sign-in: a code from any authenticator app after the password,
   with recovery codes. Locked out: an admin turns it off for the account, or
   `slopify reset-two-step <account>`.
+- Passkeys: sign in with a security key, a phone's fingerprint or face check,
+  or a passkey kept in a password manager (Bitwarden, Vaultwarden, ...), with
+  no password. Needs `PUBLIC_URL` to be the https address people use.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.
@@ -122,6 +125,8 @@ password is printed in the log once.
 | `LOGIN_BLOCK_MINUTES` | `10` | ... within this many minutes. |
 | `PUBLIC_REQUESTS_PER_MINUTE` | `240` | Requests one address may make without being signed in. `0`: no limit. |
 | `BACKUP_DIR` | `<data>/backups` | Where the nightly copies of the database go. Best on another disk than the data. |
+| `PASSKEY_ORIGINS` | empty | Besides `PUBLIC_URL`, where an app asking for a passkey may be, comma-separated (an Android app: `android:apk-key-hash:...`). |
+| `APPLE_APP_IDS` | empty | Apple apps that may use this server's passkeys, as `TEAMID.bundle.id`, comma-separated. Served at `/.well-known/apple-app-site-association`. |
 | `SHARING` | `1` | Public links. `0`: none can be made and none work. |
 | `SHARE_MAX_DAYS` | `365` | The longest a public link may last. |
 | `SHARE_MAX_ZIP_GB` | `2` | The largest album or playlist a visitor may download as one zip. |

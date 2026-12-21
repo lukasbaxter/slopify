@@ -8,7 +8,7 @@ import { VERSION, type Implement, type Services } from '../app.ts';
 
 const OK = { ok: true } as const;
 
-export function registerSystemRoutes(implement: Implement, { db, config, server, sessions }: Services) {
+export function registerSystemRoutes(implement: Implement, { db, config, server, sessions, passkeys }: Services) {
   const now = () => sessions.clock();
   implement(routes.health, () => ({ ok: true as const, version: VERSION }));
 
@@ -19,6 +19,7 @@ export function registerSystemRoutes(implement: Implement, { db, config, server,
     features: [
       'session.socket', 'lyrics.synced', 'history.import', 'offline.sync', 'mixes',
       ...(config.sharing ? ['sharing.public-links'] : []),
+      ...(passkeys.enabled ? ['passkeys'] : []),
       ...(config.downloads ? ['downloads'] : []),
     ],
   }));

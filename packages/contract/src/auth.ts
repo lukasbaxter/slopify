@@ -54,6 +54,11 @@ const Username = z
   .max(64)
   .regex(/^[^\s/\\@:]+$/, 'No spaces or / \\ @ :');
 const UserIdParams = z.object({ id: z.string() });
+const B64 = z.string().regex(/^[A-Za-z0-9_-]*$/).max(8192);
+const Passkey = z
+  .object({ id: z.string(), name: z.string(), createdAt: Timestamp, lastUsedAt: Timestamp.nullable() })
+  .meta({ id: 'Passkey' });
+const PasskeyKind = z.object({ type: z.literal('public-key'), alg: z.number().int() });
 const Code = z.string().trim().min(6).max(24);
 const RecoveryCodes = z
   .object({ recoveryCodes: z.array(z.string()).describe('Each works once in place of a code. Shown only now.') })
@@ -149,6 +154,86 @@ export const authRoutes = {
     summary: 'Remove the profile picture',
     changes: 'profile',
     response: User,
+  }),
+  signInMethods: route({
+    id: 'getSignInMethods', method: 'GET', path: '/auth/methods', access: 'public',
+    summary: 'The ways to sign in to this server, for the sign-in page',
+    response: z.object({ password: z.boolean(), passkeys: z.boolean() }),
+  }),
+  passkeyLoginOptions: route({
+    id: 'passkeyLoginOptions', method: 'POST', path: '/auth/passkeys/options', access: 'public',
+    summary:
+      'Begin signing in with a passkey. The answer is what `navigator.credentials.get({ publicKey })` takes ' +
+      '(through `PublicKeyCredential.parseRequestOptionsFromJSON`); send its result to `/auth/passkeys/login` within five minutes.',
+    response: z.object({
+      challenge: z.string(), rpId: z.string(), timeout: z.number().int(),
+      userVerification: z.literal('preferred'), allowCredentials: z.array(z.never()),
+    }),
+  }),
+  passkeyLogin: route({
+    id: 'passkeyLogin', method: 'POST', path: '/auth/passkeys/login', access: 'public',
+    summary: "Sign in with a passkey: the credential as its `toJSON()` gives it. No password, no two-step code.",
+    body: z.object({
+      credential: z.object({
+        id: B64.min(1).max(1400),
+        response: z.object({ clientDataJSON: B64, authenticatorData: B64, signature: B64, userHandle: B64.nullish() }),
+      }),
+      device: z.string().max(80).default(''),
+      kind: SignInKind.default('web'),
+    }),
+    response: SignedIn,
+  }),
+  passkeys: route({
+    id: 'listPasskeys', method: 'GET', path: '/auth/passkeys', access: 'user',
+    summary: "The account's passkeys",
+    response: z.array(Passkey),
+  }),
+  passkeyRegisterOptions: route({
+    id: 'passkeyRegisterOptions', method: 'POST', path: '/auth/passkeys/register/options', access: 'user',
+    summary:
+      'Begin adding a passkey to the account; takes the password. The answer is what `navigator.credentials.create({ publicKey })` takes ' +
+      '(through `PublicKeyCredential.parseCreationOptionsFromJSON`); send its result to `/auth/passkeys/register` within five minutes.',
+    body: z.object({ password: z.string().min(1).max(256) }),
+    response: z.object({
+      rp: z.object({ id: z.string(), name: z.string() }),
+      user: z.object({ id: z.string(), name: z.string(), displayName: z.string() }),
+      challenge: z.string(),
+      pubKeyCredParams: z.array(PasskeyKind),
+      timeout: z.number().int(),
+      attestation: z.literal('none'),
+      authenticatorSelection: z.object({ residentKey: z.literal('required'), requireResidentKey: z.literal(true), userVerification: z.literal('preferred') }),
+      excludeCredentials: z.array(z.object({ type: z.literal('public-key'), id: z.string(), transports: z.array(z.string()) })),
+    }),
+  }),
+  passkeyRegister: route({
+    id: 'passkeyRegister', method: 'POST', path: '/auth/passkeys/register', access: 'user', changes: 'profile',
+    summary: 'Add the passkey that was just made: the credential as its `toJSON()` gives it, and a name to know it by',
+    body: z.object({
+      credential: z.object({
+        response: z.object({ clientDataJSON: B64, attestationObject: B64, transports: z.array(z.string().max(20)).max(8).optional() }),
+      }),
+      name: z.string().trim().max(60).optional(),
+    }),
+    response: Passkey,
+  }),
+  renamePasskey: route({
+    id: 'renamePasskey', method: 'PUT', path: '/auth/passkeys/:id', access: 'user', changes: 'profile',
+    summary: 'Rename a passkey',
+    params: z.object({ id: z.string().max(1400) }),
+    body: z.object({ name: z.string().trim().min(1).max(60) }),
+    response: Passkey,
+  }),
+  removePasskey: route({
+    id: 'removePasskey', method: 'DELETE', path: '/auth/passkeys/:id', access: 'user', changes: 'profile',
+    summary: 'Remove a passkey. It no longer signs in.',
+    params: z.object({ id: z.string().max(1400) }),
+    response: Ok,
+  }),
+  removeUserPasskeys: route({
+    id: 'removeUserPasskeys', method: 'DELETE', path: '/users/:id/passkeys', access: 'admin',
+    summary: "Remove all of an account's passkeys, for a lost or stolen device",
+    params: UserIdParams,
+    response: z.object({ removed: z.number().int() }),
   }),
   twoStep: route({
     id: 'getTwoStep', method: 'GET', path: '/auth/two-step', access: 'user',

@@ -16,6 +16,7 @@ import {
 } from 'fastify-type-provider-zod';
 import type { z } from 'zod';
 import type { Account, Accounts } from '../auth/accounts.ts';
+import type { Passkeys } from '../auth/passkeys.ts';
 import type { Config } from '../core/config.ts';
 import type { Db } from '../core/db.ts';
 import { forbidden, HttpError, unauthorized } from '../core/errors.ts';
@@ -73,6 +74,7 @@ export interface Services {
   config: Config;
   db: Db;
   accounts: Accounts;
+  passkeys: Passkeys;
   library: Library;
   artwork: Artwork;
   scanner: Scanner;
@@ -349,6 +351,12 @@ export async function buildApp(services: Services) {
   // The server must do everything the contract promises.
   const missing = Object.values(contractRoutes).filter((r) => !implemented.has(r.id));
   if (missing.length) throw new Error(`Routes in the contract with no handler: ${missing.map((r) => r.id).join(', ')}`);
+
+  // Apple's apps use a site's passkeys only when the site names them here.
+  if (services.config.appleAppIds.length) {
+    app.get('/.well-known/apple-app-site-association', { schema: { hide: true } }, async (_req, reply) =>
+      reply.type('application/json').send({ webcredentials: { apps: services.config.appleAppIds } }));
+  }
 
   // The contract as an OpenAPI document. Clients are generated from this.
   app.get(`${API_PREFIX}/openapi.json`, { schema: { hide: true } }, async () => app.swagger());

@@ -46,6 +46,10 @@ export interface Config {
   /** Whether songs may be downloaded to keep: for offline listening in the apps, as files and as zips. Playing is not affected. */
   downloads: boolean;
   sharing: boolean;
+  /** Besides PUBLIC_URL, where a page or app asking for a passkey may be (an Android app's "android:apk-key-hash:..."). */
+  passkeyOrigins: string[];
+  /** Apple apps that may use this server's passkeys, as "TEAMID.bundle.id". */
+  appleAppIds: string[];
   /** The longest a public link may last. */
   shareMaxDays: number;
   /** The largest album or playlist a visitor may download as one zip file. */
@@ -120,6 +124,8 @@ export function loadConfig(from: Record<string, string | undefined> = process.en
     publicUrl: address(env.PUBLIC_URL),
     downloads: (env.DOWNLOADS ?? '1') !== '0',
     sharing: (env.SHARING ?? '1') !== '0',
+    passkeyOrigins: (env.PASSKEY_ORIGINS ?? '').split(',').map((s) => s.trim()).filter(Boolean),
+    appleAppIds: (env.APPLE_APP_IDS ?? '').split(',').map((s) => s.trim()).filter((s) => /^[A-Z0-9]{10}\.[A-Za-z0-9.-]+$/.test(s)),
     shareMaxDays: Math.max(1, int(env.SHARE_MAX_DAYS, 365)),
     shareMaxZipBytes: Math.min(3.9, Math.max(0.01, Number(env.SHARE_MAX_ZIP_GB ?? 2) || 2)) * 1024 ** 3,
     loginBlockAfter: Math.max(0, int(env.LOGIN_BLOCK_AFTER, 20)),

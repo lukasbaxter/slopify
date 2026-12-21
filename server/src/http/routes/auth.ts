@@ -4,7 +4,7 @@ import type { Implement, Services } from '../app.ts';
 
 const OK = { ok: true as const };
 
-export function registerAuthRoutes(implement: Implement, { accounts, audit, artwork, blocklist }: Services) {
+export function registerAuthRoutes(implement: Implement, { accounts, audit, artwork, blocklist, passkeys }: Services) {
   implement(routes.login, async ({ body, req }) => {
     try {
       return await accounts.login({ ...body, address: req.from });
@@ -59,6 +59,40 @@ export function registerAuthRoutes(implement: Implement, { accounts, audit, artw
     await accounts.changePassword(user, tokenId, body.current, body.password);
     audit.record({ event: 'password.changed', actor: user, target: user.id, address: req.from });
     return OK;
+  });
+
+  implement(routes.signInMethods, () => ({ password: true, passkeys: passkeys.enabled }));
+  implement(routes.passkeyLoginOptions, () => passkeys.loginOptions());
+  implement(routes.passkeyLogin, ({ body, req }) => {
+    try {
+      const { passkey, ...signedIn } = passkeys.login(body);
+      audit.record({ event: 'login.passkey', actor: signedIn.user, target: signedIn.user.name, address: req.from, details: { passkey } });
+      return signedIn;
+    } catch (err) {
+      if (err instanceof HttpError && err.status === 401) {
+        audit.record({ event: 'login.failed', target: 'passkey', address: req.from, details: { why: err.message } });
+        if (blocklist.failed(req.from, 'passkey')) audit.record({ event: 'address.blocked', target: req.from, address: req.from });
+      }
+      throw err;
+    }
+  });
+  implement(routes.passkeys, ({ user }) => passkeys.list(user.id));
+  implement(routes.passkeyRegisterOptions, ({ user, body }) => passkeys.registerOptions(user, body.password));
+  implement(routes.passkeyRegister, ({ user, body, req }) => {
+    const made = passkeys.register(user.id, body);
+    audit.record({ event: 'passkey.added', actor: user, target: user.name, address: req.from, details: { passkey: made.name } });
+    return made;
+  });
+  implement(routes.renamePasskey, ({ user, params, body }) => passkeys.rename(user.id, params.id, body.name));
+  implement(routes.removePasskey, ({ user, params, req }) => {
+    passkeys.remove(user.id, params.id);
+    audit.record({ event: 'passkey.removed', actor: user, target: user.name, address: req.from });
+    return OK;
+  });
+  implement(routes.removeUserPasskeys, ({ user, params, req }) => {
+    const removed = passkeys.removeAll(params.id);
+    audit.record({ event: 'passkey.removed', actor: user, target: params.id, address: req.from, details: { all: true, removed } });
+    return { removed };
   });
 
   implement(routes.twoStep, ({ user }) => accounts.twoStep(user.id));

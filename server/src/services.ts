@@ -2,6 +2,7 @@
 // command line and the tests, so all three run the same thing.
 import path from 'node:path';
 import { Accounts } from './auth/accounts.ts';
+import { Passkeys } from './auth/passkeys.ts';
 import { Audit } from './auth/audit.ts';
 import { Blocklist } from './auth/blocklist.ts';
 import { Events } from './core/events.ts';
@@ -112,6 +113,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     db,
     log,
     accounts,
+    passkeys: new Passkeys(db, config, accounts, now),
     library,
     likes,
     yourLibrary: new YourLibrary(db, playlists, likes, artwork, now),

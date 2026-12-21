@@ -56,6 +56,12 @@ version is on `main`.
   accounts (with their passwords), likes, playlists, listening history,
   hidden songs, share links and Your Library's order. Run it after the
   first scan; running it again adds nothing twice.
+- Behind a reverse proxy: name it in `TRUSTED_PROXIES` and the server knows
+  who is really calling. An admin page of facts (`/admin/connection-check`)
+  says whether that is set up right.
+- Guessing passwords gets an address blocked until an admin lifts it
+  (`slopify unblock`); callers who are not signed in may ask only so often.
+- Problem reports from the apps, for the admin to read.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.
@@ -99,6 +105,14 @@ password is printed in the log once.
 | `LISTENBRAINZ_URL` | empty | Where listens go in the ListenBrainz format, e.g. `https://api.listenbrainz.org/1` or a Koito server. |
 | `PUBLIC_URL` | empty | The address people outside reach the server at, e.g. `https://music.example.org`. Used to write out links for others. |
 | `DOWNLOADS` | `1` | Whether songs may be downloaded to keep (files, zips, offline in the apps). `0`: playing only. |
+| `SERVER_NAME` | `Slopify on <host>` | What the apps call this server. |
+| `LAN_URL` | worked out | The server's address on the home network, e.g. `http://192.168.1.20:8096`. Set it when running in a container, which cannot know. |
+| `TRUSTED_PROXIES` | empty | The reverse proxies in front, as addresses or networks (`172.18.0.0/16, 10.0.0.2`). Only they are believed about who is calling. |
+| `TRUSTED_PROXY_HOPS` | `1` | How many proxies stand in a row. |
+| `TRUSTED_PROXY_HEADER` | `x-forwarded-for` | Or `x-real-ip`, `cf-connecting-ip`. |
+| `LOGIN_BLOCK_AFTER` | `20` | Failed sign-ins from one address that get it blocked. `0`: never. Addresses of private networks are never blocked. |
+| `LOGIN_BLOCK_MINUTES` | `10` | ... within this many minutes. |
+| `PUBLIC_REQUESTS_PER_MINUTE` | `240` | Requests one address may make without being signed in. `0`: no limit. |
 | `SHARING` | `1` | Public links. `0`: none can be made and none work. |
 | `SHARE_MAX_DAYS` | `365` | The longest a public link may last. |
 | `SHARE_MAX_ZIP_GB` | `2` | The largest album or playlist a visitor may download as one zip. |

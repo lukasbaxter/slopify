@@ -3,6 +3,7 @@
 //   slopify reset-password [name]   new temporary password for an account
 //   slopify users                   list the accounts
 //   slopify import-old <file>       bring accounts, likes, playlists and plays over from an old Slopify database
+//   slopify unblock [address]       list the addresses blocked after failed sign-ins, or let one in again
 //   slopify openapi                 print the API contract
 import { loadConfig } from './core/config.ts';
 import { HttpError } from './core/errors.ts';
@@ -58,6 +59,14 @@ async function main(): Promise<number> {
       }
       return 0;
     }
+    case 'unblock': {
+      const services = createServices(config);
+      const lifted = args[0] ? services.blocklist.unblock(args[0]) : false;
+      if (!args[0]) for (const b of services.blocklist.list()) console.log(`${b.address}  ${new Date(b.blockedAt).toISOString()}  ${b.reason}`);
+      else console.log(lifted ? `${args[0]} is no longer blocked. The running server notices within a quarter of a minute.` : `${args[0]} was not blocked.`);
+      services.db.close();
+      return args[0] && !lifted ? 1 : 0;
+    }
     case 'openapi': {
       const services = createServices(config, { dbFile: ':memory:' });
       const app = await buildApp(services);
@@ -67,7 +76,7 @@ async function main(): Promise<number> {
       return 0;
     }
     default:
-      console.error('Usage: slopify <reset-password [name] | users | import-old <file> | openapi>');
+      console.error('Usage: slopify <reset-password [name] | users | import-old <file> | unblock [address] | openapi>');
       return command ? 2 : 0;
   }
 }

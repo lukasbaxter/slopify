@@ -19,6 +19,10 @@ import type { Account, Accounts } from '../auth/accounts.ts';
 import type { Config } from '../core/config.ts';
 import type { Db } from '../core/db.ts';
 import { forbidden, HttpError, unauthorized } from '../core/errors.ts';
+import { RateLimit } from '../core/limits.ts';
+import { clientAddress, parseNetworks, viaHttps, type ProxySettings } from '../core/proxy.ts';
+import type { ServerInfo } from '../core/serverinfo.ts';
+import type { Blocklist } from '../auth/blocklist.ts';
 import type { Artwork } from '../library/artwork.ts';
 import type { Library } from '../library/library.ts';
 import type { Scanner } from '../library/scanner.ts';
@@ -88,6 +92,8 @@ export interface Services {
   sessions: Sessions;
   shares: Shares;
   history: History;
+  server: ServerInfo;
+  blocklist: Blocklist;
   mixer: Mixer;
   mixes: Mixes;
   genres: Genres;
@@ -128,6 +134,10 @@ declare module 'fastify' {
     tokenId: string | null;
     /** The stream ticket in the address, if any. Kept because validation drops unknown query fields. */
     ticket: string | null;
+    /** The caller's address: their own, not a reverse proxy's (see core/proxy.ts). 'unknown' when it cannot be told. */
+    from: string;
+    /** Whether the caller reached the server, or the proxy in front of it, over https. */
+    viaHttps: boolean;
     /** Where an uploaded file was written, for a route that takes one. Removed when the request is over. */
     uploadFile?: string;
   }
@@ -155,7 +165,21 @@ export async function buildApp(services: Services) {
   app.decorateRequest('account', null);
   app.decorateRequest('tokenId', null);
   app.decorateRequest('ticket', null);
+  app.decorateRequest('from', 'unknown');
+  app.decorateRequest('viaHttps', false);
+  const proxy: ProxySettings = {
+    proxies: parseNetworks(services.config.trustedProxies),
+    hops: services.config.trustedProxyHops,
+    header: services.config.trustedProxyHeader,
+  };
+  /** Callers that are not signed in may ask only so often. Pictures and audio are not counted: a page shows many, and they have limits of their own. */
+  const publicLimit = new RateLimit(services.config.publicRequestsPerMinute, 60_000, () => services.sessions.clock());
   app.addHook('onRequest', async (req) => {
+    const peer = req.socket.remoteAddress;
+    req.from = clientAddress(peer, req.headers, proxy) ?? 'unknown';
+    req.viaHttps = viaHttps(peer, 'encrypted' in req.socket, req.headers, proxy);
+    // Before anything else: a blocked address learns nothing, not even whether a route exists.
+    if (services.blocklist.isBlocked(req.from)) throw forbidden('blocked', 'This address is blocked after too many failed sign-ins. Ask the person who runs this server.');
     const header = req.headers.authorization ?? '';
     if (!header.startsWith('Bearer ')) return;
     const found = services.accounts.userForToken(header.slice(7));
@@ -251,7 +275,12 @@ export async function buildApp(services: Services) {
       // open by forgetting a check. It runs before the request is validated:
       // a caller who is not signed in learns nothing about what a route expects.
       onRequest: async (req) => {
-        if (route.access === 'public') return;
+        if (route.access === 'public') {
+          if (services.config.publicRequestsPerMinute && !route.produces && route.id !== 'getHealth' && !publicLimit.allow(req.from)) {
+            throw new HttpError(429, 'too_many_requests', 'Too many requests. Try again in a minute.');
+          }
+          return;
+        }
         // A media address may carry a stream ticket instead of the header.
         if (route.ticket && route.method === 'GET') {
           const t = (req.query as { t?: unknown }).t;
@@ -269,6 +298,7 @@ export async function buildApp(services: Services) {
         if (route.access === 'admin' && req.account.role !== 'admin') {
           throw forbidden('admin_only', 'Only an admin can do that');
         }
+        services.server.seen(req);
         const type = req.headers['content-type'] ?? '';
         if (route.consumes === 'file' ? /^(image\/|application\/json|text\/)/.test(type) || !type : route.consumes && !/^image\//.test(type)) {
           throw new HttpError(415, 'unsupported_media_type', route.consumes === 'file'

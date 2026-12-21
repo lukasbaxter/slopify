@@ -187,6 +187,17 @@ export const authRoutes = {
     body: z.object({ device: z.string().trim().min(1).max(60).optional().describe('Default "Home Assistant"') }).nullish(),
     response: z.object({ token: z.string() }),
   }),
+  blockedAddresses: route({
+    id: 'listBlockedAddresses', method: 'GET', path: '/admin/blocked', access: 'admin',
+    summary: 'Addresses that are answered nothing after too many failed sign-ins, newest first',
+    response: z.array(z.object({ address: z.string(), blockedAt: Timestamp, reason: z.string() })),
+  }),
+  unblockAddress: route({
+    id: 'unblockAddress', method: 'DELETE', path: '/admin/blocked/:address', access: 'admin',
+    summary: 'Lift the block on an address',
+    params: z.object({ address: z.string().max(64) }),
+    response: Ok,
+  }),
   audit: route({
     id: 'listAuditEvents',
     method: 'GET',

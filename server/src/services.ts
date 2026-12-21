@@ -3,6 +3,7 @@
 import path from 'node:path';
 import { Accounts } from './auth/accounts.ts';
 import { Audit } from './auth/audit.ts';
+import { Blocklist } from './auth/blocklist.ts';
 import { Events } from './core/events.ts';
 import { VERSION } from './core/version.ts';
 import type { Config } from './core/config.ts';
@@ -25,6 +26,7 @@ import { Genres } from './library/genres.ts';
 import { Sessions } from './session/sessions.ts';
 import { Shares } from './share/shares.ts';
 import { History } from './user/history.ts';
+import { ServerInfo } from './core/serverinfo.ts';
 import { addBuiltinTasks } from './tasks/builtin.ts';
 import { Scheduler } from './tasks/scheduler.ts';
 import { Likes } from './user/likes.ts';
@@ -121,8 +123,10 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     genres,
     shares: new Shares({ db, config, library, prefs, now }),
     history,
+    server: new ServerInfo(db, config, now),
     hidden: new Hidden(db, now),
     audit: new Audit(db, now),
+    blocklist: new Blocklist({ db, now, log, after: config.loginBlockAfter, minutes: config.loginBlockMinutes }),
     events: new Events(),
     artwork,
     scanner,

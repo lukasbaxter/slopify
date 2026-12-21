@@ -15,7 +15,7 @@ import { shareRoutes } from './shares.ts';
 import { taskRoutes } from './tasks.ts';
 import { userDataRoutes } from './userdata.ts';
 import { yourLibraryRoutes } from './yourlibrary.ts';
-import { systemRoutes } from './system.ts';
+import { serverRoutes, systemRoutes } from './system.ts';
 
 export * from './route.ts';
 export * from './common.ts';
@@ -37,4 +37,4 @@ export * from './userdata.ts';
 export * from './yourlibrary.ts';
 
 /** Every route the server has. */
-export const routes = { ...systemRoutes, ...authRoutes, ...libraryRoutes, ...playbackRoutes, ...userDataRoutes, ...listeningRoutes, ...yourLibraryRoutes, ...taskRoutes, ...lyricsRoutes, ...sessionRoutes, ...scrobblingRoutes, ...recoRoutes, ...shareRoutes, ...historyRoutes, ...mixRoutes, ...offlineRoutes };
+export const routes = { ...systemRoutes, ...authRoutes, ...libraryRoutes, ...playbackRoutes, ...userDataRoutes, ...listeningRoutes, ...yourLibraryRoutes, ...taskRoutes, ...lyricsRoutes, ...sessionRoutes, ...scrobblingRoutes, ...recoRoutes, ...shareRoutes, ...historyRoutes, ...mixRoutes, ...offlineRoutes, ...serverRoutes };

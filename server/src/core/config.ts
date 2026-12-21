@@ -58,6 +58,20 @@ export interface Config {
   tokenMaxMs: number;
   /** Wrong passwords allowed per address and account per minute. */
   loginAttemptsPerMinute: number;
+  /** Failed sign-ins from one address that get it blocked until an admin lifts the block. 0: never. */
+  loginBlockAfter: number;
+  /** ... within this many minutes. */
+  loginBlockMinutes: number;
+  /** Requests a minute one address may make without being signed in. 0: no limit. */
+  publicRequestsPerMinute: number;
+  /** The reverse proxies in front of the server, as addresses or networks ("172.18.0.0/16, 10.0.0.2"). Only they are believed about who is calling. */
+  trustedProxies: string;
+  trustedProxyHops: number;
+  trustedProxyHeader: 'x-forwarded-for' | 'x-real-ip' | 'cf-connecting-ip';
+  /** What this server is called in the apps. Empty: "Slopify on <host name>". */
+  serverName: string;
+  /** The address of this server on the home network, for the apps to use at home. Empty: worked out, where that is possible. */
+  lanUrl: string;
   logLevel: string;
 }
 
@@ -105,6 +119,14 @@ export function loadConfig(from: Record<string, string | undefined> = process.en
     sharing: (env.SHARING ?? '1') !== '0',
     shareMaxDays: Math.max(1, int(env.SHARE_MAX_DAYS, 365)),
     shareMaxZipBytes: Math.min(3.9, Math.max(0.01, Number(env.SHARE_MAX_ZIP_GB ?? 2) || 2)) * 1024 ** 3,
+    loginBlockAfter: Math.max(0, int(env.LOGIN_BLOCK_AFTER, 20)),
+    loginBlockMinutes: Math.max(1, int(env.LOGIN_BLOCK_MINUTES, 10)),
+    publicRequestsPerMinute: Math.max(0, int(env.PUBLIC_REQUESTS_PER_MINUTE, 240)),
+    trustedProxies: (env.TRUSTED_PROXIES ?? '').trim(),
+    trustedProxyHops: Math.min(16, Math.max(1, int(env.TRUSTED_PROXY_HOPS, 1))),
+    trustedProxyHeader: (['x-real-ip', 'cf-connecting-ip'] as const).find((h) => h === (env.TRUSTED_PROXY_HEADER ?? '').trim().toLowerCase()) ?? 'x-forwarded-for',
+    serverName: (env.SERVER_NAME ?? '').trim().slice(0, 80),
+    lanUrl: address(env.LAN_URL),
     adminUser: env.ADMIN_USER ?? 'admin',
     adminPassword: env.ADMIN_PASSWORD ?? '',
     tokenIdleMs: int(env.TOKEN_IDLE_DAYS, 30) * 86_400_000,

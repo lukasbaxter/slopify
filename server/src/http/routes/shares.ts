@@ -57,7 +57,7 @@ export function registerShareRoutes(implement: Implement, services: Services) {
   };
   /** Takes a place in a gate for as long as the answer is being sent. */
   const enter = (gate: Gate, req: FastifyRequest, reply: FastifyReply, retryAfter: number) => {
-    const leave = gate.enter(req.ip);
+    const leave = gate.enter(req.from);
     if (!leave) {
       reply.header('retry-after', retryAfter);
       throw tooMany('Too much is being sent at once. Try again in a moment.');
@@ -70,7 +70,7 @@ export function registerShareRoutes(implement: Implement, services: Services) {
 
   implement(routes.unlockShare, async ({ params, body, req, reply }) => {
     guarded(reply);
-    if (!unlockTries.allow(req.ip)) {
+    if (!unlockTries.allow(req.from)) {
       reply.header('retry-after', 60);
       throw tooMany('Too many tries. Wait a minute.');
     }
@@ -81,7 +81,7 @@ export function registerShareRoutes(implement: Implement, services: Services) {
       // For this link's addresses only, and never sent along from another site.
       reply.header(
         'set-cookie',
-        `${cookie.name}=${cookie.value}; Path=/; Max-Age=${UNLOCK_MS / 1000}; HttpOnly; SameSite=Strict${req.protocol === 'https' ? '; Secure' : ''}`,
+        `${cookie.name}=${cookie.value}; Path=/; Max-Age=${UNLOCK_MS / 1000}; HttpOnly; SameSite=Strict${req.viaHttps ? '; Secure' : ''}`,
       );
     }
     return OK;

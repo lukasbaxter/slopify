@@ -4,21 +4,22 @@ import type { Implement, Services } from '../app.ts';
 
 const OK = { ok: true as const };
 
-export function registerAuthRoutes(implement: Implement, { accounts, audit, artwork }: Services) {
+export function registerAuthRoutes(implement: Implement, { accounts, audit, artwork, blocklist }: Services) {
   implement(routes.login, async ({ body, req }) => {
     try {
-      return await accounts.login({ ...body, address: req.ip });
+      return await accounts.login({ ...body, address: req.from });
     } catch (err) {
       if (err instanceof HttpError && err.status === 401) {
-        audit.record({ event: 'login.failed', target: body.username, address: req.ip });
+        audit.record({ event: 'login.failed', target: body.username, address: req.from });
+        if (blocklist.failed(req.from, body.username)) audit.record({ event: 'address.blocked', target: req.from, address: req.from });
       }
       throw err;
     }
   });
 
   implement(routes.register, async ({ body, req }) => {
-    const made = await accounts.register({ ...body, address: req.ip });
-    audit.record({ event: 'user.registered', actor: made.user, target: made.user.name, address: req.ip, details: { by: 'invitation' } });
+    const made = await accounts.register({ ...body, address: req.from });
+    audit.record({ event: 'user.registered', actor: made.user, target: made.user.name, address: req.from, details: { by: 'invitation' } });
     return made;
   });
 
@@ -34,14 +35,14 @@ export function registerAuthRoutes(implement: Implement, { accounts, audit, artw
 
   implement(routes.createInvite, ({ user, req }) => {
     const made = accounts.createInvite(user.id);
-    audit.record({ event: 'invite.created', actor: user, address: req.ip, details: { expiresAt: made.expiresAt } });
+    audit.record({ event: 'invite.created', actor: user, address: req.from, details: { expiresAt: made.expiresAt } });
     return made;
   });
 
   implement(routes.householdToken, ({ user, params, body, req }) => {
     const device = body?.device ?? 'Home Assistant';
     const token = accounts.householdToken(params.id, device);
-    audit.record({ event: 'household-token.created', actor: user, target: params.id, address: req.ip, details: { device } });
+    audit.record({ event: 'household-token.created', actor: user, target: params.id, address: req.from, details: { device } });
     return { token };
   });
 
@@ -56,7 +57,7 @@ export function registerAuthRoutes(implement: Implement, { accounts, audit, artw
 
   implement(routes.changePassword, async ({ user, tokenId, body, req }) => {
     await accounts.changePassword(user, tokenId, body.current, body.password);
-    audit.record({ event: 'password.changed', actor: user, target: user.id, address: req.ip });
+    audit.record({ event: 'password.changed', actor: user, target: user.id, address: req.from });
     return OK;
   });
 
@@ -71,25 +72,32 @@ export function registerAuthRoutes(implement: Implement, { accounts, audit, artw
 
   implement(routes.createUser, async ({ user, body, req }) => {
     const made = await accounts.createUser(body.name, body.role);
-    audit.record({ event: 'user.created', actor: user, target: made.user.name, address: req.ip, details: { role: body.role } });
+    audit.record({ event: 'user.created', actor: user, target: made.user.name, address: req.from, details: { role: body.role } });
     return made;
   });
 
   implement(routes.setUserRole, ({ user, params, body, req }) => {
     const changed = accounts.setRole(params.id, body.role);
-    audit.record({ event: 'user.role', actor: user, target: changed.name, address: req.ip, details: { role: body.role } });
+    audit.record({ event: 'user.role', actor: user, target: changed.name, address: req.from, details: { role: body.role } });
     return changed;
   });
 
   implement(routes.resetUserPassword, async ({ user, params, req }) => {
     const reset = await accounts.resetPassword(params.id);
-    audit.record({ event: 'password.reset', actor: user, target: reset.user.name, address: req.ip });
+    audit.record({ event: 'password.reset', actor: user, target: reset.user.name, address: req.from });
     return reset;
   });
 
   implement(routes.deleteUser, ({ user, params, req }) => {
     accounts.deleteUser(params.id);
-    audit.record({ event: 'user.deleted', actor: user, target: params.id, address: req.ip });
+    audit.record({ event: 'user.deleted', actor: user, target: params.id, address: req.from });
+    return OK;
+  });
+
+  implement(routes.blockedAddresses, () => blocklist.list());
+  implement(routes.unblockAddress, ({ user, params, req }) => {
+    if (!blocklist.unblock(params.address)) throw new HttpError(404, 'not_found', 'That address is not blocked');
+    audit.record({ event: 'address.unblocked', actor: user, target: params.address, address: req.from });
     return OK;
   });
 }

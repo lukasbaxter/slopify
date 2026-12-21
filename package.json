@@ -12,7 +12,8 @@
     "check": "tsc --noEmit -p packages/contract && tsc --noEmit -p server && tsc --noEmit -p plugins && tsc --noEmit -p web",
     "build": "npm run -s build -w web",
     "test": "npm test -w server",
-    "openapi": "npm run -s openapi -w server"
+    "openapi": "npm run -s openapi -w server",
+    "ios:contract": "node ios/tools/generate.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",

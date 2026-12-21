@@ -52,6 +52,16 @@ export const deviceId: string = (() => {
 })();
 
 let onSignedOut: () => void = () => {};
+// A call that changes something of the account's ("playlists", "likes"...)
+// says so here as soon as it went through, so the page that made the change
+// shows it without waiting for the live connection, which may be down. Each
+// carries an id; the server's own word about the same change is then skipped.
+let onChanged: (topic: string) => void = () => {};
+export const whenChanged = (fn: (topic: string) => void) => { onChanged = fn; };
+const ownChanges = new Set<string>();
+/** Whether this change id is one of this page's own calls (asked once per id). */
+export const wasOwnChange = (id: string | null) => !!id && ownChanges.delete(id);
+
 /** Called when the server no longer knows our token. */
 export const whenSignedOut = (fn: () => void) => { onSignedOut = fn; };
 
@@ -68,6 +78,9 @@ export async function call<R extends Route>(route: R, ...rest: R extends { param
   const args = (rest[0] ?? {}) as { params?: Record<string, unknown>; query?: Record<string, unknown>; body?: unknown; signal?: AbortSignal };
   const headers: Record<string, string> = { 'x-device-id': deviceId };
   if (token) headers.authorization = `Bearer ${token}`;
+  const changes = (route as { changes?: string }).changes;
+  const changeId = changes ? randomId() : null;
+  if (changeId) headers['x-change-id'] = changeId;
   let body: BodyInit | undefined;
   if (route.consumes) {
     const file = args.body as Blob;
@@ -84,8 +97,14 @@ export async function call<R extends Route>(route: R, ...rest: R extends { param
     if (res.status === 401 && said?.error === 'unauthorized' && token && route.access !== 'public') onSignedOut();
     throw new ApiError(res.status, said?.error ?? 'error', said?.message ?? `${res.status}`);
   }
-  if (route.produces) return (await res.blob()) as Answer<R>;
-  return (await res.json()) as Answer<R>;
+  const answer = (route.produces ? await res.blob() : await res.json()) as Answer<R>;
+  if (changes && changeId) {
+    if (ownChanges.size > 200) ownChanges.clear();
+    ownChanges.add(changeId);
+    // After the caller has had the answer: what it sets must not be overwritten by a reload that started earlier.
+    setTimeout(() => onChanged(changes), 0);
+  }
+  return answer;
 }
 
 /** The address of a picture, sized for where it is shown. */

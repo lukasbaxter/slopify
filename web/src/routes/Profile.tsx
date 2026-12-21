@@ -86,6 +86,17 @@ export function Profile() {
       )}
       <div className="pad">
         {error && <div className="banner error">{error}</div>}
+        {playlists.length > 0 && (
+          <section>
+            <div className="shelf-head"><h2>{t('Public Playlists')}</h2></div>
+            <div className="shelf">
+              {playlists.map((p) => (
+                <Card key={p.id} title={p.name} subtitle={t('By {name}', { name })} image={artUrl(p.art, 320)}
+                  onOpen={() => navigate(to.playlist(p.id))} onPlay={() => play({ kind: 'playlist', id: p.id })} />
+              ))}
+            </div>
+          </section>
+        )}
         {artists.length > 0 && (
           <section>
             <div className="shelf-head"><h2>{t('Top artists this month')}</h2></div>
@@ -110,17 +121,6 @@ export function Profile() {
             {phone && tracks.length > 5 && (
               <button className="btn-secondary seeall" onClick={() => setAll((v) => !v)}>{all ? t('See less') : t('See all')}</button>
             )}
-          </section>
-        )}
-        {playlists.length > 0 && (
-          <section>
-            <div className="shelf-head"><h2>{t('Public Playlists')}</h2></div>
-            <div className="shelf">
-              {playlists.map((p) => (
-                <Card key={p.id} title={p.name} subtitle={t('By {name}', { name })} image={artUrl(p.art, 320)}
-                  onOpen={() => navigate(to.playlist(p.id))} onPlay={() => play({ kind: 'playlist', id: p.id })} />
-              ))}
-            </div>
           </section>
         )}
         {!stats && !error && <p className="placeholder-note">{t('Loading…')}</p>}

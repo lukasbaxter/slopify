@@ -111,3 +111,5 @@ document.addEventListener('visibilitychange', () => {
 // A song that has played is in the play log: the shortcuts (what was picked
 // last) are asked for again, so the pick shows without a reload.
 onChange('plays', refreshHome);
+// A playlist renamed or given a new cover is on the Home page too.
+onChange('playlists', refreshHome);

@@ -6,7 +6,7 @@
 import type { ClientMessage, DeviceInfo, ServerMessage, Session } from '@slopify/contract';
 import { API_PREFIX } from '@slopify/contract';
 import type { z } from 'zod';
-import { type Answer, call, deviceId, routes } from '../api/client.ts';
+import { type Answer, call, deviceId, routes, wasOwnChange, whenChanged } from '../api/client.ts';
 import { createStore } from '../lib/store.ts';
 import { deviceName } from './auth.ts';
 
@@ -52,6 +52,10 @@ export function onChange(topic: string, fn: () => void): () => void {
   return () => topics.get(topic)?.delete(fn);
 }
 
+const tell = (topic: string) => { for (const fn of [...(topics.get(topic) ?? [])]) fn(); };
+// This page's own changes, as soon as the call went through.
+whenChanged(tell);
+
 let socket: WebSocket | null = null;
 let wanted = false;
 let retryMs = 1000;
@@ -80,7 +84,7 @@ export async function connect() {
     const m = JSON.parse(String(e.data)) as Incoming;
     if (m.type === 'session') accept(m.session);
     else if (m.type === 'devices') devices.set(m.devices);
-    else if (m.type === 'change') for (const fn of [...(topics.get(m.topic) ?? [])]) fn();
+    else if (m.type === 'change') { if (!wasOwnChange(m.changeId)) tell(m.topic); }
     else if (m.type === 'pong') clockOffset = Date.now() - m.serverTime;
   };
   ws.onclose = () => {

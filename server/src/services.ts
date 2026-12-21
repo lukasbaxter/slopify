@@ -15,6 +15,8 @@ import { FfmpegPool } from './playback/ffmpeg.ts';
 import { Sources } from './playback/sources.ts';
 import { Tickets } from './playback/tickets.ts';
 import { Transcoder } from './playback/transcoder.ts';
+import { addBuiltinTasks } from './tasks/builtin.ts';
+import { Scheduler } from './tasks/scheduler.ts';
 import { Likes } from './user/likes.ts';
 import { Playlists } from './user/playlists.ts';
 import { Plays } from './user/plays.ts';
@@ -61,7 +63,10 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const library = new Library(db);
   const playlists = new Playlists(db, library, artwork, now);
   const likes = new Likes(db, library, now);
+  const scheduler = new Scheduler(db, now, log);
+  addBuiltinTasks(scheduler, { config, scanner, transcoder });
   return {
+    scheduler,
     config,
     db,
     log,

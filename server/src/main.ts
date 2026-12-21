@@ -19,9 +19,12 @@ if (firstAdmin?.generatedPassword) {
 await services.transcoder.load();
 
 await app.listen({ port: config.port, host: config.host });
+// The one clock for background work.
+services.scheduler.start();
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, async () => {
+    await services.scheduler.stop();
     await app.close();
     services.db.close();
     process.exit(0);

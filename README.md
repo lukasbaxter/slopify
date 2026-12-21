@@ -25,6 +25,9 @@ version is on `main`.
   play log with Home, top songs of each year and listening statistics, and
   settings shared between devices, and Your Library in the person's own
   order and folders.
+- Scheduled tasks: one list of every background chore, with its schedule
+  (every N hours, daily, weekly, when files change, or off), how it last
+  went, and Run now.
 - Accounts: invitations, profile pictures, household sign-ins for a home
   controller, an audit log.
 - `slopify reset-password [name]` gives an account a new temporary password

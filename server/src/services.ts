@@ -19,6 +19,7 @@ import { Loudness } from './playback/loudness.ts';
 import { Sources } from './playback/sources.ts';
 import { Tickets } from './playback/tickets.ts';
 import { Transcoder } from './playback/transcoder.ts';
+import { Sessions } from './session/sessions.ts';
 import { addBuiltinTasks } from './tasks/builtin.ts';
 import { Scheduler } from './tasks/scheduler.ts';
 import { Likes } from './user/likes.ts';
@@ -35,6 +36,8 @@ export interface ServiceOptions {
   readTags?: TagReader;
   /** Tests replace where lyrics are looked up. */
   lyricsProviders?: LyricsProvider[];
+  /** Tests make shuffling repeatable. */
+  random?: () => number;
 }
 
 export function createServices(config: Config, options: ServiceOptions = {}): Services {
@@ -69,6 +72,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const library = new Library(db);
   const playlists = new Playlists(db, library, artwork, now);
   const likes = new Likes(db, library, now);
+  const plays = new Plays(db, library, playlists, now);
   const loudness = new Loudness({ db, sources, pool, now, log });
   const lyrics = new Lyrics({
     db,
@@ -80,8 +84,10 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   });
   const scheduler = new Scheduler(db, now, log);
   addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics });
+  const sessions = new Sessions({ db, library, likes, playlists, plays, now, ...(options.random && { random: options.random }) });
   return {
     lyrics,
+    sessions,
     loudness,
     scheduler,
     config,
@@ -92,7 +98,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     likes,
     yourLibrary: new YourLibrary(db, playlists, likes, artwork, now),
     playlists,
-    plays: new Plays(db, library, playlists, now),
+    plays,
     prefs: new Prefs(db, now),
     audit: new Audit(db, now),
     events: new Events(),

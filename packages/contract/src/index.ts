@@ -5,6 +5,7 @@ import { libraryRoutes } from './library.ts';
 import { listeningRoutes } from './listening.ts';
 import { lyricsRoutes } from './lyrics.ts';
 import { playbackRoutes } from './playback.ts';
+import { sessionRoutes } from './session.ts';
 import { taskRoutes } from './tasks.ts';
 import { userDataRoutes } from './userdata.ts';
 import { yourLibraryRoutes } from './yourlibrary.ts';
@@ -17,10 +18,11 @@ export * from './library.ts';
 export * from './listening.ts';
 export * from './lyrics.ts';
 export * from './playback.ts';
+export * from './session.ts';
 export * from './system.ts';
 export * from './tasks.ts';
 export * from './userdata.ts';
 export * from './yourlibrary.ts';
 
 /** Every route the server has. */
-export const routes = { ...systemRoutes, ...authRoutes, ...libraryRoutes, ...playbackRoutes, ...userDataRoutes, ...listeningRoutes, ...yourLibraryRoutes, ...taskRoutes, ...lyricsRoutes };
+export const routes = { ...systemRoutes, ...authRoutes, ...libraryRoutes, ...playbackRoutes, ...userDataRoutes, ...listeningRoutes, ...yourLibraryRoutes, ...taskRoutes, ...lyricsRoutes, ...sessionRoutes };

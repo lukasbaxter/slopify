@@ -30,6 +30,7 @@ import type { Tickets } from '../playback/tickets.ts';
 import type { Transcoder } from '../playback/transcoder.ts';
 import { registerLibraryRoutes } from './routes/library.ts';
 import { registerLyricsRoutes } from './routes/lyrics.ts';
+import type { Sessions } from '../session/sessions.ts';
 import type { Scheduler } from '../tasks/scheduler.ts';
 import type { Likes } from '../user/likes.ts';
 import type { Playlists } from '../user/playlists.ts';
@@ -39,8 +40,10 @@ import type { YourLibrary } from '../user/yourlibrary.ts';
 import { registerYourLibraryRoutes } from './routes/yourlibrary.ts';
 import { registerListeningRoutes } from './routes/listening.ts';
 import { registerPlaybackRoutes } from './routes/playback.ts';
+import { registerSessionRoutes } from './routes/session.ts';
 import { registerTaskRoutes } from './routes/tasks.ts';
 import { registerUserDataRoutes } from './routes/userdata.ts';
+import { registerSessionSocket } from './socket.ts';
 import { registerSystemRoutes } from './routes/system.ts';
 
 export { VERSION } from '../core/version.ts';
@@ -66,6 +69,7 @@ export interface Services {
   audit: Audit;
   yourLibrary: YourLibrary;
   scheduler: Scheduler;
+  sessions: Sessions;
   events: Events;
   /** For things that happen outside a request, e.g. a scan. */
   log: (message: string) => void;
@@ -235,6 +239,8 @@ export async function buildApp(services: Services) {
   registerYourLibraryRoutes(implement, services);
   registerTaskRoutes(implement, services);
   registerLyricsRoutes(implement, services);
+  registerSessionRoutes(implement, services);
+  await registerSessionSocket(app, services);
 
   // The server must do everything the contract promises.
   const missing = Object.values(contractRoutes).filter((r) => !implemented.has(r.id));

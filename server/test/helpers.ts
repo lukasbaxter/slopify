@@ -8,7 +8,7 @@ import { buildApp } from '../src/http/app.ts';
 import { createServices } from '../src/services.ts';
 
 /** A whole server on an in-memory database, with a clock the test controls. */
-export async function testServer(overrides: Partial<Config> = {}, options: { realTags?: boolean; lyricsProviders?: LyricsProvider[] } = {}) {
+export async function testServer(overrides: Partial<Config> = {}, options: { realTags?: boolean; lyricsProviders?: LyricsProvider[]; random?: () => number } = {}) {
   const clock = { now: 1_800_000_000_000 };
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'slopify-test-'));
   const music = new FakeMusic(path.join(root, 'music'));
@@ -29,15 +29,16 @@ export async function testServer(overrides: Partial<Config> = {}, options: { rea
     ...(!options.realTags && { readTags: music.readTags }),
     // Never the real lyrics server from a test.
     lyricsProviders: options.lyricsProviders ?? [],
+    ...(options.random && { random: options.random }),
   });
   await services.accounts.ensureFirstAdmin();
   const app = await buildApp(services);
 
-  const call = async (method: string, path: string, opts: { token?: string; body?: unknown } = {}) => {
+  const call = async (method: string, path: string, opts: { token?: string; body?: unknown; headers?: Record<string, string> } = {}) => {
     const res = await app.inject({
       method: method as 'GET',
       url: `/api/v1${path}`,
-      headers: opts.token ? { authorization: `Bearer ${opts.token}` } : {},
+      headers: { ...(opts.token && { authorization: `Bearer ${opts.token}` }), ...opts.headers },
       ...(opts.body !== undefined && { payload: opts.body as object }),
     });
     return { status: res.statusCode, body: res.json() };

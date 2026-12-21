@@ -24,6 +24,15 @@ version is on `main`.
 - Volume normalisation: every song is measured once (EBU R128); tracks
   carry their gain, and streams can be encoded with it for players that
   cannot scale audio themselves.
+- The play session, one per account, owned by the server: the queue (play
+  next, add, remove with undo, move), shuffle, repeat, the sleep timer, which
+  device makes the sound and moving it to another. Devices send what the
+  listener wants and play what the session says; the queue rules exist once,
+  in `server/src/session/queue.ts`. The playing device gets the next songs
+  along with the current one and keeps playing when the server is out of
+  reach. Listening is logged from its reports (plays, and how each song was
+  left). Live over a WebSocket at `/api/v1/session/socket`; its messages are
+  `ClientMessage` and `ServerMessage` in `packages/contract/src/session.ts`.
 - Lyrics: a `.lrc` beside the song, the song's own tags, then an LRCLIB
   server; line-timed and word- or character-timed (karaoke). What is looked
   up is saved beside the song.

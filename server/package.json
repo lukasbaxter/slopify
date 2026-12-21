@@ -20,5 +20,8 @@
     "fastify-type-provider-zod": "^7.0.0",
     "music-metadata": "^13.6.3",
     "zod": "^4.6.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.2"
   }
 }

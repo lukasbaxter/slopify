@@ -26,6 +26,7 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, async () => {
     await services.scheduler.stop();
     await app.close();
+    services.sessions.close();
     services.db.close();
     process.exit(0);
   });

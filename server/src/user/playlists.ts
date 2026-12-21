@@ -86,6 +86,7 @@ export class Playlists {
   delete(userId: string, id: string) {
     this.summary(userId, id);
     this.db.run('DELETE FROM playlists WHERE id = ?', id);
+    this.db.run("DELETE FROM library_places WHERE user_id = ? AND kind = 'playlist' AND item_id = ?", userId, id);
   }
 
   setCover(userId: string, id: string, image: Uint8Array): SummaryRow {

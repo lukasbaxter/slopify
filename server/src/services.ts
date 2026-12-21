@@ -19,6 +19,7 @@ import { Likes } from './user/likes.ts';
 import { Playlists } from './user/playlists.ts';
 import { Plays } from './user/plays.ts';
 import { Prefs } from './user/prefs.ts';
+import { YourLibrary } from './user/yourlibrary.ts';
 
 export interface ServiceOptions {
   dbFile?: string;
@@ -59,13 +60,15 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   });
   const library = new Library(db);
   const playlists = new Playlists(db, library, artwork, now);
+  const likes = new Likes(db, library, now);
   return {
     config,
     db,
     log,
     accounts,
     library,
-    likes: new Likes(db, library, now),
+    likes,
+    yourLibrary: new YourLibrary(db, playlists, likes, artwork, now),
     playlists,
     plays: new Plays(db, library, playlists, now),
     prefs: new Prefs(db, now),

@@ -40,3 +40,26 @@ test('a database from a newer version is refused', () => {
   db.close();
   assert.throws(() => openDb(file, []), /newer Slopify/);
 });
+
+test('a transaction inside a transaction is undone by itself', () => {
+  const db = openDb(':memory:');
+  db.raw.exec('CREATE TABLE t (n INTEGER)');
+  db.transaction(() => {
+    db.run('INSERT INTO t VALUES (1)');
+    assert.throws(() =>
+      db.transaction(() => {
+        db.run('INSERT INTO t VALUES (2)');
+        throw new Error('inner');
+      }));
+    db.transaction(() => db.run('INSERT INTO t VALUES (3)'));
+  });
+  assert.deepEqual(db.all<{ n: number }>('SELECT n FROM t ORDER BY n').map((r) => r.n), [1, 3]);
+  assert.throws(() =>
+    db.transaction(() => {
+      db.transaction(() => db.run('INSERT INTO t VALUES (4)'));
+      throw new Error('outer');
+    }));
+  assert.deepEqual(db.all<{ n: number }>('SELECT n FROM t ORDER BY n').map((r) => r.n), [1, 3]);
+  db.transaction(() => db.run('INSERT INTO t VALUES (5)'));
+  assert.equal(db.all('SELECT n FROM t').length, 3);
+});

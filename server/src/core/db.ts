@@ -41,17 +41,27 @@ export class Db {
   }
 
   /** Everything `fn` does lands together or not at all. */
+  /**
+   * All of it or none of it. May be used inside another transaction: the
+   * inner one is then a savepoint, undone by itself if it throws.
+   */
   transaction<T>(fn: () => T): T {
-    this.raw.exec('BEGIN IMMEDIATE');
+    const outer = this.depth === 0;
+    const savepoint = `level${this.depth}`;
+    this.raw.exec(outer ? 'BEGIN IMMEDIATE' : `SAVEPOINT ${savepoint}`);
+    this.depth++;
     try {
       const result = fn();
-      this.raw.exec('COMMIT');
+      this.depth--;
+      this.raw.exec(outer ? 'COMMIT' : `RELEASE ${savepoint}`);
       return result;
     } catch (err) {
-      this.raw.exec('ROLLBACK');
+      this.depth = outer ? 0 : this.depth - 1;
+      this.raw.exec(outer ? 'ROLLBACK' : `ROLLBACK TO ${savepoint}; RELEASE ${savepoint}`);
       throw err;
     }
   }
+  private depth = 0;
 
   get version(): number {
     return this.get<{ user_version: number }>('PRAGMA user_version')!.user_version;

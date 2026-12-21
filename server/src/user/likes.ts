@@ -34,6 +34,8 @@ export class Likes {
   remove(kind: Kind, userId: string, id: string) {
     const k = KINDS[kind];
     this.db.run(`DELETE FROM ${k.table} WHERE user_id = ? AND ${k.column} = ?`, userId, id);
+    // Its place in Your Library goes too, so saving it again puts it on top like anything new.
+    if (kind !== 'track') this.db.run('DELETE FROM library_places WHERE user_id = ? AND kind = ? AND item_id = ?', userId, kind, id);
   }
 
   private rows(kind: Kind, userId: string, limit = -1, offset = 0) {

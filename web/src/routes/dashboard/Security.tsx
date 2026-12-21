@@ -8,6 +8,7 @@ import { notify, warn } from '../../state/ui.ts';
 import { Field, Hint, Section, Toggle, ago, dateTime, useLoad, useRun } from '../settings/parts.tsx';
 
 type Blocking = Answer<typeof routes.blocking>;
+type Proxies = Answer<typeof routes.trustedProxies>;
 
 // A whole number that saves when the field is left or Enter is pressed.
 function NumberField({ label, value, min, max, onSave }: { label: string; value: number; min: number; max: number; onSave: (n: number) => void }) {
@@ -49,6 +50,59 @@ function AutomaticBlocking() {
         </>
       )}
       <Hint>{t('Addresses on a home network are never blocked by themselves.')}</Hint>
+    </Section>
+  );
+}
+
+// The reverse proxies the server believes about who is calling. Saved with
+// its button, and after that the server says how this very request reached it.
+function TrustedProxies() {
+  const { value: saved, setValue, error } = useLoad(() => call(routes.trustedProxies));
+  const { value: check, reload: recheck } = useLoad(() => call(routes.connectionCheck));
+  const { busy, run } = useRun();
+  const [draft, setDraft] = useState<Partial<Proxies>>({});
+  const now = saved ? { ...saved, ...draft } : null;
+  const unsaved = !!saved && (Object.keys(draft) as (keyof Proxies)[]).some((k) => draft[k] !== saved[k]);
+  const save = (e: FormEvent) => {
+    e.preventDefault();
+    void run(t('Could not save'), async () => {
+      setValue(await call(routes.setTrustedProxies, { body: draft }));
+      setDraft({});
+      await recheck();
+    }, t('Saved'));
+  };
+  return (
+    <Section id="proxies" title={t('Trusted proxies')} admin>
+      {error && <Hint>{t('Could not reach the server: {error}', { error })}</Hint>}
+      {now && (
+        <form className="lb-form" onSubmit={save}>
+          <Field label={t('Proxy addresses')} hint={t('Addresses or networks, separated by commas. Empty: no proxy stands in front.')}>
+            <input className="settings-input" value={now.proxies} onChange={(e) => setDraft((d) => ({ ...d, proxies: e.target.value }))} placeholder="172.18.0.0/16, 10.0.0.2" spellCheck="false" autoCapitalize="none" autoComplete="off" />
+          </Field>
+          <Field label={t('Header with the caller\'s address')} style={{ marginTop: 10 }}>
+            <select className="settings-input" value={now.header} onChange={(e) => setDraft((d) => ({ ...d, header: e.target.value as Proxies['header'] }))}>
+              <option value="x-forwarded-for">X-Forwarded-For</option>
+              <option value="x-real-ip">X-Real-IP</option>
+              <option value="cf-connecting-ip">CF-Connecting-IP (Cloudflare)</option>
+            </select>
+          </Field>
+          <Field label={t('Proxies in a row')} style={{ marginTop: 10 }}>
+            <input type="number" className="settings-input dash-number" min={1} max={16} value={now.hops}
+              onChange={(e) => { const n = Math.round(Number(e.target.value)); if (n >= 1 && n <= 16) setDraft((d) => ({ ...d, hops: n })); }} />
+          </Field>
+          <div className="settings-actions" style={{ alignItems: 'center' }}>
+            <button type="submit" className="primary" disabled={busy || !unsaved}>{busy ? t('Saving…') : unsaved ? t('Save') : t('Saved')}</button>
+            {unsaved && <button type="button" className="btn-secondary" disabled={busy} onClick={() => setDraft({})}>{t('Discard changes')}</button>}
+            {unsaved && <small style={{ color: 'var(--fg-dim)' }}>{t('Not saved yet')}</small>}
+          </div>
+        </form>
+      )}
+      {check && (
+        <Hint>
+          {t('This request came from {peer}, and the server takes you to be {client}.', { peer: check.peer ?? t('unknown'), client: check.client ?? t('unknown') })}
+        </Hint>
+      )}
+      {check?.warnings.map((w) => <div key={w.code} className="settings-hint logs-error">{w.message}</div>)}
     </Section>
   );
 }
@@ -185,6 +239,7 @@ export function SecurityTab() {
     <>
       <AutomaticBlocking />
       <Addresses />
+      <TrustedProxies />
       <Audit />
     </>
   );

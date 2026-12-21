@@ -44,7 +44,17 @@ test('behind a trusted proxy the caller is who the proxy says; without trust, th
   const other = (await untrusted.ask('GET', '/admin/connection-check', through)).json();
   assert.deepEqual([other.client, other.https, other.warnings.map((w: any) => w.code)], ['172.20.0.1', false, ['proxy_not_trusted']]);
 
-  // The address people reach the server at is learnt from signed-in https requests.
+  // The admin names the proxy in the dashboard: it holds from the next request, without a restart.
+  assert.deepEqual((await untrusted.ask('GET', '/admin/trusted-proxies')).json(), { proxies: '', hops: 1, header: 'x-forwarded-for' });
+  const refused = await untrusted.ask('PUT', '/admin/trusted-proxies', { body: { proxies: '172.20.0.0/16, nonsense' } });
+  assert.deepEqual([refused.statusCode, refused.json().message], [400, '"nonsense" is not an address or a network']);
+  assert.deepEqual((await untrusted.ask('PUT', '/admin/trusted-proxies', { body: { proxies: ' 172.20.0.0/16  10.9.9.9 ' } })).json(), { proxies: '172.20.0.0/16, 10.9.9.9', hops: 1, header: 'x-forwarded-for' });
+  const now = (await untrusted.ask('GET', '/admin/connection-check', through)).json();
+  assert.deepEqual([now.client, now.https, now.warnings], [OUTSIDE, true, []]);
+  const real = (await untrusted.ask('PUT', '/admin/trusted-proxies', { body: { header: 'x-real-ip' } })).json();
+  assert.deepEqual([real.proxies, real.header], ['172.20.0.0/16, 10.9.9.9', 'x-real-ip']);
+  assert.equal((await untrusted.ask('GET', '/admin/connection-check', { from: '172.20.0.1', headers: { 'x-real-ip': '203.0.113.50' } })).json().client, '203.0.113.50');
+
   const addresses = (await s.ask('GET', '/server/addresses')).json();
   assert.deepEqual(addresses.public, ['https://music.example.org']);
   // ... not from a host name the caller made up without the proxy, nor from an address in digits.

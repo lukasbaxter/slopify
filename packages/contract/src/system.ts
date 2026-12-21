@@ -12,6 +12,14 @@ export const systemRoutes = {
   }),
 };
 
+const TrustedProxies = z
+  .object({
+    proxies: z.string().max(2000).describe('Addresses and networks, separated by commas ("10.0.0.2, 172.18.0.0/16"). Empty: there is no proxy'),
+    hops: z.number().int().min(1).max(16).describe('How many proxies in a row stand in front'),
+    header: z.enum(['x-forwarded-for', 'x-real-ip', 'cf-connecting-ip']).describe('The header the proxy writes the caller\'s address into'),
+  })
+  .meta({ id: 'TrustedProxies' });
+
 const Report = z
   .object({
     id: z.string(),
@@ -71,6 +79,17 @@ export const serverRoutes = {
       https: z.boolean(),
       warnings: z.array(z.object({ code: z.enum(['proxy_not_trusted', 'client_unknown', 'client_is_proxy']), message: z.string() })),
     }),
+  }),
+  trustedProxies: route({
+    id: 'getTrustedProxies', method: 'GET', path: '/admin/trusted-proxies', access: 'admin',
+    summary: 'The reverse proxies whose word about the caller\'s address is believed',
+    response: TrustedProxies,
+  }),
+  setTrustedProxies: route({
+    id: 'setTrustedProxies', method: 'PUT', path: '/admin/trusted-proxies', access: 'admin',
+    summary: 'Change the trusted proxies. It holds from the next request on.',
+    body: TrustedProxies.partial(),
+    response: TrustedProxies,
   }),
   sendReport: route({
     id: 'sendReport', method: 'POST', path: '/reports', access: 'user',

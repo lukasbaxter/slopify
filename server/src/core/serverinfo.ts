@@ -8,7 +8,7 @@ import os from 'node:os';
 import type { FastifyRequest } from 'fastify';
 import type { Config } from './config.ts';
 import type { Db } from './db.ts';
-import { calledHost, parseNetworks, type ProxySettings } from './proxy.ts';
+import { calledHost, type ProxySettings } from './proxy.ts';
 
 const MAX_ORIGINS = 5;
 const ORIGIN_KEPT_MS = 30 * 86_400_000;
@@ -18,15 +18,15 @@ export class ServerInfo {
   private readonly db: Db;
   private readonly config: Config;
   private readonly now: () => number;
-  private readonly proxy: ProxySettings;
+  private readonly proxies: { current: ProxySettings };
   /** https addresses people have reached the server at, and when last. */
   private origins: Record<string, number>;
 
-  constructor(db: Db, config: Config, now: () => number) {
+  constructor(db: Db, config: Config, now: () => number, proxies: { current: ProxySettings }) {
     this.db = db;
     this.config = config;
     this.now = now;
-    this.proxy = { proxies: parseNetworks(config.trustedProxies), hops: config.trustedProxyHops, header: config.trustedProxyHeader };
+    this.proxies = proxies;
     try {
       this.origins = JSON.parse(this.state('public_origins') ?? '{}') as Record<string, number>;
     } catch {
@@ -83,7 +83,7 @@ export class ServerInfo {
    */
   seen(req: FastifyRequest): void {
     if (!req.viaHttps) return;
-    const host = calledHost(req.socket.remoteAddress, req.headers, this.proxy);
+    const host = calledHost(req.socket.remoteAddress, req.headers, this.proxies.current);
     const name = host.replace(/:\d+$/, '');
     if (!/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(name) || /^[\d.]+$/.test(name) || name.endsWith('.local')) return;
     const origin = `https://${host}`;

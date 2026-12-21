@@ -6,7 +6,7 @@
 //
 // Contract: @slopify/contract 0.2.0-dev, API prefix /api/v1. The contract carries no API version number
 // of its own; GET /capabilities answers with the running server's `apiVersion`.
-// 192 routes, 367 types (327 structs, 27 string enums, 13 unions).
+// 194 routes, 370 types (329 structs, 28 string enums, 13 unions).
 //
 // How the contract is read:
 // - A schema with a name in the contract keeps it (Track, Session). What a route takes and answers is named
@@ -5925,6 +5925,65 @@ public struct CheckConnectionResponse: Codable, Sendable, Hashable {
     }
 }
 
+public struct TrustedProxies: Codable, Sendable, Hashable {
+    /// Addresses and networks, separated by commas ("10.0.0.2, 172.18.0.0/16"). Empty: there is no proxy
+    public var proxies: String
+    /// How many proxies in a row stand in front
+    public var hops: Int
+    /// The header the proxy writes the caller's address into
+    public var header: Header
+
+    public init(proxies: String, hops: Int, header: Header) {
+        self.proxies = proxies
+        self.hops = hops
+        self.header = header
+    }
+
+    /// The header the proxy writes the caller's address into
+    public enum Header: OpenStringEnum {
+        case xForwardedFor
+        case xRealIp
+        case cfConnectingIp
+        /// A value this version of the app does not know, as the server sent it.
+        case unknown(String)
+
+        public static let allCases: [Header] = [.xForwardedFor, .xRealIp, .cfConnectingIp]
+
+        public init(rawValue: String) {
+            switch rawValue {
+            case "x-forwarded-for": self = .xForwardedFor
+            case "x-real-ip": self = .xRealIp
+            case "cf-connecting-ip": self = .cfConnectingIp
+            default: self = .unknown(rawValue)
+            }
+        }
+
+        public var rawValue: String {
+            switch self {
+            case .xForwardedFor: "x-forwarded-for"
+            case .xRealIp: "x-real-ip"
+            case .cfConnectingIp: "cf-connecting-ip"
+            case .unknown(let value): value
+            }
+        }
+    }
+}
+
+public struct SetTrustedProxiesBody: Codable, Sendable, Hashable {
+    /// Addresses and networks, separated by commas ("10.0.0.2, 172.18.0.0/16"). Empty: there is no proxy
+    public var proxies: String?
+    /// How many proxies in a row stand in front
+    public var hops: Int?
+    /// The header the proxy writes the caller's address into
+    public var header: TrustedProxies.Header?
+
+    public init(proxies: String? = nil, hops: Int? = nil, header: TrustedProxies.Header? = nil) {
+        self.proxies = proxies
+        self.hops = hops
+        self.header = header
+    }
+}
+
 public struct SendReportBody: Codable, Sendable, Hashable {
     public var message: String
     /// Default: [].
@@ -6046,6 +6105,18 @@ extension Routes {
     /// `GET /admin/connection-check`, admins only
     public static let connectionCheck = Route<NoValue, NoValue, NoValue, CheckConnectionResponse>(
         id: "checkConnection", method: .get, path: "/admin/connection-check", access: .admin)
+
+    /// The reverse proxies whose word about the caller's address is believed
+    ///
+    /// `GET /admin/trusted-proxies`, admins only
+    public static let trustedProxies = Route<NoValue, NoValue, NoValue, TrustedProxies>(
+        id: "getTrustedProxies", method: .get, path: "/admin/trusted-proxies", access: .admin)
+
+    /// Change the trusted proxies. It holds from the next request on.
+    ///
+    /// `PUT /admin/trusted-proxies`, admins only
+    public static let setTrustedProxies = Route<NoValue, NoValue, SetTrustedProxiesBody, TrustedProxies>(
+        id: "setTrustedProxies", method: .put, path: "/admin/trusted-proxies", access: .admin)
 
     /// Report a problem to the people who run this server, with the app's recent log lines. Ten an hour.
     ///

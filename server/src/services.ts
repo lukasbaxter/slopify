@@ -10,6 +10,7 @@ import { Pairing } from './auth/pairing.ts';
 import { Mail } from './mail/mail.ts';
 import { Audit } from './auth/audit.ts';
 import { Blocklist } from './auth/blocklist.ts';
+import { TrustedProxies } from './core/trustedproxies.ts';
 import { Events } from './core/events.ts';
 import { VERSION } from './core/version.ts';
 import type { Config } from './core/config.ts';
@@ -125,6 +126,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const mixes = new Mixes({ db, mixer, genres, now, ...(options.random && { random: options.random }) });
   const sessions = new Sessions({ db, library, likes, playlists, plays, prefs, mixer, now, ...(options.random && { random: options.random }) });
   const scrobbling = new Scrobbling({ db, config, plays, now, log, ...(options.fetch && { fetch: options.fetch }) });
+  const proxies = new TrustedProxies(db, { proxies: config.trustedProxies, hops: config.trustedProxyHops, header: config.trustedProxyHeader });
   return {
     lyrics,
     sessions,
@@ -151,7 +153,8 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     genres,
     shares: new Shares({ db, config, library, prefs, now }),
     history,
-    server: new ServerInfo(db, config, now),
+    server: new ServerInfo(db, config, now, proxies),
+    proxies,
     hidden: new Hidden(db, now),
     audit: new Audit(db, now),
     blocklist: new Blocklist({ db, now, log, after: config.loginBlockAfter, minutes: config.loginBlockMinutes }),

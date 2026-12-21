@@ -26,9 +26,10 @@ import type { Config } from '../core/config.ts';
 import type { Db } from '../core/db.ts';
 import { forbidden, HttpError, unauthorized } from '../core/errors.ts';
 import { RateLimit } from '../core/limits.ts';
-import { clientAddress, parseNetworks, viaHttps, type ProxySettings } from '../core/proxy.ts';
+import { clientAddress, viaHttps } from '../core/proxy.ts';
 import type { ServerInfo } from '../core/serverinfo.ts';
 import type { Blocklist } from '../auth/blocklist.ts';
+import type { TrustedProxies } from '../core/trustedproxies.ts';
 import type { Artwork } from '../library/artwork.ts';
 import type { Library } from '../library/library.ts';
 import type { Scanner } from '../library/scanner.ts';
@@ -106,6 +107,7 @@ export interface Services {
   history: History;
   server: ServerInfo;
   blocklist: Blocklist;
+  proxies: TrustedProxies;
   mixer: Mixer;
   mixes: Mixes;
   genres: Genres;
@@ -179,15 +181,12 @@ export async function buildApp(services: Services) {
   app.decorateRequest('ticket', null);
   app.decorateRequest('from', 'unknown');
   app.decorateRequest('viaHttps', false);
-  const proxy: ProxySettings = {
-    proxies: parseNetworks(services.config.trustedProxies),
-    hops: services.config.trustedProxyHops,
-    header: services.config.trustedProxyHeader,
-  };
   /** Callers that are not signed in may ask only so often. Pictures and audio are not counted: a page shows many, and they have limits of their own. */
   const publicLimit = new RateLimit(services.config.publicRequestsPerMinute, 60_000, () => services.sessions.clock());
   app.addHook('onRequest', async (req) => {
     const peer = req.socket.remoteAddress;
+    // Read for each request: the admin may change the trusted proxies while the server runs.
+    const proxy = services.proxies.current;
     req.from = clientAddress(peer, req.headers, proxy) ?? 'unknown';
     req.viaHttps = viaHttps(peer, 'encrypted' in req.socket, req.headers, proxy);
     // Before anything else: a blocked address learns nothing, not even whether a route exists.

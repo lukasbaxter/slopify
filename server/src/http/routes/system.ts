@@ -1,14 +1,14 @@
 import crypto from 'node:crypto';
 import { routes } from '@slopify/contract';
 import { RateLimit } from '../../core/limits.ts';
-import { clientAddress, isPrivate, parseNetworks, plainAddress, within } from '../../core/proxy.ts';
+import { clientAddress, isPrivate, plainAddress, within } from '../../core/proxy.ts';
 import { notFound, tooMany } from '../../core/errors.ts';
 import { LICENSE, SOURCE_URL } from '../../core/version.ts';
 import { VERSION, type Implement, type Services } from '../app.ts';
 
 const OK = { ok: true } as const;
 
-export function registerSystemRoutes(implement: Implement, { db, config, server, sessions, passkeys }: Services) {
+export function registerSystemRoutes(implement: Implement, { db, config, server, sessions, passkeys, proxies: trusted, audit }: Services) {
   const now = () => sessions.clock();
   implement(routes.health, () => ({ ok: true as const, version: VERSION }));
 
@@ -32,32 +32,39 @@ export function registerSystemRoutes(implement: Implement, { db, config, server,
     return { proof: server.proof(query.u, query.n) };
   });
 
-  const proxies = parseNetworks(config.trustedProxies);
+  implement(routes.trustedProxies, () => trusted.rules());
+  implement(routes.setTrustedProxies, ({ user, body, req }) => {
+    const next = trusted.set(body);
+    audit.record({ event: 'proxies.changed', actor: user, address: req.from, details: { ...next } });
+    return next;
+  });
+
   implement(routes.connectionCheck, ({ req }) => {
+    const { proxies, hops, header } = trusted.current;
     const peer = plainAddress(req.socket.remoteAddress ?? '');
     const headers: Record<string, string> = {};
     for (const name of ['x-forwarded-for', 'x-real-ip', 'cf-connecting-ip', 'x-forwarded-proto', 'x-forwarded-host', 'forwarded']) {
       const value = req.headers[name];
       if (value !== undefined) headers[name] = String(value).slice(0, 500);
     }
-    const client = clientAddress(req.socket.remoteAddress, req.headers, { proxies, hops: config.trustedProxyHops, header: config.trustedProxyHeader });
+    const client = clientAddress(req.socket.remoteAddress, req.headers, { proxies, hops, header });
     const warnings: { code: 'proxy_not_trusted' | 'client_unknown' | 'client_is_proxy'; message: string }[] = [];
     const forwarded = Object.keys(headers).some((h) => h !== 'x-forwarded-proto' && h !== 'x-forwarded-host');
     if (peer && forwarded && !within(peer, proxies)) {
       warnings.push({
         code: 'proxy_not_trusted',
-        message: `This request came through a proxy at ${peer} that the server does not trust, so everyone looks like ${peer}. Add it to TRUSTED_PROXIES.`,
+        message: `This request came through a proxy at ${peer} that the server does not trust, so everyone looks like ${peer}. Add it to the trusted proxies.`,
       });
     }
     if (!client) {
       warnings.push({
         code: 'client_unknown',
-        message: `The trusted proxy sent no usable ${config.trustedProxyHeader} header (or there are more proxies in a row than TRUSTED_PROXY_HOPS). Callers are treated as unknown.`,
+        message: `The trusted proxy sent no usable ${header} header (or there are more proxies in a row than the trusted proxies allow for). Callers are treated as unknown.`,
       });
     } else if (peer && within(peer, proxies) && isPrivate(client) && headers['x-forwarded-proto'] === 'https') {
       warnings.push({
         code: 'client_is_proxy',
-        message: `Through the proxy you appear as ${client}, an address of a private network. If you are not on the server's own network, another proxy stands in front: add it to TRUSTED_PROXIES and raise TRUSTED_PROXY_HOPS.`,
+        message: `Through the proxy you appear as ${client}, an address of a private network. If you are not on the server's own network, another proxy stands in front: add it to the trusted proxies and raise the number of proxies in a row.`,
       });
     }
     return { peer, headers, client, https: req.viaHttps, warnings };

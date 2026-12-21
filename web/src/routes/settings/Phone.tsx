@@ -127,10 +127,9 @@ function MainPage() {
           </label>
         ))}
         <SetRow title={t('Reset to default')} chev={false} onClick={() => savePrefs({ theme: DEFAULT_THEME })} disabled={themeEquals(theme, DEFAULT_THEME)} />
-        <p className="settings-caption">{t('Saved to your account and applied to every Slopify you have open.')}</p>
 
         <h2>{t('Account')}</h2>
-        <SetRow title={t(PAGES.account!.title)} sub={user?.email || t('No address yet.')} onClick={() => open('account')} />
+        <SetRow title={t(PAGES.account!.title)} sub={user?.email ?? undefined} onClick={() => open('account')} />
         <SetRow title={t(PAGES.security!.title)} sub={user?.twoStep ? t('Two-step sign-in is on') : t('Two-step sign-in is off')} onClick={() => open('security')} />
         <SetRow title={t(PAGES.shares!.title)} sub={t('The links you made, and when they end')} onClick={() => open('shares')} />
 

@@ -45,8 +45,8 @@ function DesktopSettings({ section }: { section?: string }) {
         <PasswordSection />
         <Security />
         <Shares />
-        <Help />
         <About />
+        <Help />
       </div>
     </div>
   );

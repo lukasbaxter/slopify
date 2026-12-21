@@ -76,7 +76,7 @@ export function Scrobbling({ phone = false }: { phone?: boolean }) {
   if (phone) {
     return (
       <form className="pad settings" onSubmit={link}>
-        <p className="settings-caption">{t('Every song you play for at least half its length is sent to ListenBrainz as a listen. Get the token from listenbrainz.org, under Settings.')}</p>
+        <p className="settings-caption">{t('Get the token from listenbrainz.org, under Settings.')}</p>
         {lb?.available === false ? <p className="settings-caption">{t('This server has no ListenBrainz address set.')}</p> : tokenField}
         <button type="submit" className="settings-save" disabled={busy || !token.trim() || lb?.available === false}>{saved ? t('Saved') : t('Save')}</button>
         <p className="settings-caption">{status}{waiting ? ` ${waiting}` : ''}</p>

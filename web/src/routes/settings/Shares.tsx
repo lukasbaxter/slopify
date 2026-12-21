@@ -90,7 +90,6 @@ export function Shares() {
   };
   return (
     <Section id="shares" title={t('Shared links')}>
-      <Hint gap>{t('Links you made to a song, an album or a playlist. Anyone who has one can listen without an account, until it ends.')}</Hint>
       {list && !list.length && <Hint>{t('No links yet. Make one with Share on a song, an album or a playlist.')}</Hint>}
       {!!list?.length && (
         <ul className="admin-list">

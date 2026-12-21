@@ -72,8 +72,7 @@ export function LogsDialog({ onClose }: { onClose: () => void }) {
 export function Help() {
   const [open, setOpen] = useState(false);
   return (
-    <Section id="help" title={t('Help')}>
-      <Hint gap>{t('What this device logged. Something wrong? Send a report with it.')}</Hint>
+    <Section id="help">
       <button className="btn-secondary" onClick={() => setOpen(true)}>{t('Logs and problem reports')}</button>
       {open && <LogsDialog onClose={() => setOpen(false)} />}
     </Section>

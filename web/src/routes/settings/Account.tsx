@@ -41,7 +41,6 @@ export function ProfileSection() {
               </div>
             </form>
           )}
-          <div className="settings-hint">{t('Profile picture is stored on your account and shows on every device.')}</div>
           {user?.avatar && (
             <button type="button" className="btn-secondary" style={{ marginTop: 12 }} disabled={busy}
               onClick={() => void run(t('Could not remove the photo'), async () => me.set(await call(routes.removeAvatar)), t('Profile picture removed'))}>{t('Remove photo')}</button>
@@ -83,10 +82,7 @@ export function EmailSection() {
 
   return (
     <Section id="email" title={t('Email')}>
-      <Hint gap>
-        {user?.email ? t('Your address is {email}.', { email: user.email }) : t('No address yet.')}{' '}
-        {t('It signs in like your name does, and is where codes are mailed when you forget your password.')}
-      </Hint>
+      {user?.email && <Hint gap>{t('Your address is {email}.', { email: user.email })}</Hint>}
       {pending ? (
         <form className="lb-form" onSubmit={confirm}>
           <Field label={t('Code')} hint={t('Mailed to {email}. Your address changes once the code is confirmed.', { email: pending })}>

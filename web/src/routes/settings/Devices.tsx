@@ -14,7 +14,6 @@ export function Devices() {
   const others = (list || []).filter((d) => !d.current).length;
   return (
     <Section id="devices" title={t('Devices')}>
-      <Hint gap>{t('Where this account is signed in.')}</Hint>
       {list && (
         <ul className="admin-list">
           {list.map((d) => (

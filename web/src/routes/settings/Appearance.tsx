@@ -18,7 +18,6 @@ export function Appearance() {
   const theme = useTheme();
   return (
     <Section id="appearance" title={t('Appearance')}>
-      <Hint gap>{t('Saved to your account and applied to every Slopify you have open, instantly.')}</Hint>
       <div className="theme-presets">
         {THEME_PRESETS.map((p) => (
           <button key={p.name} className={`theme-preset ${themeEquals(p.theme, theme) ? 'on' : ''}`} onClick={() => savePrefs({ theme: p.theme })}

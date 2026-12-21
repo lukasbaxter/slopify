@@ -29,7 +29,6 @@ targets:
         # this list when that folder compiles against the new core.
         excludes:
           - "Features/Account/Old/**"
-          - "Features/Detail/Old/**"
           - "Features/Home/Old/**"
           - "Features/Library/Old/**"
           - "Features/NowPlaying/Old/**"
@@ -75,7 +74,6 @@ targets:
         # Tests of folders that are still excluded from the app target.
         excludes:
           - "Account/**"
-          - "Detail/**"
           - "Home/**"
           - "Library/**"
           - "NowPlaying/**"

@@ -153,11 +153,23 @@ final class AppModel {
     /// For scripted runs of a debug build (a simulator test against a local server): signs in
     /// with the account named in the environment, when nobody is signed in.
     ///   SLOPIFY_DEBUG_SERVER, SLOPIFY_DEBUG_USER, SLOPIFY_DEBUG_PASSWORD
+    /// and opens a page once signed in:
+    ///   SLOPIFY_DEBUG_ROUTE=album:<id> | artist:<id>
     func debugSignInIfAsked() async {
         let env = ProcessInfo.processInfo.environment
-        guard account.state == .signedOut, let address = env["SLOPIFY_DEBUG_SERVER"], let base = URL(string: address),
-              let user = env["SLOPIFY_DEBUG_USER"], let password = env["SLOPIFY_DEBUG_PASSWORD"] else { return }
-        try? await account.signIn(base: base, username: user, password: password)
+        if account.state == .signedOut, let address = env["SLOPIFY_DEBUG_SERVER"], let base = URL(string: address),
+           let user = env["SLOPIFY_DEBUG_USER"], let password = env["SLOPIFY_DEBUG_PASSWORD"] {
+            try? await account.signIn(base: base, username: user, password: password)
+        }
+        guard account.state == .signedIn, let route = env["SLOPIFY_DEBUG_ROUTE"]?.split(separator: ":", maxSplits: 1).map(String.init), route.count == 2 else { return }
+        // After the shell's first frame: a page pushed before the tab's root is on screen
+        // leaves the root unloaded, and the swipe-back pans are installed from there.
+        try? await Task.sleep(for: .milliseconds(600))
+        switch route[0] {
+        case "album": nav.push(.album(id: route[1]))
+        case "artist": nav.push(.artist(id: route[1]))
+        default: break
+        }
     }
     #endif
 }

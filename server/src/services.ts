@@ -7,7 +7,6 @@ import { Plugins, type FetchLike } from './plugins/plugins.ts';
 import { isSynced, parseLrc } from './lyrics/lrc.ts';
 import { Pairing } from './auth/pairing.ts';
 import { Mail } from './mail/mail.ts';
-import { sendMail, type SendMail } from './mail/smtp.ts';
 import { Audit } from './auth/audit.ts';
 import { Blocklist } from './auth/blocklist.ts';
 import { Events } from './core/events.ts';
@@ -45,8 +44,6 @@ import { YourLibrary } from './user/yourlibrary.ts';
 export interface ServiceOptions {
   /** Tests: what plugins reach instead of the internet. */
   pluginFetch?: FetchLike;
-  /** Tests: where mail goes instead of to a mail server. */
-  sendMail?: SendMail;
   dbFile?: string;
   now?: () => number;
   log?: (message: string) => void;
@@ -139,7 +136,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     passkeys: new Passkeys(db, config, accounts, now),
     plugins,
     pairing: new Pairing(accounts, now),
-    mail: new Mail({ db, config, accounts, now, send: options.sendMail ?? sendMail, log }),
+    mail: new Mail({ db, config, accounts, now, plugins, log }),
     library,
     likes,
     yourLibrary: new YourLibrary(db, playlists, likes, artwork, now),

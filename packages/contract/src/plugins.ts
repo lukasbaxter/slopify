@@ -16,11 +16,16 @@ export const Plugin = z
     version: z.string(),
     builtIn: z.boolean().describe('Came with the server, as opposed to added in the plugins folder'),
     enabled: z.boolean(),
-    provides: z.array(z.string()).describe('What it answers now: lyrics, albumCover, artistPicture, artistBackdrop'),
+    provides: z.array(z.string()).describe('What it does now: lyrics, albumCover, artistPicture, artistBackdrop, sendMail'),
     error: z.string().nullable().describe('Why it could not start, when it could not'),
     settings: z.array(PluginSetting),
+    actions: z
+      .array(z.object({ id: z.string(), label: z.string(), help: z.string().optional(), input: z.array(TaskSetting).describe('What to ask for before running it') }))
+      .describe('Buttons for its page: "Send a test message"'),
   })
   .meta({ id: 'Plugin' });
+
+const Values = z.record(z.string(), z.union([z.string().max(2000), z.number(), z.boolean()]));
 
 export const pluginRoutes = {
   plugins: route({
@@ -34,8 +39,15 @@ export const pluginRoutes = {
     params: z.object({ id: z.string() }),
     body: z.object({
       enabled: z.boolean().optional(),
-      values: z.record(z.string(), z.union([z.string().max(2000), z.number(), z.boolean()])).optional(),
+      values: Values.optional(),
     }),
     response: Plugin,
+  }),
+  runPluginAction: route({
+    id: 'runPluginAction', method: 'POST', path: '/plugins/:id/actions/:action', access: 'admin',
+    summary: "Press one of a plugin's buttons. The answer says what happened, or (`ok: false`) why it did not work, in the plugin's own words.",
+    params: z.object({ id: z.string(), action: z.string() }),
+    body: z.object({ values: Values.optional() }).nullish(),
+    response: z.object({ ok: z.boolean(), message: z.string() }),
   }),
 };

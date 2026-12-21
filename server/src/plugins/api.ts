@@ -20,6 +20,9 @@
 // plugins folder of the data directory (PLUGINS_DIR). A plugin runs inside
 // the server with all its rights: add only ones you trust.
 
+/** A value an admin fills in. */
+export type Value = string | number | boolean;
+
 /** A knob an admin sets in the app. A `secret` (a password, an API key) is stored but never shown again. */
 export type Setting = { key: string; label: string; help?: string } & (
   | { type: 'select'; options: { value: string; label: string }[]; default: string }
@@ -52,6 +55,9 @@ export interface SongWanted { title: string; artist: string; album: string; dura
 /** Lyrics as text. `synced` is in LRC form ("[00:12.34] line", optionally with <00:12.50> word times). */
 export interface LyricsFound { synced?: string | null; plain?: string | null; instrumental?: boolean }
 
+/** A plain-text message. `senderName` is what the server is called, to show beside the from address. */
+export interface MailMessage { to: string; subject: string; text: string; senderName: string }
+
 export interface AlbumWanted { title: string; artist: string; year: number | null; mbid: string | null }
 export interface ArtistWanted { name: string; mbid: string | null }
 /** A picture: where it is, or the picture itself (JPEG, PNG or WebP). */
@@ -69,6 +75,23 @@ export interface Provides {
   artistPicture?(artist: ArtistWanted): Promise<PictureFound | null>;
   /** A wide picture for the top of the artist's page. */
   artistBackdrop?(artist: ArtistWanted): Promise<PictureFound | null>;
+  /**
+   * Sends a message. With a plugin that can, the server mails codes: for a
+   * forgotten password, to sign in, to confirm an address. Throws, in words
+   * an admin can act on, when the message did not go out.
+   */
+  sendMail?(message: MailMessage): Promise<void>;
+}
+
+/** A button on the plugin's page in the admin's settings: "Send a test message", "Check the connection". */
+export interface Action {
+  id: string;
+  label: string;
+  help?: string;
+  /** What to ask for before it runs. */
+  input?: Exclude<Setting, { type: 'secret' }>[];
+  /** Does it, and returns one line saying what happened. What it throws is shown to the admin as it is. */
+  run(host: Host, values: Record<string, Value>, provides: Provides): Promise<string>;
 }
 export type Capability = keyof Provides;
 
@@ -82,6 +105,7 @@ export interface Plugin {
   /** On for a server that has never been told otherwise. Default: off. */
   enabledByDefault?: boolean;
   settings?: Setting[];
+  actions?: Action[];
   /** Called when the plugin is switched on, and again whenever its settings change. */
   setup(host: Host): Provides | Promise<Provides>;
 }

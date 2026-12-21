@@ -9,4 +9,5 @@ export function registerPluginRoutes(implement: Implement, { plugins, audit }: S
     audit.record({ event: 'plugin.changed', actor: user, target: params.id, address: req.from, details: { enabled: changed.enabled, settings: Object.keys(body.values ?? {}) } });
     return changed;
   });
+  implement(routes.runPluginAction, ({ params, body }) => plugins.act(params.id, params.action, body?.values ?? {}));
 }

@@ -12,7 +12,7 @@ import { parseSetting } from '../tasks/scheduler.ts';
 import type { Answer, Capability, Host, Plugin, Provides, Setting } from './api.ts';
 
 type Value = string | number | boolean;
-const CAPABILITIES: Capability[] = ['lyrics', 'albumCover', 'artistPicture', 'artistBackdrop'];
+const CAPABILITIES: Capability[] = ['lyrics', 'albumCover', 'artistPicture', 'artistBackdrop', 'sendMail'];
 const TIMEOUT_MS = 15_000;
 const MAX_BYTES = 30 * 1024 * 1024;
 
@@ -159,6 +159,10 @@ export class Plugins {
       enabled: this.enabled(l),
       provides: CAPABILITIES.filter((c) => typeof l.provides[c] === 'function'),
       error: l.error,
+      actions: (l.plugin.actions ?? []).map((a) => ({
+        id: a.id, label: a.label, ...(a.help && { help: a.help }),
+        input: (a.input ?? []).map((def) => ({ ...def, value: def.default }) as z.infer<typeof TaskSetting>),
+      })),
       settings: (l.plugin.settings ?? []).map((def) =>
         def.type === 'secret'
           ? { key: def.key, label: def.label, ...(def.help && { help: def.help }), type: 'secret' as const, set: this.value(def, saved) !== '' }
@@ -196,6 +200,25 @@ export class Plugins {
     );
     await this.start(id);
     return this.shown(l);
+  }
+
+  /** Runs one of a plugin's actions. What it says, or why it failed, is for the admin. */
+  async act(id: string, actionId: string, given: Record<string, Value>): Promise<{ ok: boolean; message: string }> {
+    const l = this.loaded.get(id);
+    const action = l?.plugin.actions?.find((a) => a.id === actionId);
+    if (!l || !action) throw notFound('plugin action');
+    if (!this.enabled(l)) throw badRequest('Switch the plugin on first');
+    const values: Record<string, Value> = {};
+    for (const def of action.input ?? []) {
+      const value = given[def.key] === undefined ? def.default : parseSetting(def, given[def.key]);
+      if (value === undefined) throw badRequest(`"${def.label}" is not valid`);
+      values[def.key] = value;
+    }
+    try {
+      return { ok: true, message: await action.run(this.host(l.plugin), values, l.provides) };
+    } catch (err) {
+      return { ok: false, message: (err as Error).message || 'It failed' };
+    }
   }
 
   // --- asking them ---------------------------------------------------------

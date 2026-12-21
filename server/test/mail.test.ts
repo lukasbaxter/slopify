@@ -1,24 +1,31 @@
 import assert from 'node:assert/strict';
 import net from 'node:net';
 import test from 'node:test';
-import { compose, isAddress, sendMail, type MailServer, type Message } from '../src/mail/smtp.ts';
+import { compose, isAddress, sendMail, type MailServer, type Message } from '../../plugins/smtp/smtp.ts';
+import smtp from '../../plugins/smtp/plugin.ts';
 import { codeAt, stepAt } from '../src/auth/totp.ts';
 import { testServer } from './helpers.ts';
 
-const SERVER = { host: 'mail.example.org', port: 587, security: 'starttls', username: 'slopify@example.org', password: 'mailbox-secret', from: 'slopify@example.org' };
+type Sent = { to: string; subject: string; text: string; senderName: string };
 
 async function setup(options: { configured?: boolean } = {}) {
-  const sent: { server: MailServer; message: Message }[] = [];
+  const sent: { message: Sent }[] = [];
   let failing: Error | null = null;
-  const s = await testServer({ loginAttemptsPerMinute: 50 }, {
-    sendMail: async (server, message) => {
-      if (failing) throw failing;
-      sent.push({ server, message });
-    },
-  });
+  const s = await testServer({ loginAttemptsPerMinute: 50 });
+  // A plugin that "sends" into a list.
+  if (options.configured !== false) {
+    await s.services.plugins.add({
+      id: 'testmail', name: 'Test mail', description: '', version: '1', enabledByDefault: true,
+      setup: () => ({
+        sendMail: async (message) => {
+          if (failing) throw failing;
+          sent.push({ message });
+        },
+      }),
+    });
+  }
   const token = await s.login('admin', 'first-password');
   const me = (method: string, path: string, body?: unknown) => s.call(method, path, { token, body });
-  if (options.configured !== false) await me('PUT', '/admin/mail', SERVER);
   const lastCode = () => /^\s+(\d{6})$/m.exec(sent.at(-1)!.message.text)![1]!;
   /** The admin account gets an address, confirmed. */
   const giveEmail = async (email = 'me@example.org') => {
@@ -28,34 +35,17 @@ async function setup(options: { configured?: boolean } = {}) {
   return { ...s, token, me, sent, lastCode, giveEmail, fail: (err: Error | null) => (failing = err) };
 }
 
-test('an admin names the mail server; the password is kept but never shown', async () => {
-  const s = await setup({ configured: false });
-  assert.deepEqual((await s.call('GET', '/auth/methods')).body, { password: true, passkeys: false, mail: false });
-  assert.equal((await s.me('GET', '/admin/mail')).body.configured, false);
-  assert.equal((await s.me('PUT', '/admin/mail', { ...SERVER, from: 'nonsense' })).status, 400);
-  const set = await s.me('PUT', '/admin/mail', SERVER);
-  assert.deepEqual(set.body, { configured: true, host: 'mail.example.org', port: 587, security: 'starttls', username: 'slopify@example.org', passwordSet: true, from: 'slopify@example.org' });
+test('mail is there when a plugin that sends it is on, and gone when it is off', async () => {
+  const s = await setup();
   assert.equal((await s.call('GET', '/auth/methods')).body.mail, true);
-
-  // Changed without the password: the stored one stays.
-  const { password: _, ...rest } = SERVER;
-  await s.me('PUT', '/admin/mail', { ...rest, port: 465, security: 'tls' });
-  assert.equal((await s.me('POST', '/admin/mail/test', { to: 'admin@example.org' })).status, 200);
-  assert.deepEqual([s.sent[0]!.server.password, s.sent[0]!.server.port, s.sent[0]!.message.to, s.sent[0]!.message.from], ['mailbox-secret', 465, 'admin@example.org', 'slopify@example.org']);
-  // What the mail server says is told to the admin as it is.
-  const { MailError } = await import('../src/mail/smtp.ts');
-  s.fail(new MailError('The mail server did not accept the username and password (535 no)'));
-  const failed = await s.me('POST', '/admin/mail/test', { to: 'admin@example.org' });
+  // The plugin could not send: the person is told to ask an admin, not what the mail server said.
+  s.fail(new Error('535 bad credentials for box@example.org'));
+  const failed = await s.me('PUT', '/auth/me/email', { email: 'me@example.org', password: 'first-password' });
   assert.deepEqual([failed.status, failed.body.error], [502, 'mail_failed']);
-  assert.match(failed.body.message, /535 no/);
-
-  assert.equal((await s.me('DELETE', '/admin/mail')).status, 200);
+  assert.ok(!failed.body.message.includes('535'));
+  assert.ok(s.logs.some((l) => l.includes('535 bad credentials')));
+  await s.me('PUT', '/plugins/testmail', { enabled: false });
   assert.equal((await s.call('GET', '/auth/methods')).body.mail, false);
-  // Not for everyone.
-  const made = (await s.me('POST', '/users', { name: 'bo', role: 'user' })).body;
-  const bo = await s.login('bo', made.temporaryPassword);
-  await s.call('POST', '/auth/password', { token: bo, body: { password: 'bo-new-password' } });
-  assert.equal((await s.call('GET', '/admin/mail', { token: bo })).status, 403);
 });
 
 test('an account may have an address: confirmed by a mailed code, and then it signs in like the name does', async () => {
@@ -63,7 +53,7 @@ test('an account may have an address: confirmed by a mailed code, and then it si
   assert.equal((await s.me('PUT', '/auth/me/email', { email: 'Me@Example.org', password: 'wrong' })).status, 401);
   const asked = await s.me('PUT', '/auth/me/email', { email: 'Me@Example.org', password: 'first-password' });
   assert.deepEqual(asked.body, { pending: 'me@example.org' });
-  assert.equal(s.sent[0]!.message.to, 'me@example.org');
+  assert.deepEqual([s.sent[0]!.message.to, s.sent[0]!.message.senderName], ['me@example.org', 'Slopify']);
   assert.match(s.sent[0]!.message.subject, /^\d{6} is your Slopify code$/);
   // Not theirs until the code comes back.
   assert.equal((await s.me('GET', '/auth/me')).body.email, null);
@@ -201,6 +191,26 @@ test('a message is handed to a mail server the way a mail program does it', asyn
     assert.match(data, /^Subject: =\?UTF-8\?B\?/m);
     const body = data.split('\n\n')[1]!;
     assert.equal(Buffer.from(body, 'base64').toString(), 'Line one\r\n.\r\nLíne three\r\n');
+
+    // The same through the plugin, as an admin sets it up and presses "Send a test message".
+    const s = await testServer();
+    const token = await s.login('admin', 'first-password');
+    await s.services.plugins.add(smtp, true);
+    const admin = (method: string, p: string, body?: unknown) => s.call(method, p, { token, body });
+    assert.deepEqual((await admin('GET', '/plugins')).body[0].provides, []);
+    assert.equal((await s.call('GET', '/auth/methods')).body.mail, false);
+    const on = (await admin('PUT', '/plugins/smtp', { enabled: true, values: { host: '127.0.0.1', port, security: 'none', username: 'box', password: 'secret', from: 'music@example.org' } })).body;
+    assert.deepEqual([on.provides, on.settings.find((x: any) => x.key === 'password').set], [['sendMail'], true]);
+    assert.equal((await s.call('GET', '/auth/methods')).body.mail, true);
+    heard.length = 0;
+    assert.deepEqual((await admin('POST', '/plugins/smtp/actions/test', { values: { to: 'jo@example.org' } })).body, { ok: true, message: 'Sent to jo@example.org.' });
+    assert.ok(heard.includes('RCPT TO:<jo@example.org>'));
+    await admin('PUT', '/plugins/smtp', { values: { password: 'wrong' } });
+    const refused = (await admin('POST', '/plugins/smtp/actions/test', { values: { to: 'jo@example.org' } })).body;
+    assert.equal(refused.ok, false);
+    assert.match(refused.message, /did not accept the username and password \(535/);
+    assert.equal((await admin('POST', '/plugins/smtp/actions/test', { values: { to: 'nonsense' } })).body.message, 'That is not an address');
+    assert.equal((await admin('PUT', '/plugins/smtp', { values: { from: 'nonsense' } })).body.error, '"Send from" is not an address');
 
     // What the server says when it refuses is passed on; the password is not.
     await assert.rejects(sendMail({ ...box, password: 'wrong' }, message), (err: Error) => /did not accept the username and password \(535 5\.7\.8 bad credentials\)/.test(err.message) && !err.message.includes('wrong'));

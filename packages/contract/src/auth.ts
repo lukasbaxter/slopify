@@ -62,15 +62,6 @@ const Passkey = z
   .object({ id: z.string(), name: z.string(), createdAt: Timestamp, lastUsedAt: Timestamp.nullable() })
   .meta({ id: 'Passkey' });
 const PasskeyKind = z.object({ type: z.literal('public-key'), alg: z.number().int() });
-const MailSecurity = z
-  .enum(['tls', 'starttls', 'none'])
-  .describe('tls: encrypted from the start (port 465). starttls: encrypted before anything is said (port 587). none: never (port 25, same machine).');
-const MailSettings = z
-  .object({
-    configured: z.boolean(), host: z.string(), port: z.number().int(), security: MailSecurity,
-    username: z.string(), passwordSet: z.boolean(), from: z.string(),
-  })
-  .meta({ id: 'MailSettings' });
 const QuickDevice = z.object({ device: z.string(), kind: DeviceKind, address: z.string() }).meta({ id: 'QuickConnectDevice' });
 const Code = z.string().trim().min(6).max(24);
 const RecoveryCodes = z
@@ -174,7 +165,7 @@ export const authRoutes = {
     response: z.object({
       password: z.boolean(),
       passkeys: z.boolean(),
-      mail: z.boolean().describe('The server sends mail: a forgotten password can be replaced by a mailed code, and a mailed code signs in'),
+      mail: z.boolean().describe('A plugin that sends mail is switched on: a forgotten password can be replaced by a mailed code, and a mailed code signs in'),
     }),
   }),
   quickConnect: route({
@@ -252,7 +243,7 @@ export const authRoutes = {
     id: 'setEmail', method: 'PUT', path: '/auth/me/email', access: 'user', changes: 'profile',
     summary:
       "Give the account an address, or null to remove it. Takes the password. A code is mailed to the new address, and it " +
-      'counts once `/auth/me/email/confirm` gets that code; until then the old one stays.',
+      'counts once `/auth/me/email/confirm` gets that code; until then the old one stays. 409 when the server cannot send mail (no mail plugin is on).',
     body: z.object({ email: z.email().max(254).nullable(), password: z.string().min(1).max(256) }),
     response: z.object({ pending: z.string().nullable().describe('The address a code was mailed to') }),
   }),
@@ -261,35 +252,6 @@ export const authRoutes = {
     summary: 'Confirm the new address with the code mailed to it',
     body: z.object({ code: MailedCode }),
     response: User,
-  }),
-  mailSettings: route({
-    id: 'getMailSettings', method: 'GET', path: '/admin/mail', access: 'admin',
-    summary: 'The mail server this server sends through. The password is never shown.',
-    response: MailSettings,
-  }),
-  setMailSettings: route({
-    id: 'setMailSettings', method: 'PUT', path: '/admin/mail', access: 'admin',
-    summary: 'Set the mail server: any mailbox that sends (host, port, username, password). Leave `password` out to keep the stored one.',
-    body: z.object({
-      host: z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.:-]+$/),
-      port: z.number().int().min(1).max(65535),
-      security: MailSecurity,
-      username: z.string().max(254).default(''),
-      password: z.string().max(1024).optional(),
-      from: z.email().max(254),
-    }),
-    response: MailSettings,
-  }),
-  removeMailSettings: route({
-    id: 'removeMailSettings', method: 'DELETE', path: '/admin/mail', access: 'admin',
-    summary: 'Forget the mail server. The server sends no more mail.',
-    response: Ok,
-  }),
-  testMail: route({
-    id: 'testMail', method: 'POST', path: '/admin/mail/test', access: 'admin',
-    summary: "Send a test message, to see that it arrives. 502 `mail_failed` with the mail server's own words when it does not go out.",
-    body: z.object({ to: z.email().max(254) }),
-    response: Ok,
   }),
   passkeyLoginOptions: route({
     id: 'passkeyLoginOptions', method: 'POST', path: '/auth/passkeys/options', access: 'public',

@@ -146,21 +146,6 @@ export function registerAuthRoutes(implement: Implement, { accounts, audit, artw
     audit.record({ event: 'user.email', actor: user, target: user.name, address: req.from });
     return accounts.listUsers().find((u) => u.id === user.id)!;
   });
-  implement(routes.mailSettings, () => mail.settings());
-  implement(routes.setMailSettings, ({ user, body, req }) => {
-    const set = mail.configure(body);
-    audit.record({ event: 'mail.settings', actor: user, target: set.host, address: req.from });
-    return set;
-  });
-  implement(routes.removeMailSettings, ({ user, req }) => {
-    mail.forget();
-    audit.record({ event: 'mail.settings', actor: user, target: '', address: req.from, details: { removed: true } });
-    return OK;
-  });
-  implement(routes.testMail, async ({ body }) => {
-    await mail.test(body.to);
-    return OK;
-  });
   implement(routes.passkeyLoginOptions, () => passkeys.loginOptions());
   implement(routes.passkeyLogin, ({ body, req }) => {
     try {

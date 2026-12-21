@@ -73,11 +73,10 @@ version is on `main`.
 - Passkeys: sign in with a security key, a phone's fingerprint or face check,
   or a passkey kept in a password manager (Bitwarden, Vaultwarden, ...), with
   no password. Needs `PUBLIC_URL` to be the https address people use.
-- Mail, when an admin names a mail server in the app (any mailbox: host,
-  port, username, password): an account may have an address, which signs in
-  like its name does; a forgotten password is replaced with a mailed code;
-  a mailed code signs in. Without a mail server, `slopify reset-password`
-  is the way back in.
+- With the mail plugin (`smtp`) switched on and pointed at a mailbox: an
+  account may have an address, which signs in like its name does; a
+  forgotten password is replaced with a mailed code; a mailed code signs in.
+  Without it, `slopify reset-password` is the way back in.
 - Quick connect, as in Jellyfin: a new device (a TV, a car) shows six digits,
   you type them on your phone where you are signed in, and it is in. The
   other way round works too: a signed-in device shows a code for a new one
@@ -170,7 +169,7 @@ switched on and set up by an admin in the app.
 
 - The plugins that come with the server are in [`plugins/`](plugins).
   `open` (lyrics from LRCLIB) is on from the start; switch it off and the
-  server talks to nobody.
+  server talks to nobody. `smtp` sends mail through a mailbox you name.
 - Your own go in the plugins folder of the data directory: one folder
   each, holding a `plugin.ts` or `plugin.js`. They are read at start.
 - What a plugin is and can do is one short file:

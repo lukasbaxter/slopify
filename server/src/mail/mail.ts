@@ -1,19 +1,17 @@
-// Mail the server sends: codes to sign in, to choose a new password, and to
-// confirm an address. It goes out through a mail server an admin names in
-// the app (any mailbox: host, port, username, password). Without one,
-// nothing here works and the apps do not offer it.
+// Codes sent by mail: to sign in, to choose a new password, and to confirm
+// an address. The server does not send mail itself: a plugin does (smtp,
+// or any that answers `sendMail`). With none switched on, nothing here
+// works and the apps do not offer it.
 import crypto from 'node:crypto';
 import type { Accounts } from '../auth/accounts.ts';
 import type { Config } from '../core/config.ts';
 import type { Db } from '../core/db.ts';
 import { badRequest, conflict, HttpError, tooMany } from '../core/errors.ts';
 import { RateLimit } from '../core/limits.ts';
-import { isAddress, MailError, type MailServer, type SendMail } from './smtp.ts';
+import type { Plugins } from '../plugins/plugins.ts';
 
-export interface MailSettings extends MailServer {
-  /** The address mail comes from. */
-  from: string;
-}
+const ADDRESS = /^[^\s@<>"',;:\\]+@[A-Za-z0-9.-]+$/;
+export const isAddress = (v: string) => v.length <= 254 && ADDRESS.test(v);
 
 type Purpose = 'reset' | 'login' | 'email';
 const CODE_MS = 15 * 60_000;
@@ -26,73 +24,35 @@ export class Mail {
   private readonly config: Config;
   private readonly accounts: Accounts;
   private readonly now: () => number;
-  private readonly transport: SendMail;
+  private readonly plugins: Plugins;
   private readonly log: (message: string) => void;
   /** How often one account is mailed, whoever asks. */
   private readonly perAccount: RateLimit;
 
-  constructor(deps: { db: Db; config: Config; accounts: Accounts; now: () => number; send: SendMail; log: (message: string) => void }) {
+  constructor(deps: { db: Db; config: Config; accounts: Accounts; now: () => number; plugins: Plugins; log: (message: string) => void }) {
     this.db = deps.db;
     this.config = deps.config;
     this.accounts = deps.accounts;
     this.now = deps.now;
-    this.transport = deps.send;
+    this.plugins = deps.plugins;
     this.log = deps.log;
     this.perAccount = new RateLimit(5, 60 * 60_000, deps.now);
   }
 
-  // --- the mail server ---------------------------------------------------
-
-  private stored(): MailSettings | null {
-    const row = this.db.get<{ value: string }>("SELECT value FROM settings WHERE key = 'mail'");
-    return row ? (JSON.parse(row.value) as MailSettings) : null;
-  }
-
+  /** Whether a plugin that sends mail is switched on and set up. */
   get enabled() {
-    return this.stored() !== null;
-  }
-
-  /** For the admin: everything but the password. */
-  settings() {
-    const s = this.stored();
-    return s
-      ? { configured: true, host: s.host, port: s.port, security: s.security, username: s.username, passwordSet: s.password !== '', from: s.from }
-      : { configured: false, host: '', port: 587, security: 'starttls' as const, username: '', passwordSet: false, from: '' };
-  }
-
-  /** `password` left out: the stored one stays. */
-  configure(input: { host: string; port: number; security: MailServer['security']; username: string; password?: string | undefined; from: string }) {
-    if (!isAddress(input.from)) throw badRequest('The address mail is sent from is not an address');
-    const next: MailSettings = { ...input, password: input.password ?? this.stored()?.password ?? '' };
-    this.db.run("INSERT INTO settings (key, value) VALUES ('mail', ?) ON CONFLICT (key) DO UPDATE SET value = excluded.value", JSON.stringify(next));
-    return this.settings();
-  }
-
-  /** No more mail. */
-  forget() {
-    this.db.run("DELETE FROM settings WHERE key = 'mail'");
-    this.db.run('DELETE FROM mail_codes');
+    return this.plugins.providers('sendMail').length > 0;
   }
 
   private get serverName() {
     return this.config.serverName || 'Slopify';
   }
 
-  /** Sends, or throws what the mail server said. */
-  async send(to: string, subject: string, text: string) {
-    const s = this.stored();
-    if (!s) throw conflict('No mail server is set up');
-    await this.transport(s, { from: s.from, fromName: this.serverName, to, subject, text });
-  }
-
-  /** For the admin: a message to see that it arrives. What went wrong is told as it is. */
-  async test(to: string) {
-    try {
-      await this.send(to, `${this.serverName}: mail works`, `This is the test message you asked ${this.serverName} to send.\n\nMail from this server works.\n`);
-    } catch (err) {
-      if (err instanceof MailError) throw new HttpError(502, 'mail_failed', err.message);
-      throw err;
-    }
+  /** Sends, or throws what the plugin said. */
+  private async send(to: string, subject: string, text: string) {
+    const [sender] = this.plugins.providers('sendMail');
+    if (!sender) throw conflict('This server cannot send mail');
+    await sender.ask({ to, subject, text, senderName: this.serverName });
   }
 
   // --- codes ---------------------------------------------------------------
@@ -117,7 +77,7 @@ export class Mail {
       await this.send(to, `${code} is your ${this.serverName} code`, text);
     } catch (err) {
       this.log(`Mail to an account's address could not be sent: ${(err as Error).message}`);
-      if (!quiet) throw err instanceof MailError ? new HttpError(502, 'mail_failed', 'The message could not be sent. Ask an admin to check the mail settings.') : err;
+      if (!quiet) throw new HttpError(502, 'mail_failed', 'The message could not be sent. Ask an admin to check the mail settings.');
     }
   }
 

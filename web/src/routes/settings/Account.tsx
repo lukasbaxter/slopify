@@ -28,10 +28,8 @@ export function ProfileSection() {
         </label>
         <div>
           <div className="settings-name">{user?.name}</div>
-          {renaming === null ? (
-            <button type="button" className="btn-secondary" style={{ margin: '8px 0 12px' }} onClick={() => setRenaming(user?.name ?? '')}>{t('Change name')}</button>
-          ) : (
-            <form className="lb-form" style={{ margin: '8px 0 12px' }} onSubmit={rename}>
+          {renaming !== null && (
+            <form className="lb-form" style={{ margin: '12px 0 0' }} onSubmit={rename}>
               <Field label={t('Name')} hint={t('What you sign in with and what others see. No spaces or / \\ @ :')}>
                 <input className="settings-input" value={renaming} onChange={(e) => setRenaming(e.target.value)} autoFocus maxLength={64} autoComplete="username" autoCapitalize="none" spellCheck="false" />
               </Field>
@@ -41,10 +39,13 @@ export function ProfileSection() {
               </div>
             </form>
           )}
-          {user?.avatar && (
-            <button type="button" className="btn-secondary" style={{ marginTop: 12 }} disabled={busy}
-              onClick={() => void run(t('Could not remove the photo'), async () => me.set(await call(routes.removeAvatar)), t('Profile picture removed'))}>{t('Remove photo')}</button>
-          )}
+          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 16 }}>
+            {renaming === null && <button type="button" className="btn-secondary" onClick={() => setRenaming(user?.name ?? '')}>{t('Change name')}</button>}
+            {user?.avatar && (
+              <button type="button" className="btn-secondary" disabled={busy}
+                onClick={() => void run(t('Could not remove the photo'), async () => me.set(await call(routes.removeAvatar)), t('Profile picture removed'))}>{t('Remove photo')}</button>
+            )}
+          </div>
         </div>
       </div>
     </Section>

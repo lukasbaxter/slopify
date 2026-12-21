@@ -169,10 +169,12 @@ private struct AccountProfileHero: View {
     @Environment(\.detailTopInset) private var topInset
 
     var body: some View {
-        VStack(spacing: 12) {
+        // What this view draws itself is on the hero too; the modifier below only reaches children.
+        let ink = theme.heroIsland
+        return VStack(spacing: 12) {
             Button(action: onAvatar) {
-                AccountAvatar(art: art, name: name, size: 128, background: theme.sheet,
-                              initialSize: 56, initialWeight: .heavy, initialColor: theme.fg)
+                AccountAvatar(art: art, name: name, size: 128, background: ink.sheet,
+                              initialSize: 56, initialWeight: .heavy, initialColor: ink.fg)
                     .shadow(color: .black.opacity(0.5), radius: 12, y: 8)
             }
             .buttonStyle(.pressFade)
@@ -180,9 +182,9 @@ private struct AccountProfileHero: View {
             .padding(.bottom, 12)
             VStack(spacing: 4) {
                 Text(name).font(.system(size: 24, weight: .heavy)).tracking(-0.3)
-                    .foregroundStyle(theme.fg).lineLimit(2).multilineTextAlignment(.center)
+                    .foregroundStyle(ink.fg).lineLimit(2).multilineTextAlignment(.center)
                     .accessibilityAddTraits(.isHeader)
-                Text(AccountProfileLogic.playlistCount(playlistCount)).font(.system(size: 13)).foregroundStyle(theme.fgSub)
+                Text(AccountProfileLogic.playlistCount(playlistCount)).font(.system(size: 13)).foregroundStyle(ink.fgSub)
             }
         }
         .frame(maxWidth: .infinity)
@@ -190,7 +192,7 @@ private struct AccountProfileHero: View {
         .background {
             ZStack {
                 Theme.Fixed.profileHero.color
-                LinearGradient(colors: [theme.page(0), theme.bgBase], startPoint: .top, endPoint: .bottom)
+                LinearGradient(colors: [ink.page(0), ink.bgBase], startPoint: .top, endPoint: .bottom)
             }
             .ignoresSafeArea(edges: .top)
         }

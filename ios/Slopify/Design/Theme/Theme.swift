@@ -63,7 +63,10 @@ struct Theme: Hashable, Sendable {
             themeFgDim: fgDim,
             themeOnFg: fg.inkOn,
             black: light ? bg.mix(fg, 0.05) : h(0x000000),
-            page: light ? bg : h(0x121212),
+            // The web keeps #121212 here for every dark theme. Detail pages, the tab bar and the
+            // fade under the mini player sit on this colour, so a dark theme with another
+            // background left them all in the default theme's grey. The default is unchanged.
+            page: bg,
             chip: light ? surface.mix(fg, 0.08) : h(0x2a2a2a),
             field: light ? surface.mix(fg, 0.05) : h(0x1f1f1f),
             sheet: light ? surface : h(0x282828),

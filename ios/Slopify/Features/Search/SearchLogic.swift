@@ -213,6 +213,11 @@ final class SearchRecents {
 
     static func storageKey(server: String, userId: String) -> String { "slopify.recentSearches.\(server).\(userId)" }
 
+    /// Signed out: the account's searches go from this device.
+    static func forget(server: String, userId: String, defaults: UserDefaults = .standard) {
+        defaults.removeObject(forKey: storageKey(server: server, userId: userId))
+    }
+
     func use(key: String?) {
         guard key != self.key else { return }
         self.key = key

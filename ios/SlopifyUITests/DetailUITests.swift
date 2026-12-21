@@ -1,39 +1,22 @@
 import XCTest
 
-/// The album and artist pages against a real server, through the debug build's launch hooks
-/// (`SLOPIFY_DEBUG_SERVER/USER/PASSWORD/ROUTE`). Skipped unless the runner is told where:
-///
-///     TEST_RUNNER_SLOPIFY_DETAIL_SERVER=http://127.0.0.1:8113
-///     TEST_RUNNER_SLOPIFY_DETAIL_USER=admin  TEST_RUNNER_SLOPIFY_DETAIL_PASSWORD=...
-///     TEST_RUNNER_SLOPIFY_DETAIL_ALBUM="Glass Rivers"   (optional: else the album with most songs)
-///     TEST_RUNNER_SLOPIFY_DETAIL_SHOTS=/some/dir        (optional: a PNG per step)
-///
-/// The album's artist needs a second album for the last steps.
-final class DetailUITests: XCTestCase {
-    private var app: XCUIApplication!
-    private var env: [String: String] { ProcessInfo.processInfo.environment }
-
-    private struct Fixture { var albumId, albumTitle, artistId, artistName: String; var firstTracks: [String] }
-
-    override func setUpWithError() throws {
-        continueAfterFailure = false
-        guard let server = env["SLOPIFY_DETAIL_SERVER"], !server.isEmpty else {
-            throw XCTSkip("SLOPIFY_DETAIL_SERVER not set")
-        }
-    }
+/// The album and artist pages. The app is started straight into the album (the debug
+/// build's route hook), the way a widget tap starts it: the page is pushed before the tab's
+/// root has been on screen, and the gestures still have to work there.
+final class DetailUITests: UITestCase {
+    private struct Fixture { var albumId, albumTitle, artistName: String; var firstTracks: [String] }
+    override var launchesSignedIn: Bool { false }
 
     func testAlbumAndArtistPages() throws {
-        let server = env["SLOPIFY_DETAIL_SERVER"]!, user = env["SLOPIFY_DETAIL_USER"] ?? "admin", password = env["SLOPIFY_DETAIL_PASSWORD"] ?? ""
-        let fx = try fixture(server: server, user: user, password: password)
-
-        app = XCUIApplication()
-        app.launchEnvironment = ["SLOPIFY_DEBUG_SERVER": server, "SLOPIFY_DEBUG_USER": user, "SLOPIFY_DEBUG_PASSWORD": password,
-                                 "SLOPIFY_DEBUG_ROUTE": "album:\(fx.albumId)"]
-        app.launch()
+        let album = try server.album("Glass Rivers")
+        let fx = Fixture(albumId: album["id"] as? String ?? "", albumTitle: "Glass Rivers",
+                         artistName: (album["artist"] as? [String: Any])?["name"] as? String ?? "",
+                         firstTracks: Array(try server.titles(ofAlbum: "Glass Rivers").prefix(2)))
+        launch(route: "album:\(fx.albumId)")
 
         // 1. The album page.
         XCTAssertTrue(backButton.waitForExistence(timeout: 30), "the album page did not open")
-        XCTAssertTrue(row(fx.firstTracks[0]).waitForExistence(timeout: 15), "no track rows")
+        XCTAssertTrue(trackRow(fx.firstTracks[0]).waitForExistence(timeout: 15), "no track rows")
         XCTAssertTrue(app.staticTexts[fx.albumTitle].firstMatch.exists)
         XCTAssertTrue(app.buttons["Play"].exists && app.buttons["Enable shuffle"].exists && app.buttons["Save to Your Library"].exists
                       && app.buttons["Download for offline"].exists)
@@ -51,15 +34,14 @@ final class DetailUITests: XCTestCase {
         sleep(1)
 
         // 3. A tap plays: the mini player shows the song, the page's button turns to pause.
-        row(fx.firstTracks[0]).tap()
-        let mini = app.descendants(matching: .any)["miniplayer"]
+        trackRow(fx.firstTracks[0]).tap()
         XCTAssertTrue(mini.waitForExistence(timeout: 15), "no mini player")
         XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 15), "the play button did not turn to pause")
         sleep(1)
         shot("03-playing")
 
         // 4. Swipe a row right: it goes to the queue.
-        let second = row(fx.firstTracks[1])
+        let second = trackRow(fx.firstTracks[1])
         second.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.5))
             .press(forDuration: 0.05, thenDragTo: second.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.6)), withVelocity: .fast, thenHoldForDuration: 0.3)
         shot("04-swipe-queued")
@@ -120,8 +102,7 @@ final class DetailUITests: XCTestCase {
 
         // 8. Swipe back: the artist page again.
         // Mid-page, over the cover, a little diagonal: like a thumb.
-        let from = app.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.3))
-        from.press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.85, dy: 0.34)), withVelocity: .fast, thenHoldForDuration: 0)
+        drag(point(0.3, 0.3), point(0.85, 0.34))
         sleep(1)
         shot("12-swiped-back")
         XCTAssertTrue(app.staticTexts["Popular releases"].waitForExistence(timeout: 5), "the swipe did not go back to the artist")
@@ -134,68 +115,5 @@ final class DetailUITests: XCTestCase {
         app.swipeUp(velocity: .slow)
         sleep(1)
         shot("13-discography")
-    }
-
-    // MARK: Helpers
-
-    private var backButton: XCUIElement { app.buttons["Go back"].firstMatch }
-
-    /// A track row ("Title, Artist, More options").
-    private func row(_ title: String) -> XCUIElement {
-        app.buttons.matching(NSPredicate(format: "label BEGINSWITH %@ AND label CONTAINS ', More options'", title + ",")).firstMatch
-    }
-
-    private func waitGone(_ e: XCUIElement, timeout: TimeInterval = 4) -> Bool {
-        let p = NSPredicate(format: "exists == false OR hittable == false")
-        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: p, object: e)], timeout: timeout) == .completed
-    }
-
-    private func shot(_ name: String) {
-        let png = XCUIScreen.main.screenshot().pngRepresentation
-        let a = XCTAttachment(data: png, uniformTypeIdentifier: "public.png")
-        a.name = name; a.lifetime = .keepAlways
-        add(a)
-        if let dir = env["SLOPIFY_DETAIL_SHOTS"], !dir.isEmpty {
-            try? FileManager.default.createDirectory(atPath: dir, withIntermediateDirectories: true)
-            try? png.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
-        }
-    }
-
-    /// Asks the server which album to open.
-    private func fixture(server: String, user: String, password: String) throws -> Fixture {
-        let base = try XCTUnwrap(URL(string: server)).appendingPathComponent("api/v1")
-        let login = try json(base.appendingPathComponent("auth/login"), body: ["username": user, "password": password, "device": "DetailUITests"])
-        let token = try XCTUnwrap(login["token"] as? String, "sign-in failed")
-        let list = try json(base.appendingPathComponent("albums").appending(queryItems: [URLQueryItem(name: "limit", value: "500")]), token: token)
-        let albums = try XCTUnwrap(list["items"] as? [[String: Any]])
-        let wanted = env["SLOPIFY_DETAIL_ALBUM"]
-        let pick = wanted.flatMap { w in albums.first { $0["title"] as? String == w } }
-            ?? albums.max { ($0["trackCount"] as? Int ?? 0) < ($1["trackCount"] as? Int ?? 0) }
-        let summary = try XCTUnwrap(pick, "the library has no albums")
-        let id = try XCTUnwrap(summary["id"] as? String)
-        let album = try json(base.appendingPathComponent("albums/\(id)"), token: token)
-        let artist = try XCTUnwrap(album["artist"] as? [String: Any])
-        let titles = (album["tracks"] as? [[String: Any]] ?? []).compactMap { $0["title"] as? String }
-        XCTAssertGreaterThanOrEqual(titles.count, 2, "the album needs two songs")
-        return Fixture(albumId: id, albumTitle: album["title"] as? String ?? "", artistId: artist["id"] as? String ?? "",
-                       artistName: artist["name"] as? String ?? "", firstTracks: Array(titles.prefix(2)))
-    }
-
-    private func json(_ url: URL, body: [String: Any]? = nil, token: String? = nil) throws -> [String: Any] {
-        var req = URLRequest(url: url)
-        if let body {
-            req.httpMethod = "POST"
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
-        }
-        if let token { req.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization") }
-        var result: Result<Data, Error> = .failure(URLError(.timedOut))
-        let done = expectation(description: url.path)
-        URLSession.shared.dataTask(with: req) { data, _, error in
-            result = data.map { .success($0) } ?? .failure(error ?? URLError(.badServerResponse))
-            done.fulfill()
-        }.resume()
-        wait(for: [done], timeout: 20)
-        return try XCTUnwrap(JSONSerialization.jsonObject(with: result.get()) as? [String: Any], "not an object: \(url.path)")
     }
 }

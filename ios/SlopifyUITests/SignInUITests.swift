@@ -1,52 +1,34 @@
 import XCTest
 
-/// The sign-in flow, driven for real against a local server:
-///
-///     TEST_RUNNER_SLOPIFY_TEST_SERVER=http://127.0.0.1:8111 \
-///     TEST_RUNNER_SLOPIFY_TEST_PASSWORD=<the server's ADMIN_PASSWORD> \
-///     xcodebuild ... test -only-testing:SlopifyUITests/SignInUITests
-///
-/// Skipped without them. `SLOPIFY_TEST_USER` names another admin than "admin";
-/// `SLOPIFY_TEST_SHOTS` is a folder to put screenshots in. Whoever an earlier run left signed
-/// in on the simulator (the Keychain outlives the app) is signed out first.
+/// The sign-in flow, typed by hand: the server address, a wrong password, a forced password
+/// change, a mailed code (only with `SLOPIFY_UITEST_MAILBOX`, against a server whose mail goes
+/// to that file) and Quick Connect. It signs in as the fixture's second account, so the
+/// admin's sign-ins (the other tests', the stand-in device's) stay as they are.
 /// The test ends a sign-in the way another device would ("sign out everywhere else" through
 /// the API) and opens the app again: the server does not close the open socket of a sign-in
 /// it has ended, so a running app only learns of it at its next call.
-final class SignInUITests: XCTestCase {
-    private var app: XCUIApplication!
-    private var server = ""
-    private var admin = "admin"
-    private var password = ""
-    private var shots: URL?
-    /// The file a test mail server appends what it is sent to (`SLOPIFY_TEST_MAILBOX`); the
-    /// mail steps run only with it, against a server whose mail goes there.
-    private var mailbox: URL?
-    private var shotCount = 0
+final class SignInUITests: UITestCase {
+    override var launchesSignedIn: Bool { false }
+    private var account: String { config.user2 }
+    private var password: String { config.password2 }
+    private var mailbox: URL? { config.mailbox.map { URL(fileURLWithPath: $0) } }
 
     override func setUpWithError() throws {
-        continueAfterFailure = false
-        let env = ProcessInfo.processInfo.environment
-        guard let s = env["SLOPIFY_TEST_SERVER"], !s.isEmpty, let p = env["SLOPIFY_TEST_PASSWORD"] else {
-            throw XCTSkip("no server given (SLOPIFY_TEST_SERVER, SLOPIFY_TEST_PASSWORD)")
-        }
-        server = s; password = p
-        admin = env["SLOPIFY_TEST_USER"] ?? "admin"
-        shots = env["SLOPIFY_TEST_SHOTS"].map { URL(fileURLWithPath: $0, isDirectory: true) }
-        mailbox = env["SLOPIFY_TEST_MAILBOX"].map { URL(fileURLWithPath: $0) }
-        app = XCUIApplication()
-        try endLeftovers()
-        app.launch()
+        try super.setUpWithError()
+        try removeLeftovers()
+        launch(as: nil, start: .freshInstall)
     }
 
     override func tearDownWithError() throws {
-        guard !server.isEmpty else { return }
-        try endLeftovers()
+        if server != nil { try removeLeftovers() }
+        try super.tearDownWithError()
     }
 
     func testSignInJourney() throws {
         // Server address, typed without a scheme: both are tried, http answers.
         let title = app.staticTexts["Your Slopify server"]
-        if title.waitForExistence(timeout: 8) {
+        expect(title, 15, "a first start does not ask for the server")
+        do {
             shot("server-empty")
             let field = app.textFields.element(boundBy: 0)
             field.tap()
@@ -54,14 +36,14 @@ final class SignInUITests: XCTestCase {
             expect(app.staticTexts.matching(NSPredicate(format: "label BEGINSWITH 'That server address'")).firstMatch, 5)
             shot("server-error")
             clear(field, count: 12)
-            field.typeText(server.replacingOccurrences(of: "http://", with: "") + "\n")
+            field.typeText(config.server.replacingOccurrences(of: "http://", with: "") + "\n")
         }
         expect(logInButton, 15, "no sign-in form")
         XCTAssertFalse(logInButton.isEnabled, "Log in is live without a username")
         shot("login-empty")
 
         // Wrong password, then the right one.
-        type(username: admin, password: "certainly not the password")
+        type(username: account, password: "certainly not the password")
         shot("login-typed")
         logInButton.tap()
         let banner = app.staticTexts.matching(NSPredicate(format: "label CONTAINS[c] 'password' AND NOT label IN {'Password'}")).firstMatch
@@ -71,10 +53,10 @@ final class SignInUITests: XCTestCase {
         clear(secure, count: 30)
         secure.typeText(password + "\n")
         expect(library, 30, "sign-in did not reach the shell")
-        shot("shell-admin")
+        shot("shell-signed-in")
 
         // Signed out from elsewhere: back on the form, the server remembered.
-        try signOutEverywhereElse(user: admin, password: password)
+        try signOutEverywhereElse(user: account, password: password)
         expect(logInButton, 15)
         shot("login-after-sign-out")
 
@@ -123,8 +105,7 @@ final class SignInUITests: XCTestCase {
 
         // With mail on at the server: a mailed code signs in, and replaces a forgotten password.
         if let mailbox {
-            let token = try signInByAPI(user: admin, password: password)
-            _ = try call("PUT", "/users/\(fresh.id)/email", token: token, body: ["email": "\(name)@example.org"])
+            try server.call("PUT", "/users/\(fresh.id)/email", ["email": "\(name)@example.org"])
             expect(app.buttons["Log in with a mailed code"], 10, "mail is on, the form does not offer it")
             shot("login-with-mail")
             app.buttons["Log in with a mailed code"].tap()
@@ -180,11 +161,11 @@ final class SignInUITests: XCTestCase {
         shot("quick-connect")
         let code = digits.label.filter(\.isNumber)
         XCTAssertEqual(code.count, 6)
-        let token = try signInByAPI(user: admin, password: password)
-        _ = try call("POST", "/auth/quick-connect/\(code)/approve", token: token)
+        let token = try server.signIn(account, password)
+        try server.call("POST", "/auth/quick-connect/\(code)/approve", token: token)
         expect(library, 30, "approved quick connect did not sign in")
         shot("shell-quick-connect")
-        try signOutEverywhereElse(user: admin, password: password)
+        try signOutEverywhereElse(user: account, password: password)
         expect(logInButton, 15)
     }
 
@@ -208,60 +189,29 @@ final class SignInUITests: XCTestCase {
         field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: count))
     }
 
-    /// Waits for `element`; a miss leaves a picture of what was there instead.
-    private func expect(_ element: XCUIElement, _ timeout: TimeInterval, _ message: String = "", line: UInt = #line) {
-        if element.waitForExistence(timeout: timeout) { return }
-        shot("missing")
-        XCTFail("\(element) did not show. \(message)", line: line)
-    }
-
-    private func shot(_ name: String) {
-        // Let a keyboard or a page settle first.
-        Thread.sleep(forTimeInterval: 0.6)
-        shotCount += 1
-        let file = String(format: "%02d-%@", shotCount, name)
-        let image = XCUIScreen.main.screenshot()
-        let attachment = XCTAttachment(screenshot: image)
-        attachment.name = file
-        attachment.lifetime = .keepAlways
-        add(attachment)
-        if let shots {
-            try? FileManager.default.createDirectory(at: shots, withIntermediateDirectories: true)
-            try? image.pngRepresentation.write(to: shots.appendingPathComponent(file + ".png"))
-        }
-    }
-
     // MARK: the server, as another device
 
     private func signOutEverywhereElse(user: String, password: String) throws {
-        let token = try signInByAPI(user: user, password: password)
-        _ = try call("POST", "/auth/devices/revoke-others", token: token)
+        let token = try server.signIn(user, password)
+        try server.call("POST", "/auth/devices/revoke-others", token: token)
+        try server.call("POST", "/auth/logout", token: token)
         app.terminate()
-        app.launch()
+        launch(as: nil, start: .asLeft)
     }
 
     private static let freshPrefix = "uitest-fresh-"
 
-    /// Removes the accounts this test made and ends every sign-in of the admin but this one's.
-    private func endLeftovers() throws {
-        let token = try signInByAPI(user: admin, password: password)
-        for user in try callList("/users", token: token) {
+    /// Removes the accounts this test made.
+    private func removeLeftovers() throws {
+        for user in try server.list("/users") {
             guard let id = user["id"] as? String, let name = user["name"] as? String, name.hasPrefix(Self.freshPrefix) else { continue }
-            _ = try call("DELETE", "/users/\(id)", token: token)
+            try server.call("DELETE", "/users/\(id)")
         }
-        _ = try call("POST", "/auth/devices/revoke-others", token: token)
-        _ = try call("POST", "/auth/logout", token: token)
-    }
-
-    private func signInByAPI(user: String, password: String) throws -> String {
-        let answer = try call("POST", "/auth/login", body: ["username": user, "password": password, "device": "UI test", "kind": "web"])
-        return try XCTUnwrap(answer["token"] as? String)
     }
 
     /// Makes an account as the admin; answers its id and temporary password.
     private func createUser(_ name: String) throws -> (id: String, password: String) {
-        let token = try signInByAPI(user: admin, password: password)
-        let answer = try call("POST", "/users", token: token, body: ["name": name])
+        let answer = try server.object("POST", "/users", ["name": name])
         let id = try XCTUnwrap((answer["user"] as? [String: Any])?["id"] as? String)
         return (id, try XCTUnwrap(answer["temporaryPassword"] as? String, "no temporary password in \(answer)"))
     }
@@ -276,39 +226,5 @@ final class SignInUITests: XCTestCase {
             Thread.sleep(forTimeInterval: 0.5)
         }
         throw XCTSkip("no code in the mailbox")
-    }
-
-    private func callList(_ path: String, token: String) throws -> [[String: Any]] {
-        try request("GET", path, token: token, body: nil) as? [[String: Any]] ?? []
-    }
-
-    private func call(_ method: String, _ path: String, token: String? = nil, body: [String: Any]? = nil) throws -> [String: Any] {
-        try request(method, path, token: token, body: body) as? [String: Any] ?? [:]
-    }
-
-    private func request(_ method: String, _ path: String, token: String?, body: [String: Any]?) throws -> Any {
-        var request = URLRequest(url: try XCTUnwrap(URL(string: server + "/api/v1" + path)))
-        request.httpMethod = method
-        request.setValue("ui-test", forHTTPHeaderField: "x-device-id")
-        if let token { request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization") }
-        if let body {
-            request.httpBody = try JSONSerialization.data(withJSONObject: body)
-            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
-        var result: Result<Any, Error> = .success([String: Any]())
-        let done = DispatchSemaphore(value: 0)
-        URLSession.shared.dataTask(with: request) { data, response, error in
-            defer { done.signal() }
-            if let error { result = .failure(error); return }
-            let json = data.flatMap { try? JSONSerialization.jsonObject(with: $0) } ?? [String: Any]()
-            let status = (response as? HTTPURLResponse)?.statusCode ?? 0
-            if !(200..<300).contains(status) {
-                result = .failure(NSError(domain: "SignInUITests", code: status, userInfo: [NSLocalizedDescriptionKey: "\(method) \(path): \(status) \(json)"]))
-            } else {
-                result = .success(json)
-            }
-        }.resume()
-        done.wait()
-        return try result.get()
     }
 }

@@ -1,146 +1,16 @@
 import XCTest
 
-/// The player's gestures against a real server, with real drags. Skipped unless a server is
-/// named:
-///
-///     TEST_RUNNER_SLOPIFY_UITEST_NP_SERVER=http://127.0.0.1:8115
-///     TEST_RUNNER_SLOPIFY_UITEST_NP_PASSWORD=<admin password>   (user: admin, or ..._NP_USER)
-///
-/// The server's library needs a dozen songs of two minutes or more in several albums; for the
-/// lyrics test the first song of the album named by `..._NP_LYRICS_ALBUM` (default "Tides")
-/// has a synced .lrc beside it. The app (a DEBUG build) signs itself in from its launch
-/// environment; each test starts playback on the phone through the session API, the same
-/// way another device would.
-final class NowPlayingUITests: XCTestCase {
-    private var app: XCUIApplication!
-    private var server: URL!
-    private static var token: String?
-
+/// The player's gestures, with real drags. Each test starts the fixture's long songs on the
+/// phone through the session API, the same way another device would; the first song has
+/// synced lyrics.
+final class NowPlayingUITests: UITestCase {
     override func setUpWithError() throws {
-        continueAfterFailure = false
-        let env = ProcessInfo.processInfo.environment
-        guard let address = env["SLOPIFY_UITEST_NP_SERVER"], let base = URL(string: address), let password = env["SLOPIFY_UITEST_NP_PASSWORD"] else {
-            throw XCTSkip("SLOPIFY_UITEST_NP_SERVER / SLOPIFY_UITEST_NP_PASSWORD not set")
-        }
-        let user = env["SLOPIFY_UITEST_NP_USER"] ?? "admin"
-        server = base.appendingPathComponent("api/v1")
-        if Self.token == nil {
-            let r = try XCTUnwrap(call("POST", "/auth/login", ["username": user, "password": password], auth: false) as? [String: Any])
-            Self.token = r["token"] as? String
-        }
-        app = XCUIApplication()
-        app.launchEnvironment = ["SLOPIFY_DEBUG_SERVER": address, "SLOPIFY_DEBUG_USER": user, "SLOPIFY_DEBUG_PASSWORD": password]
-        app.launch()
-        XCTAssertTrue(app.buttons["Your Library"].waitForExistence(timeout: 30), "the app did not reach the shell")
+        try super.setUpWithError()
         try startPlayback()
     }
 
-    override func tearDownWithError() throws {
-        if server != nil, Self.token != nil { _ = try? call("POST", "/session/pause") }
-    }
-
-    // MARK: The server
-
-    @discardableResult
-    private func call(_ method: String, _ path: String, _ body: [String: Any]? = nil, auth: Bool = true) throws -> Any? {
-        var req = URLRequest(url: URL(string: server.absoluteString + path)!)
-        req.httpMethod = method
-        if auth, let t = Self.token { req.setValue("Bearer " + t, forHTTPHeaderField: "Authorization") }
-        if let body {
-            req.httpBody = try JSONSerialization.data(withJSONObject: body)
-            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
-        }
-        var out: Result<Any?, Error> = .success(nil)
-        let done = DispatchSemaphore(value: 0)
-        URLSession.shared.dataTask(with: req) { data, response, error in
-            if let error { out = .failure(error) }
-            else if let http = response as? HTTPURLResponse, http.statusCode >= 400 {
-                out = .failure(NSError(domain: "server", code: http.statusCode, userInfo: [NSLocalizedDescriptionKey: String(data: data ?? Data(), encoding: .utf8) ?? ""]))
-            } else { out = .success(data.flatMap { try? JSONSerialization.jsonObject(with: $0) }) }
-            done.signal()
-        }.resume()
-        done.wait()
-        return try out.get()
-    }
-
-    private struct Now { var title: String?; var playing: Bool; var positionMs: Double; var upNext: [String]; var length: Int; var raw: [String: Any] }
-
-    private func session() throws -> Now {
-        let s = try XCTUnwrap(call("GET", "/session") as? [String: Any])
-        func title(_ e: Any?) -> String? { ((e as? [String: Any])?["track"] as? [String: Any])?["title"] as? String }
-        var pos = s["positionMs"] as? Double ?? 0
-        let playing = s["playing"] as? Bool ?? false
-        // While playing, the position is where it was at `at`, moved on by the server's clock.
-        if playing, let at = s["at"] as? Double, let now = s["serverTime"] as? Double { pos += now - at }
-        return Now(title: title(s["current"]), playing: playing, positionMs: pos,
-                   upNext: (s["upNext"] as? [Any] ?? []).compactMap(title), length: s["length"] as? Int ?? 0, raw: s)
-    }
-
-    /// The whole library as one list, the lyrics album first, playing on the phone from its start.
-    private func startPlayback() throws {
-        let first = ProcessInfo.processInfo.environment["SLOPIFY_UITEST_NP_LYRICS_ALBUM"] ?? "Tides"
-        let page = try XCTUnwrap(call("GET", "/albums?limit=50") as? [String: Any])
-        var albums = try XCTUnwrap(page["items"] as? [[String: Any]])
-        albums.sort { a, b in
-            let x = a["title"] as? String ?? "", y = b["title"] as? String ?? ""
-            return (x == first ? "" : x) < (y == first ? "" : y)
-        }
-        var ids: [String] = []
-        for a in albums {
-            let full = try XCTUnwrap(call("GET", "/albums/\(a["id"] as? String ?? "")") as? [String: Any])
-            ids += (full["tracks"] as? [[String: Any]] ?? []).compactMap { $0["id"] as? String }
-        }
-        XCTAssertGreaterThanOrEqual(ids.count, 12, "the test library needs a dozen songs")
-        // The phone has to be connected before it can be named as the output.
-        var phone: String?
-        for _ in 0..<60 where phone == nil {
-            let devices = try call("GET", "/session/devices") as? [[String: Any]] ?? []
-            phone = devices.first { $0["kind"] as? String == "phone" }?["id"] as? String
-            if phone == nil { usleep(250_000) }
-        }
-        _ = try call("POST", "/session/repeat", ["repeat": "off"])
-        _ = try call("POST", "/session/play", ["source": ["kind": "tracks", "ids": ids, "name": "Gesture Mix"], "shuffle": false,
-                                               "deviceId": try XCTUnwrap(phone, "the phone never connected to the session")])
-        XCTAssertTrue(miniTitle.waitForExistence(timeout: 15))
-        try waitFor("playback on the phone") { try self.session().playing && self.session().positionMs > 300 }
-    }
-
-    // MARK: Helpers
-
-    private var miniTitle: XCUIElement { app.staticTexts["mini-title"] }
-    private var npTitle: XCUIElement { app.descendants(matching: .any)["np-title"] }
-    private var queueButton: XCUIElement { app.buttons["Queue"] }
-
-    private func waitFor(_ what: String, timeout: TimeInterval = 8, _ condition: () throws -> Bool) throws {
-        let end = Date().addingTimeInterval(timeout)
-        while Date() < end {
-            if try condition() { return }
-            usleep(150_000)
-        }
-        XCTFail("timed out waiting for \(what)")
-    }
-
-    private func drag(_ a: XCUICoordinate, _ b: XCUICoordinate, velocity: XCUIGestureVelocity = .default, hold: TimeInterval = 0.05) {
-        a.press(forDuration: hold, thenDragTo: b, withVelocity: velocity, thenHoldForDuration: 0)
-    }
-
-    private func point(_ x: CGFloat, _ y: CGFloat) -> XCUICoordinate { app.coordinate(withNormalizedOffset: CGVector(dx: x, dy: y)) }
-
-    private func openNowPlaying() {
-        miniTitle.tap()
-        XCTAssertTrue(queueButton.waitForExistence(timeout: 5), "now playing did not open")
-        usleep(500_000)
-    }
-
-    private func shot(_ name: String) {
-        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
-        a.name = name
-        a.lifetime = .keepAlways
-        add(a)
-        if let dir = ProcessInfo.processInfo.environment["SLOPIFY_UITEST_SHOTS"] {
-            try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
-        }
-    }
+    private func session() throws -> TestServer.Now { try server.session() }
+    private func waitFor(_ what: String, timeout: TimeInterval = 8, _ condition: () throws -> Bool) throws { eventually(what, timeout: timeout, condition) }
 
     // MARK: Mini player
 
@@ -162,10 +32,10 @@ final class NowPlayingUITests: XCTestCase {
     }
 
     func testMiniPlayerPlayPause() throws {
-        app.buttons["miniplayer.toggle"].tap()
+        miniToggle.tap()
         try waitFor("pause on the server") { try !self.session().playing }
-        XCTAssertEqual(app.buttons["miniplayer.toggle"].label, "Play")
-        app.buttons["miniplayer.toggle"].tap()
+        XCTAssertEqual(miniToggle.label, "Play")
+        miniToggle.tap()
         try waitFor("play on the server") { try self.session().playing }
     }
 
@@ -184,7 +54,7 @@ final class NowPlayingUITests: XCTestCase {
         // A fast short flick closes it too.
         openNowPlaying()
         let start = point(0.5, 0.35)
-        drag(start, start.withOffset(CGVector(dx: 30, dy: 110)), velocity: .fast)
+        drag(start, moved(start, 30, 110), velocity: .fast)
         try waitFor("now playing closed by a flick") { !self.queueButton.exists && self.miniTitle.isHittable }
         // Swipe up on the mini player opens it; the chevron closes it.
         let mid = miniTitle.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -214,7 +84,7 @@ final class NowPlayingUITests: XCTestCase {
         openNowPlaying()
         let bar = app.descendants(matching: .any)["Seek"]
         XCTAssertTrue(bar.waitForExistence(timeout: 5))
-        let duration = try XCTUnwrap(((try session().raw["current"] as? [String: Any])?["track"] as? [String: Any])?["durationMs"] as? Double)
+        let duration = try XCTUnwrap(try session().durationMs)
         // Grab the bar near its start and drag to 60 %.
         drag(bar.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5)), bar.coordinate(withNormalizedOffset: CGVector(dx: 0.6, dy: 0.5)), velocity: .slow, hold: 0.1)
         let want = duration * 0.6
@@ -330,18 +200,14 @@ final class NowPlayingUITests: XCTestCase {
     /// Another device is the output and this phone its remote control. Needs a second device
     /// that can play connected to the same account (a browser tab will do); skipped without one.
     func testRemoteControlOfAnotherDevice() throws {
-        let devices = try call("GET", "/session/devices") as? [[String: Any]] ?? []
-        guard let other = devices.first(where: { $0["kind"] as? String != "phone" && $0["canPlay"] as? Bool == true }),
-              let id = other["id"] as? String, let name = other["name"] as? String else {
-            throw XCTSkip("no second device connected")
-        }
+        guard let (id, name) = try server.otherDevice() else { throw XCTSkip("no second device connected") }
         // Move the sound there from the phone's own device sheet.
         openNowPlaying()
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Playing on'")).firstMatch.tap()
         XCTAssertTrue(app.staticTexts["Connect to a device"].waitForExistence(timeout: 5))
         shot("devices-sheet")
         app.staticTexts[name].tap()
-        try waitFor("the transfer on the server") { ((try self.session().raw["device"] as? [String: Any])?["id"] as? String) == id }
+        try waitFor("the transfer on the server") { try self.session().deviceId == id }
         try waitFor("the sheet closed") { !self.app.staticTexts["Connect to a device"].exists }
         usleep(800_000)
         shot("remote-nowplaying")
@@ -349,7 +215,7 @@ final class NowPlayingUITests: XCTestCase {
 
         // The scrubber sends a seek and then follows the server's clock.
         let bar = app.descendants(matching: .any)["Seek"]
-        let duration = try XCTUnwrap(((try session().raw["current"] as? [String: Any])?["track"] as? [String: Any])?["durationMs"] as? Double)
+        let duration = try XCTUnwrap(try session().durationMs)
         drag(bar.coordinate(withNormalizedOffset: CGVector(dx: 0.1, dy: 0.5)), bar.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)), velocity: .slow, hold: 0.1)
         try waitFor("the seek on the server") { abs(try self.session().positionMs - duration * 0.5) < 6000 }
         // Pause, play and next are intents to the other device.
@@ -360,7 +226,7 @@ final class NowPlayingUITests: XCTestCase {
         let second = try XCTUnwrap(try session().upNext.first)
         app.buttons["Next"].tap()
         try waitFor("next on the server") { try self.session().title == second }
-        XCTAssertEqual((try session().raw["device"] as? [String: Any])?["id"] as? String, id, "it still plays over there")
+        XCTAssertEqual(try session().deviceId, id, "it still plays over there")
         XCTAssertEqual(npTitle.label, second)
 
         // The mini player says where it plays.
@@ -372,7 +238,7 @@ final class NowPlayingUITests: XCTestCase {
         app.buttons.matching(NSPredicate(format: "label BEGINSWITH 'Playing on'")).firstMatch.tap()
         XCTAssertTrue(app.staticTexts["This Phone"].waitForExistence(timeout: 5))
         app.staticTexts["This Phone"].tap()
-        try waitFor("the sound back on the phone") { ((try self.session().raw["device"] as? [String: Any])?["kind"] as? String) == "phone" }
+        try waitFor("the sound back on the phone") { try self.session().deviceKind == "phone" }
     }
 
     // MARK: Lyrics

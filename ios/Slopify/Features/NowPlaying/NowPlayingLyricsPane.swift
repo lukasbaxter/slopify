@@ -40,13 +40,15 @@ struct NowPlayingLyricsPane: View {
                         Color.clear.preference(key: LyricsScrollKey.self, value: -g.frame(in: .named("lyricsScroll")).minY)
                     }
                     .frame(height: 0)
-                    .id(Self.topAnchor)
                     content(proxy)
                 }
                 .padding(.top, 16)
                 .padding(.horizontal, 24)
                 .padding(.bottom, 48)
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+                // On the padded block, not on its first row: a jump "to the top" has to end
+                // at offset 0, or the swipe down that closes the lyrics never sees the top.
+                .id(Self.topAnchor)
             }
             .coordinateSpace(name: "lyricsScroll")
             .scrollIndicators(.hidden)

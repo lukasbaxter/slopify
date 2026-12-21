@@ -96,6 +96,8 @@ struct LibraryView: View {
                 Avatar(art: account.user?.avatar, name: account.user?.name, size: 32)
             }
             .buttonStyle(.pressFade)
+            .accessibilityLabel(account.user?.name ?? L("Account"))
+            .accessibilityIdentifier("header.avatar")
             Text(L("Your Library")).textStyle(.pageTitle).foregroundStyle(theme.fg).lineLimit(1)
             Spacer(minLength: 0)
             HStack(spacing: 4) {

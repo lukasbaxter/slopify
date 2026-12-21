@@ -107,7 +107,10 @@ final class SwipeBackPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
     }
 
     @objc private func fire() {
-        if mode == .drawer { if state == .began { openDrawer() }; return }
+        if mode == .drawer {
+            if state == .began { stopShelf(); openDrawer() }
+            return
+        }
         guard let nav = navigation else { return }
         switch state {
         case .began:
@@ -138,7 +141,22 @@ final class SwipeBackPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
         // button a back swipe started on fails instead of firing as the finger lifts over it.
         case .backstop: return other is SwipeBackPan || other.view is UIScrollView || other === navigation?.interactivePopGestureRecognizer
             || isContentPop(other)
-        default: return false
+        // A shelf of cards at its start would take the drag for its bounce and the drawer
+        // would never open from there: begin alongside it, then stop it (`stopShelf`).
+        case .drawer: return other.view is UIScrollView && other === (other.view as? UIScrollView)?.panGestureRecognizer
+        }
+    }
+
+    /// Cancels the drag of the scroll views under the finger: the drawer has the swipe.
+    private func stopShelf() {
+        guard let window = navigation?.view.window else { return }
+        var v = window.hitTest(startPoint, with: nil)
+        while let x = v {
+            if let s = x as? UIScrollView, s.panGestureRecognizer.isEnabled {
+                s.panGestureRecognizer.isEnabled = false
+                s.panGestureRecognizer.isEnabled = true
+            }
+            v = x.superview
         }
     }
 

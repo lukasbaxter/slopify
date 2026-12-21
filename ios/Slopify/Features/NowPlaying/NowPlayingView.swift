@@ -11,7 +11,10 @@ struct NowPlayingView: View {
     @Environment(Likes.self) private var likes
     @Environment(Prefs.self) private var prefs
     @Environment(OfflineStore.self) private var offline
-    @Environment(\.theme) private var theme
+    @Environment(\.theme) private var pageTheme
+    /// Now playing sits on the cover's colour and keeps the dark tokens on a light theme.
+    /// `.darkIsland()` only reaches child views; what this view draws itself reads them here.
+    private var theme: Theme { pageTheme.darkIsland }
     @Environment(\.apiClient) private var api
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 

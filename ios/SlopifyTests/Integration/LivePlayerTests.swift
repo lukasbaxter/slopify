@@ -14,20 +14,7 @@ final class LivePlayerTests: XCTestCase {
         let account = Account(connectivity: Connectivity(), device: testDevice, storage: MemoryAccountStorage(), watchNetwork: false)
         try await account.signIn(base: base, username: env["SLOPIFY_TEST_USER"] ?? "admin", password: password)
         let api = account.api
-        if account.user?.role == .admin {
-            _ = try await api.call(Routes.startScan)
-            for _ in 0..<100 {
-                if try await !api.call(Routes.scanStatus).running { break }
-                try await Task.sleep(for: .milliseconds(200))
-            }
-        }
-        let albums = try await api.call(Routes.albums, query: .init(limit: 50))
-        var found: Album?
-        for a in albums.items where a.trackCount >= 4 {
-            found = try await api.call(Routes.album, params: .init(id: a.id))
-            break
-        }
-        let album = try XCTUnwrap(found, "the server has no album of four songs")
+        let album = try await LiveLibrary.longAlbum(api)
         let songs = album.tracks
 
         // The app's own parts, wired as `AppModel` wires them.

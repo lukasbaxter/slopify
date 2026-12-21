@@ -3,7 +3,7 @@ import UIKit
 
 /// "Already added" (API.md 8.2): asks whether a song already in the playlist goes in again.
 /// Drawn in its own window like the toasts, so it shows over now playing and open sheets too.
-/// `LibraryStore.add` is the only caller.
+/// `Playlists.add` is the only caller.
 ///
 ///     let a = await DuplicateDialog.shared.ask(song: t.title, playlist: p.name, showAll: left > 1)
 @MainActor @Observable

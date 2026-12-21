@@ -1,7 +1,7 @@
 import Foundation
 
 /// "Add to playlist" when some songs are already there (`Routes.playlistContains`): which are duplicates,
-/// what the answers keep, and the toast. No UI here; `LibraryStore.add` drives it.
+/// what the answers keep, and the toast. No UI here; `Playlists.add` drives it.
 enum PlaylistAdd {
     /// One answer from the dialog. `forAll`: the same for every duplicate left.
     struct Answer: Equatable, Sendable {

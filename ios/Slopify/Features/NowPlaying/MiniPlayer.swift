@@ -5,6 +5,9 @@ struct MiniPlayer: View {
     @Environment(Player.self) private var player
     @Environment(Navigator.self) private var nav
     @Environment(\.theme) private var theme
+    /// The card sits on the cover's colour and keeps the dark tokens on a light theme.
+    /// `.darkIsland()` only reaches child views; what this view draws on the card reads them here.
+    private var ink: Theme { theme.darkIsland }
     @Environment(\.apiClient) private var api
 
     @State private var tint: RGB?
@@ -17,6 +20,8 @@ struct MiniPlayer: View {
         VStack(spacing: 0) {
             if let e = player.error { errorBar(e) }
             card.darkIsland()
+                .accessibilityElement(children: .contain)
+                .accessibilityIdentifier("miniplayer")
                 .padding(.bottom, Shell.miniPlayerGap)
         }
         .padding(.top, Shell.miniPlayerFade)
@@ -47,7 +52,7 @@ struct MiniPlayer: View {
             NowPlayingDeviceButton(casting: ps.casting, label: NowPlayingDevices.name(ps.active)) { showDevices = true }
             Button { player.togglePlay() } label: {
                 IconView(player.isPlaying ? .pause : .play, size: 20)
-                    .foregroundStyle(theme.fg)
+                    .foregroundStyle(ink.fg)
                     .frame(width: 44, height: 44)
             }
             .buttonStyle(.pressPlain)
@@ -59,7 +64,7 @@ struct MiniPlayer: View {
         }
         .padding(.horizontal, 8)
         .frame(height: Shell.miniPlayer)
-        .background((tint ?? theme.rgb.chip).colorMix(0.55, .black).color)
+        .background((tint ?? ink.rgb.chip).colorMix(0.55, .black).color)
         .animation(.linear(duration: 0.3), value: tint)
         .overlay(alignment: .bottom) { progressLine.padding(.horizontal, 8) }
         .clipShape(RoundedRectangle(cornerRadius: Radius.row))
@@ -79,23 +84,23 @@ struct MiniPlayer: View {
                 if let track {
                     CoverImage(.init(track), size: 40, shape: .rounded(Radius.art), placeholder: .cardHover)
                 } else {
-                    RoundedRectangle(cornerRadius: Radius.art).fill(theme.cardHover)
+                    RoundedRectangle(cornerRadius: Radius.art).fill(ink.cardHover)
                 }
             }
             .frame(width: 40, height: 40)
             VStack(alignment: .leading, spacing: 1) {
                 Text(track?.title ?? L("Nothing playing"))
-                    .textStyle(.miniTitle).foregroundStyle(theme.fg).lineLimit(1)
+                    .textStyle(.miniTitle).foregroundStyle(ink.fg).lineLimit(1)
                     .accessibilityIdentifier("mini-title")
                 if let elsewhere {
                     HStack(spacing: 6) {
                         IconView(.cast, size: 13)
                         Marquee(L("Playing on {name}", ["name": elsewhere])).textStyle(.miniArtist)
                     }
-                    .foregroundStyle(theme.accentInk)
+                    .foregroundStyle(ink.accentInk)
                     .accessibilityIdentifier("mini-elsewhere")
                 } else if let track {
-                    Text(track.artistLine).textStyle(.miniArtist).foregroundStyle(theme.fg(0.7)).lineLimit(1)
+                    Text(track.artistLine).textStyle(.miniArtist).foregroundStyle(ink.fg(0.7)).lineLimit(1)
                 }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
@@ -111,8 +116,8 @@ struct MiniPlayer: View {
             let f = NowPlayingMath.fraction(player.isPlaying ? player.positionNow() : player.position, duration: player.duration)
             GeometryReader { g in
                 ZStack(alignment: .leading) {
-                    Rectangle().fill(theme.fg(0.25))
-                    Rectangle().fill(theme.fg).frame(width: g.size.width * f)
+                    Rectangle().fill(ink.fg(0.25))
+                    Rectangle().fill(ink.fg).frame(width: g.size.width * f)
                 }
             }
             .frame(height: 2)

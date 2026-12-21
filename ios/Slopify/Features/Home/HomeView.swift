@@ -55,6 +55,7 @@ struct HomeView: View {
                 .padding(.top, 8)
                 .padding(.leading, Spacing.gutter)
                 .accessibilityLabel(account.user?.name ?? L("Account"))
+                .accessibilityIdentifier("header.avatar")
             }
         }
         .background(theme.bgBase.ignoresSafeArea())

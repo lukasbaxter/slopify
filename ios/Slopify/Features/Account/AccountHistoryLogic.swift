@@ -194,6 +194,21 @@ enum AccountHistoryLogic {
         return (0..<n).filter { $0 % every == 0 || $0 == n - 1 }
     }
 
+    /// Which of the x labels fit, given where each would be drawn (left to right): the first and
+    /// the last always, the ones between only when `gap` clear of their kept neighbours. Short
+    /// spans on a narrow phone otherwise print two dates on top of each other.
+    static func labelsThatFit(_ spans: [(min: Double, max: Double)], gap: Double) -> [Int] {
+        guard let last = spans.last else { return [] }
+        var kept: [Int] = []
+        var edge = -Double.infinity
+        for (i, s) in spans.enumerated().dropLast() where s.min >= edge + gap && s.max + gap <= last.min {
+            kept.append(i)
+            edge = s.max
+        }
+        if kept.isEmpty, spans.count > 1 { kept.append(0) }
+        return kept + [spans.count - 1]
+    }
+
     /// The point under a finger at `x` in a plot running `plotMinX...plotMaxX` (clamped).
     static func scrubIndex(x: Double, plotMinX: Double, plotMaxX: Double, count n: Int) -> Int? {
         guard n > 0 else { return nil }

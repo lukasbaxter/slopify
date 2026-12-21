@@ -90,7 +90,10 @@ struct LikedSongsView: View {
     // MARK: - Find bar (pinned)
 
     private var findBar: some View {
-        HStack(spacing: 8) {
+        // The bar sits on the hero's colour: its ink is the hero's on a light theme too. (The
+        // modifier below only reaches child views, not what this view draws itself.)
+        let theme = theme.heroIsland
+        return HStack(spacing: 8) {
             HStack(spacing: 8) {
                 IconView(.magnifier, size: 16).foregroundStyle(theme.fg)
                 TextField("", text: $find, prompt: Text(L("Find in Liked Songs")).foregroundStyle(theme.fg(0.75)))

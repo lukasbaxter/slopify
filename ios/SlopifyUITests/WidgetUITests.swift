@@ -2,25 +2,20 @@ import XCTest
 
 /// The home screen widget: Slopify is in the widget gallery, the widget shows the song that is
 /// playing, its button pauses without opening the app, and a tap opens Now Playing.
-final class WidgetTests: GestureTestCase {
+final class WidgetUITests: UITestCase {
     private let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
 
-    private func shot(_ name: String) {
-        let a = XCTAttachment(screenshot: XCUIScreen.main.screenshot()); a.name = name; a.lifetime = .keepAlways; add(a)
-    }
-
     func testWidgetShowsTheSongPausesItAndOpensNowPlaying() throws {
-        startPlayback()
+        try startPlayback()
         XCUIDevice.shared.press(.home)
-        sleep(1)
+        pause(1)
 
         // Small, medium, and the song radio one.
         for page in 0..<3 { addWidget(page: page) }
-        sleep(2)
+        pause(2)
         shot("home-playing")
 
         // The widget shows a song (its Pause button), and the button works from here.
-        // (Which song is not checked: the fixture's songs are five seconds long.)
         let pause = springboard.buttons["Pause"].firstMatch
         XCTAssertTrue(pause.waitForExistence(timeout: 10), "the widget shows no song with a Pause button")
         pause.tap()
@@ -57,13 +52,13 @@ final class WidgetTests: GestureTestCase {
         for _ in 0..<page {
             springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.8, dy: 0.55))
                 .press(forDuration: 0.05, thenDragTo: springboard.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.55)))
-            sleep(1)
+            pause(1)
         }
         shot("picker-\(page)")
         addButton.tap()
-        sleep(1)
+        pause(1)
         let done = springboard.buttons["Done"].firstMatch
         if done.waitForExistence(timeout: 5) { done.tap() }
-        sleep(1)
+        pause(1)
     }
 }

@@ -28,7 +28,10 @@ final class ThemeTests: XCTestCase {
             XCTAssertEqual(t.isLight, c.light, c.name)
             XCTAssertEqual(t.colorScheme == .light ? "light" : "dark", c.colorScheme, c.name)
             var checked = 0
-            for (v, expected) in c.vars {
+            for (v, fixture) in c.vars {
+                // The one token that is not the web's: `--page` is the theme's background in
+                // dark themes too (see `Theme`).
+                let expected = v == "--page" ? c.theme["bg"]! : v == "--page-rgb" ? rgbString(RGB(hex: c.theme["bg"]!)!) : fixture
                 if v.hasSuffix("-rgb") {
                     let src: RGB = v == "--accent-rgb" ? t.rgb.accent : v == "--page-rgb" ? t.rgb.page : t.rgb.fg
                     XCTAssertEqual(rgbString(src), expected, "\(c.name) \(v)"); checked += 1; continue

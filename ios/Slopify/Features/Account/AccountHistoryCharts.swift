@@ -67,10 +67,14 @@ struct AccountHistoryLineChart: View {
                 ctx.draw(Text(AccountHistoryLogic.number(v, locale: locale)).font(.system(size: 11)).foregroundColor(theme.fgFaint),
                          at: CGPoint(x: padL - 8, y: y(v)), anchor: .trailing)
             }
-            for i in labelIdx.sorted() {
+            let labels = labelIdx.sorted().map { i -> (i: Int, text: GraphicsContext.ResolvedText, anchor: UnitPoint, min: Double) in
+                let text = ctx.resolve(Text(points[i].label).font(.system(size: 11)).foregroundColor(theme.fgFaint))
                 let anchor: UnitPoint = i == 0 ? .leading : i == n - 1 ? .trailing : .center
-                ctx.draw(Text(points[i].label).font(.system(size: 11)).foregroundColor(theme.fgFaint),
-                         at: CGPoint(x: x(i), y: sz.height - 8), anchor: anchor)
+                return (i, text, anchor, x(i) - text.measure(in: sz).width * anchor.x)
+            }
+            let spans = labels.map { (min: $0.min, max: $0.min + $0.text.measure(in: sz).width) }
+            for k in AccountHistoryLogic.labelsThatFit(spans, gap: 6) {
+                ctx.draw(labels[k].text, at: CGPoint(x: x(labels[k].i), y: sz.height - 8), anchor: labels[k].anchor)
             }
             func line(_ key: KeyPath<AccountHistoryLogic.Point, Double>) -> Path {
                 var p = Path()

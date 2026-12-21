@@ -32,6 +32,8 @@ final class AppModel {
     @ObservationIgnored private var starting: Task<Void, Never>?
     /// The sign-in the first loads were made for.
     @ObservationIgnored private var loadedFor: String?
+    /// Whose things are on screen (the account itself is already gone when `stop` runs).
+    @ObservationIgnored private var signedIn: (server: String, userId: String)?
 
     init(downloads: OfflineBackgroundTransport) {
         let connectivity = connectivity
@@ -120,6 +122,7 @@ final class AppModel {
     private func run() async {
         guard account.state == .signedIn, let user = account.user, let main = account.saved?.main,
               let token = account.api.token, let base = account.activeBase else { return }
+        signedIn = (main, user.id)
         prefs.attach(api: account.api, userId: user.id)
         library.use(userId: user.id)
         let prefs = prefs
@@ -129,7 +132,7 @@ final class AppModel {
         await account.refreshAfterSignIn()
         guard account.state == .signedIn, account.api.token == token else { return }
         if loadedFor != token {
-            log.add("started: app \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"), \(account.onHome ? "home" : "main") address")
+            log.add("started: app \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"), server \(account.activeBase?.host ?? "?")\(account.onHome ? " (the home address)" : "")")
             // Once per sign-in. Later changes arrive over the live connection, which also has
             // everything read again after it was down.
             loadedFor = token
@@ -161,6 +164,11 @@ final class AppModel {
         prefs.reset()
         offline.detach()
         connectivity.reset()
+        // What the device kept for this person and the next one must not find: the searches
+        // they made (the web app wipes them on sign-out too) and the language they picked.
+        if let signedIn { SearchRecents.forget(server: signedIn.server, userId: signedIn.userId) }
+        signedIn = nil
+        Localizer.shared.setUserPick("")
     }
 
     private func backOnline() {
@@ -170,28 +178,4 @@ final class AppModel {
         }
         Task { await offline.flushPlays() }
     }
-
-    #if DEBUG
-    /// For scripted runs of a debug build (a simulator test against a local server): signs in
-    /// with the account named in the environment, when nobody is signed in.
-    ///   SLOPIFY_DEBUG_SERVER, SLOPIFY_DEBUG_USER, SLOPIFY_DEBUG_PASSWORD
-    /// and opens a page once signed in:
-    ///   SLOPIFY_DEBUG_ROUTE=album:<id> | artist:<id>
-    func debugSignInIfAsked() async {
-        let env = ProcessInfo.processInfo.environment
-        if account.state == .signedOut, let address = env["SLOPIFY_DEBUG_SERVER"], let base = URL(string: address),
-           let user = env["SLOPIFY_DEBUG_USER"], let password = env["SLOPIFY_DEBUG_PASSWORD"] {
-            try? await account.signIn(base: base, username: user, password: password)
-        }
-        guard account.state == .signedIn, let route = env["SLOPIFY_DEBUG_ROUTE"]?.split(separator: ":", maxSplits: 1).map(String.init), route.count == 2 else { return }
-        // After the shell's first frame: a page pushed before the tab's root is on screen
-        // leaves the root unloaded, and the swipe-back pans are installed from there.
-        try? await Task.sleep(for: .milliseconds(600))
-        switch route[0] {
-        case "album": nav.push(.album(id: route[1]))
-        case "artist": nav.push(.artist(id: route[1]))
-        default: break
-        }
-    }
-    #endif
 }

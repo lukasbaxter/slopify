@@ -8,7 +8,15 @@ struct SlopifyApp: App {
     /// must not sign in, connect or take the audio session beside them.
     private static let hostsTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
 
-    @State private var app: AppModel? = SlopifyApp.hostsTests ? nil : AppModel(downloads: SlopifyApp.downloads)
+    @State private var app: AppModel? = SlopifyApp.makeModel()
+
+    private static func makeModel() -> AppModel? {
+        if hostsTests { return nil }
+        #if DEBUG
+        DebugLaunch.prepare()
+        #endif
+        return AppModel(downloads: downloads)
+    }
     @Environment(\.scenePhase) private var phase
 
     var body: some Scene {
@@ -37,7 +45,7 @@ struct SlopifyApp: App {
                         if new == .signedOut { app.stop() } else { Task { await app.start() } }
                     }
                     #if DEBUG
-                    .task { await app.debugSignInIfAsked() }
+                    .task { await DebugLaunch.signInIfAsked(app) }
                     #endif
             }
         }

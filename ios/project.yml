@@ -67,7 +67,7 @@ targets:
         GENERATE_INFOPLIST_FILE: YES
         BUNDLE_LOADER: $(TEST_HOST)
         TEST_HOST: $(BUILT_PRODUCTS_DIR)/Slopify.app/Slopify
-  # Gesture UI tests: need a fixture server (`make uitest`); skipped without one.
+  # UI tests against a fixture server (`make uitest` starts one); skipped without one.
   SlopifyUITests:
     type: bundle.ui-testing
     platform: iOS

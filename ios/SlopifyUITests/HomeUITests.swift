@@ -1,48 +1,14 @@
 import XCTest
 
-/// Home against a real server: a tile zooms into its page and back, and a mix page starts
-/// playback. The server comes from the environment (a debug build signs in by itself):
-///
-///     TEST_RUNNER_SLOPIFY_UITEST_SERVER=http://127.0.0.1:<port>
-///     TEST_RUNNER_SLOPIFY_UITEST_USER=<name>  TEST_RUNNER_SLOPIFY_UITEST_PASSWORD=<password>
-///
-/// The account needs some plays, so Home has a Daily Mix. Skipped when the server is not set.
-/// With `TEST_RUNNER_SLOPIFY_UITEST_SHOTS=<folder>` it leaves screenshots of each step there.
-final class HomeUITests: XCTestCase {
-    private var app: XCUIApplication!
-
+/// Home: a tile zooms into its page and back, the chips, the shelves, a mix page starts
+/// playback. The fixture account has plays, so Home has its Daily Mixes.
+final class HomeUITests: UITestCase {
     override func setUpWithError() throws {
-        continueAfterFailure = false
-        let env = ProcessInfo.processInfo.environment
-        guard let server = env["SLOPIFY_UITEST_SERVER"], !server.isEmpty,
-              let user = env["SLOPIFY_UITEST_USER"], let password = env["SLOPIFY_UITEST_PASSWORD"] else {
-            throw XCTSkip("SLOPIFY_UITEST_SERVER / _USER / _PASSWORD not set")
-        }
-        app = XCUIApplication()
-        app.launchEnvironment["SLOPIFY_DEBUG_SERVER"] = server
-        app.launchEnvironment["SLOPIFY_DEBUG_USER"] = user
-        app.launchEnvironment["SLOPIFY_DEBUG_PASSWORD"] = password
-        app.launch()
+        try super.setUpWithError()
         XCTAssertTrue(app.buttons["Liked Songs"].waitForExistence(timeout: 30), "Home did not show its shortcuts")
     }
 
-    private var backButton: XCUIElement { app.buttons["Go back"].firstMatch }
-    /// The button reports the whole top bar as its frame; the chevron is at its left, under the status bar.
-    private func tapBack() { backButton.coordinate(withNormalizedOffset: CGVector(dx: 0.07, dy: 0.76)).tap() }
-    private func element(_ label: String) -> XCUIElement { app.descendants(matching: .any)[label].firstMatch }
-
-    private func shot(_ name: String) {
-        guard let dir = ProcessInfo.processInfo.environment["SLOPIFY_UITEST_SHOTS"], !dir.isEmpty else { return }
-        try? XCUIScreen.main.screenshot().pngRepresentation.write(to: URL(fileURLWithPath: dir).appendingPathComponent(name + ".png"))
-    }
     private var mixTile: XCUIElement { app.buttons["Daily Mix 1"].firstMatch }
-    /// Track rows ("Title, Artist, More options").
-    private var trackRows: XCUIElementQuery { app.buttons.matching(NSPredicate(format: "label CONTAINS ', More options'")) }
-
-    private func waitGone(_ e: XCUIElement, timeout: TimeInterval = 5) -> Bool {
-        let p = NSPredicate(format: "exists == false OR hittable == false")
-        return XCTWaiter().wait(for: [XCTNSPredicateExpectation(predicate: p, object: e)], timeout: timeout) == .completed
-    }
 
     /// A Home tile opens its page (the zoom) and the page goes back into it: by the back
     /// button, and by a swipe right from mid-screen.
@@ -62,8 +28,8 @@ final class HomeUITests: XCTestCase {
 
         mixTile.tap()
         XCTAssertTrue(backButton.waitForExistence(timeout: 10))
-        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.3))
-        start.press(forDuration: 0.05, thenDragTo: start.withOffset(CGVector(dx: 190, dy: 30)), withVelocity: .fast, thenHoldForDuration: 0)
+        let start = point(0.35, 0.3)
+        drag(start, moved(start, 190, 30))
         XCTAssertTrue(waitGone(backButton), "a swipe right did not go back")
     }
 

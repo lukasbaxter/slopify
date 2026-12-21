@@ -79,6 +79,9 @@ struct DetailScaffold<Content: View>: View {
 
     @ViewBuilder
     private func topBar(progress p: CGFloat, topInset: CGFloat, hasHero: Bool) -> some View {
+        // Over a hero the bar keeps the dark tokens on a light theme. `BarIsland` below only
+        // reaches child views, so what is drawn here takes them by hand.
+        let theme = hasHero ? theme.heroIsland : theme
         let barColor: Color = {
             if barStyle == .solid { return theme.bgBase }
             if let h = heroColor { return h.colorMix(0.55, theme.rgb.page).color }
@@ -103,10 +106,18 @@ struct DetailScaffold<Content: View>: View {
                 .buttonStyle(.pressFade)
                 .padding(.leading, Spacing.gutter - 8)
                 .accessibilityLabel(L("Go back"))
-                Text(title).textStyle(.barTitle).foregroundStyle(theme.fg).lineLimit(1)
-                    .opacity(showBar ? (barStyle == .solid ? 1 : Self.titleOpacity(p)) : 0)
-                    .frame(maxWidth: .infinity)
+                // The title is the bar's heading for VoiceOver whether it has faded in or not. That
+                // also keeps the bar from being one element: alone in it, the chevron answered
+                // with the whole bar as its frame, and a tap by assistive tech landed mid-bar.
+                Color.clear.frame(maxWidth: .infinity)
+                    .overlay {
+                        Text(title).textStyle(.barTitle).foregroundStyle(theme.fg).lineLimit(1)
+                            .opacity(showBar ? (barStyle == .solid ? 1 : Self.titleOpacity(p)) : 0)
+                    }
                     .allowsHitTesting(false)
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(title)
+                    .accessibilityAddTraits(.isHeader)
                 Color.clear.frame(width: 48 + Spacing.gutter - 8, height: 1)
             }
             .frame(height: Shell.topBar)

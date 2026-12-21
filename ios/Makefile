@@ -1,7 +1,10 @@
 # make gen        generate Slopify.xcodeproj (XcodeGen)
 # make build      simulator build
 # make test       unit tests on a simulator
-# make uitest     gesture UI tests against a local fixture server (UITEST_PORT, default 18765)
+# make uitest     every UI test against a fixture server it starts and stops (tools/uitest-server.sh;
+#                 needs node and ffmpeg). UITEST_PORT (default 18765), ONLY=SlopifyUITests/<Suite>,
+#                 UITEST_SHOTS=<folder> for a screenshot of every step
+# SIM=<udid> picks the simulator (default: the newest iPhone).
 # make install    signed Release on a USB/Wi-Fi paired iPhone
 #                 (DEVELOPMENT_TEAM=<id> once; it is kept in the git-ignored Local.xcconfig)
 # make install-all  the same on every paired iPhone, over Wi-Fi; phones that are away or
@@ -28,10 +31,20 @@ test: gen
 	$(XB) -destination 'id=$(SIM)' test $(if $(ONLY),-only-testing:$(ONLY))
 
 UITEST_PORT ?= 18765
+UITEST_WORK ?= $(abspath $(DD))/uitest-server
+export UITEST_PASSWORD ?= uitest-password-1
+export UITEST_USER2 ?= robin
+export UITEST_PASSWORD2 ?= uitest-password-2
 uitest: gen
+	@mkdir -p $(DD)
 	@# Through a file, not $$(...): the server it starts keeps the capture open and $$(...) never returns.
-	@tools/uitest-server.sh $(UITEST_PORT) $(abspath $(DD))/uitest-server > $(DD)/uitest-url && \
-	TEST_RUNNER_SLOPIFY_UITEST_SERVER=$$(cat $(DD)/uitest-url) $(XB) -destination 'id=$(SIM)' test -only-testing:$(or $(ONLY),SlopifyUITests)
+	@tools/uitest-server.sh $(UITEST_PORT) $(UITEST_WORK) > $(DD)/uitest-url
+	@status=0; \
+	TEST_RUNNER_SLOPIFY_UITEST_SERVER=$$(cat $(DD)/uitest-url) TEST_RUNNER_SLOPIFY_UITEST_PASSWORD=$(UITEST_PASSWORD) \
+	TEST_RUNNER_SLOPIFY_UITEST_USER2=$(UITEST_USER2) TEST_RUNNER_SLOPIFY_UITEST_PASSWORD2=$(UITEST_PASSWORD2) \
+	TEST_RUNNER_SLOPIFY_UITEST_SHOTS=$(UITEST_SHOTS) \
+	$(XB) -destination 'id=$(SIM)' -parallel-testing-enabled NO test -only-testing:$(or $(ONLY),SlopifyUITests) || status=$$?; \
+	tools/uitest-server.sh stop $(UITEST_WORK); exit $$status
 
 install: gen
 	@grep -q 'DEVELOPMENT_TEAM = .\+' Local.xcconfig || { echo "set DEVELOPMENT_TEAM=<team id> (once)"; exit 1; }

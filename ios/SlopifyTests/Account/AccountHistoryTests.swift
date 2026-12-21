@@ -49,6 +49,13 @@ final class AccountHistoryTests: XCTestCase {
         XCTAssertEqual(AccountHistoryLogic.xLabelIndices(1), [])
         XCTAssertEqual(AccountHistoryLogic.xLabelIndices(5), [0, 1, 2, 3, 4])
         XCTAssertEqual(AccountHistoryLogic.xLabelIndices(28), [0, 4, 8, 12, 16, 20, 24, 27])
+        // Labels that would print over a neighbour are left out; the first and the last stay.
+        let roomy = [(min: 0.0, max: 30.0), (min: 40.0, max: 70.0), (min: 80.0, max: 110.0)]
+        XCTAssertEqual(AccountHistoryLogic.labelsThatFit(roomy, gap: 6), [0, 1, 2])
+        let tight = [(min: 0.0, max: 38.0), (min: 22.0, max: 60.0), (min: 63.0, max: 101.0), (min: 104.0, max: 142.0), (min: 120.0, max: 158.0)]
+        XCTAssertEqual(AccountHistoryLogic.labelsThatFit(tight, gap: 6), [0, 2, 4])
+        XCTAssertEqual(AccountHistoryLogic.labelsThatFit([(min: 0.0, max: 38.0), (min: 10.0, max: 48.0)], gap: 6), [0, 1])
+        XCTAssertEqual(AccountHistoryLogic.labelsThatFit([], gap: 6), [])
         XCTAssertEqual(AccountHistoryLogic.scrubIndex(x: 0, plotMinX: 44, plotMaxX: 344, count: 11), 0)
         XCTAssertEqual(AccountHistoryLogic.scrubIndex(x: 194, plotMinX: 44, plotMaxX: 344, count: 11), 5)
         XCTAssertEqual(AccountHistoryLogic.scrubIndex(x: 999, plotMinX: 44, plotMaxX: 344, count: 11), 10)

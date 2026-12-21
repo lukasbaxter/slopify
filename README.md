@@ -168,6 +168,17 @@ The server refuses to start if a route in the contract has no handler, and
 the access rule comes from the contract, so neither can be forgotten.
 `npm run openapi` prints the contract as an OpenAPI document.
 
+## The web app
+
+`web/` is the browser app: React and TypeScript, built with Vite into
+`web/dist`, which the server hands out at its own address. The Docker image
+builds it. Working on it:
+
+    npm run dev -w web        # on :5180, talking to a server on :8096
+
+It calls the server only through the routes in `packages/contract`, so a
+route that changes shape fails the type check here.
+
 ## Plugins
 
 Slopify by itself is the streaming service: your music folder, accounts,

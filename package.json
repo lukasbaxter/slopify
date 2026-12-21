@@ -6,10 +6,11 @@
   "license": "AGPL-3.0-or-later",
   "type": "module",
   "engines": { "node": ">=26" },
-  "workspaces": ["packages/*", "server"],
+  "workspaces": ["packages/*", "server", "web"],
   "scripts": {
     "start": "npm start -w server",
-    "check": "tsc --noEmit -p packages/contract && tsc --noEmit -p server && tsc --noEmit -p plugins",
+    "check": "tsc --noEmit -p packages/contract && tsc --noEmit -p server && tsc --noEmit -p plugins && tsc --noEmit -p web",
+    "build": "npm run -s build -w web",
     "test": "npm test -w server",
     "openapi": "npm run -s openapi -w server"
   },

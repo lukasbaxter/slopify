@@ -1,0 +1,67 @@
+import { useEffect, useMemo, useState } from 'react';
+import { ApiError, call, routes } from '../../api/client.ts';
+
+/** One line as the lyrics view shows it. `gap`: a "♪" put in for an instrumental break. */
+export interface Line { text: string; startMs: number | null; gap?: boolean }
+export type LyricsState = 'idle' | 'loading' | 'ok' | 'none';
+
+// Phone lyrics never show empty lines (Spotify): blanks are dropped, and a
+// synced gap becomes a "♪" line so an instrumental break still has something
+// to follow. A gap counts when it is over 5s AND well over the song's usual
+// line spacing (2.5x the median), so slow songs do not fill up with notes.
+const GAP = 5000;
+export function phoneLines(lines: Line[]): Line[] {
+  const kept = lines.filter((l) => l.text.trim());
+  const synced = kept.some((l) => l.startMs != null);
+  if (!synced) return kept;
+  const spacings = kept
+    .slice(1)
+    .map((l, i) => (l.startMs ?? NaN) - (kept[i]!.startMs ?? NaN))
+    .filter((d) => Number.isFinite(d) && d > 0)
+    .sort((a, b) => a - b);
+  const median = spacings.length ? spacings[Math.floor(spacings.length / 2)]! : GAP;
+  const threshold = Math.max(GAP, 2.5 * median);
+  const out: Line[] = [];
+  const first = kept[0]?.startMs;
+  if (first != null && first > threshold) out.push({ text: '♪', startMs: 0, gap: true });
+  kept.forEach((l, i) => {
+    out.push(l);
+    const next = kept[i + 1];
+    if (next && l.startMs != null && next.startMs != null && next.startMs - l.startMs > threshold) {
+      out.push({ text: '♪', startMs: l.startMs + Math.min(GAP, (next.startMs - l.startMs) / 2), gap: true });
+    }
+  });
+  return out;
+}
+
+/** A song's lyrics, loaded when the song changes. `phone`: without blank lines, with "♪" for the breaks. */
+export function useLyrics(trackId: string | null, phone: boolean): { state: LyricsState; lines: Line[] | null } {
+  const [got, setGot] = useState<{ state: LyricsState; lines: Line[] | null }>({ state: 'idle', lines: null });
+
+  useEffect(() => {
+    if (!trackId) { setGot({ state: 'idle', lines: null }); return undefined; }
+    let cancelled = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    setGot((g) => ({ ...g, state: 'loading' }));
+    const none = () => setGot({ state: 'none', lines: null });
+    // A failed ask (timeout, no connection) is not "no lyrics": asked again,
+    // 2 s, 4 s, 8 s later. Only the server saying it has none ends it at once.
+    const ask = (tries: number) => call(routes.lyrics, { params: { id: trackId } })
+      .then((l) => {
+        if (cancelled) return;
+        const lines = l.lines.map(({ text, startMs }) => ({ text, startMs }));
+        setGot(lines.length ? { state: 'ok', lines } : { state: 'none', lines: null });
+      })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        if (e instanceof ApiError && e.status === 404) none();
+        else if (tries < 3) timer = setTimeout(() => ask(tries + 1), 2000 * 2 ** tries);
+        else none();
+      });
+    void ask(0);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [trackId]);
+
+  const lines = useMemo(() => (got.lines && phone ? phoneLines(got.lines) : got.lines), [got.lines, phone]);
+  return { state: got.state, lines };
+}

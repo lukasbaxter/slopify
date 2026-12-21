@@ -1,11 +1,11 @@
 import type { Options } from 'audiomotion-analyzer';
 import type AudioMotionAnalyzer from 'audiomotion-analyzer';
 import { useEffect, useRef, useState } from 'react';
-import { artUrl } from '../../api/client.ts';
+import { artUrl, deviceId } from '../../api/client.ts';
 import { paletteColors } from '../../lib/color.ts';
 import { N_, t } from '../../lib/i18n.ts';
 import { audioTap } from '../../player/output.ts';
-import { isOutput, session } from '../../state/session.ts';
+import { intents, isOutput, session } from '../../state/session.ts';
 import { DRAWERS, type DrawnState } from './vizDraw.ts';
 
 // The visualizer is a graphic-EQ family (audioMotion-analyzer, the spectrum
@@ -56,6 +56,7 @@ export function Visualizer({ settings: cfg }: { settings: VizSettings }) {
   const style = EQ_STYLES.find((x) => x.id === cfg.style) ?? EQ_STYLES[0]!;
   // Sound comes out of this client only when it is the session's device.
   const here = session.use((s) => isOutput(s) && !!s?.current);
+  const elsewhere = session.use((s) => (s?.current && s.device && !isOutput(s) ? s.device.name : null));
 
   // Graphic EQ engine.
   useEffect(() => {
@@ -118,7 +119,14 @@ export function Visualizer({ settings: cfg }: { settings: VizSettings }) {
   return (
     <div className="viz">
       <div ref={stageRef} className="viz-stage" />
-      {state === 'error' && <div className="viz-msg">{t('The visualizer could not start here.')}</div>}
+      {here && state === 'error' && <div className="viz-msg">{t('The visualizer could not start here.')}</div>}
+      {/* It draws this device's own sound: with the music on another device there is nothing here to draw. */}
+      {!here && elsewhere && (
+        <div className="viz-msg"><div>
+          <p>{t('The music is playing on {device}. The visualizer shows the sound of the device it is on.', { device: elsewhere })}</p>
+          <button type="button" className="btn-secondary" style={{ marginTop: 12 }} onClick={() => void intents.transfer(deviceId)}>{t('Play it here')}</button>
+        </div></div>
+      )}
     </div>
   );
 }

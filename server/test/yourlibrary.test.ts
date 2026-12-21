@@ -120,3 +120,55 @@ test("a folder picture; and nobody sees someone else's library", async () => {
   assert.deepEqual(theirs.body, { items: [] });
   assert.match(await s.show(), /^\[F: \] \| Road/);
 });
+
+test('folders inside folders, five levels deep and no deeper', async () => {
+  const s = await setup();
+  const folder = async (name: string, parent?: string) => {
+    const res = await s.me('POST', '/your-library/folders', { name, ...(parent && { parent }) });
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    s.tick();
+    return res.body.id as string;
+  };
+  const years = await folder('Years');
+  const y2016 = await folder('2016', years);
+  const y2017 = await folder('2017', years);
+  // A new folder is first in its parent.
+  assert.equal(await s.show(), '[Years: [2017: ] [2016: ]] | Road | Mix | A | Two | One');
+
+  const f = (id: string, items: unknown[]) => ({ kind: 'folder', id, items });
+  assert.equal(
+    await s.arrange([s.ref.road, f(years, [f(y2016, [s.ref.mix, s.ref.one]), s.ref.a, f(y2017, [s.ref.two])])]),
+    'Road | [Years: [2016: Mix One] A [2017: Two]]',
+  );
+  // Read again, it is the same.
+  assert.equal(await s.show(), 'Road | [Years: [2016: Mix One] A [2017: Two]]');
+
+  // Deleting a folder in the middle: what it held goes where it was, one level up.
+  await s.me('DELETE', `/your-library/folders/${y2016}`);
+  assert.equal(await s.show(), 'Road | [Years: Mix One A [2017: Two]]');
+  // Deleting the outer one: the inner folder comes out whole.
+  await s.me('DELETE', `/your-library/folders/${years}`);
+  assert.equal(await s.show(), 'Road | Mix | One | A | [2017: Two]');
+
+  // Five levels, and the sixth is refused.
+  let parent = y2017;
+  for (const name of ['l2', 'l3', 'l4', 'l5']) parent = await folder(name, parent);
+  assert.equal(await s.show(), 'Road | Mix | One | A | [2017: [l2: [l3: [l4: [l5: ]]]] Two]');
+  const tooDeep = await s.me('POST', '/your-library/folders', { name: 'l6', parent });
+  assert.equal(tooDeep.status, 400);
+  assert.equal((await s.me('POST', '/your-library/folders', { name: 'x', parent: 'nope' })).status, 404);
+
+  // An arrangement that goes deeper is put right: the folder that is too deep moves to the top.
+  const extra = await folder('Extra');
+  const tree = (await s.me('GET', '/your-library')).body.items as Entry[];
+  const id = (name: string, list: Entry[] = tree): string =>
+    list.flatMap((e) => (e.kind === 'folder' ? [e.folder!.name === name ? e.folder!.id : id(name, e.items), ''] : [])).find(Boolean) ?? '';
+  const deep = f(y2017, [f(id('l2'), [f(id('l3'), [f(id('l4'), [f(id('l5'), [f(extra, [s.ref.mix])])])])])]);
+  // (What the arrangement does not mention stays saved, and shows first.)
+  assert.equal(await s.arrange([deep, s.ref.road]), 'A | Two | One | [2017: [l2: [l3: [l4: [l5: ]]]]] | [Extra: Mix] | Road');
+
+  // A folder cannot be put inside itself: the first place counts.
+  assert.equal(await s.arrange([f(extra, [f(extra, [s.ref.mix]), s.ref.road])]), 'A | Two | One | [2017: [l2: [l3: [l4: [l5: ]]]]] | [Extra: Mix Road]');
+  // A folder the arrangement forgot keeps everything that was in it.
+  assert.equal(await s.arrange([s.ref.one]), 'A | Two | [2017: [l2: [l3: [l4: [l5: ]]]]] | [Extra: Mix Road] | One');
+});

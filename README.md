@@ -64,6 +64,7 @@ version is on `main`.
 - Problem reports from the apps, for the admin to read.
 - The database is backed up every night while the server runs; the newest
   ten copies are kept (see `server/src/core/backup.ts` for how to restore).
+- Your Library folders can hold folders, five levels deep.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.

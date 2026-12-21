@@ -14,19 +14,29 @@ export const LibraryFolder = z
   .object({ id: z.string(), name: z.string(), art: z.string().nullable() })
   .meta({ id: 'LibraryFolder' });
 
-export const YourLibrary = z
-  .object({
-    items: z.array(
-      z.discriminatedUnion('kind', [
-        ...Saved,
-        z.object({ kind: z.literal('folder'), folder: LibraryFolder, items: z.array(z.discriminatedUnion('kind', [...Saved])) }),
-      ]),
-    ),
-  })
-  .meta({ id: 'YourLibrary' });
+type SavedEntry = z.infer<(typeof Saved)[number]>;
+export type LibraryEntry = SavedEntry | { kind: 'folder'; folder: z.infer<typeof LibraryFolder>; items: LibraryEntry[] };
+
+/** How deep folders go: a folder at the top is level 1. */
+export const LIBRARY_FOLDER_DEPTH = 5;
+
+// Folders hold folders, five levels down. Written out level by level, so
+// that the description of the API says exactly how deep it goes.
+let entry: z.ZodType<LibraryEntry> = z.discriminatedUnion('kind', [...Saved]);
+for (let level = LIBRARY_FOLDER_DEPTH; level >= 1; level--) {
+  entry = z.union([...Saved, z.object({ kind: z.literal('folder'), folder: LibraryFolder, items: z.array(entry) })]) as z.ZodType<LibraryEntry>;
+}
+
+export const YourLibrary = z.object({ items: z.array(entry) }).meta({ id: 'YourLibrary' });
 
 const Id = z.string().regex(/^[\w-]{1,64}$/);
 const Ref = z.object({ kind: z.enum(['playlist', 'album', 'artist']), id: Id });
+type Placed = z.infer<typeof Ref> | { kind: 'folder'; id: string; items: Placed[] };
+// One level more than folders go, so that an arrangement that is too deep is taken and put right, not refused.
+let placed: z.ZodType<Placed> = Ref;
+for (let level = LIBRARY_FOLDER_DEPTH + 1; level >= 1; level--) {
+  placed = z.union([Ref, z.object({ kind: z.literal('folder'), id: Id, items: z.array(placed).max(20_000) })]) as z.ZodType<Placed>;
+}
 const FolderParams = z.object({ id: z.string() });
 const Name = z.object({ name: z.string().trim().min(1).max(120) });
 const changes = 'your-library';
@@ -48,11 +58,10 @@ export const yourLibraryRoutes = {
     changes,
     summary:
       'The whole arrangement at once, as it is after a drag. What does not fit is put right, not refused: ' +
-      'something named twice keeps its first place, and what was in a folder that no longer exists goes where that folder was.',
+      'something named twice keeps its first place, what was in a folder that no longer exists goes where that folder was, ' +
+      'and a folder more than five levels deep moves to the top. A folder can hold folders.',
     body: z.object({
-      items: z
-        .array(z.union([Ref, z.object({ kind: z.literal('folder'), id: Id, items: z.array(Ref).max(20_000) })]))
-        .max(20_000),
+      items: z.array(placed).max(20_000),
     }),
     response: YourLibrary,
   }),
@@ -62,8 +71,8 @@ export const yourLibraryRoutes = {
     path: '/your-library/folders',
     access: 'user',
     changes,
-    summary: 'A new, empty folder at the top',
-    body: Name,
+    summary: 'A new, empty folder: at the top, or first in the folder named as `parent` (folders go five levels deep)',
+    body: Name.extend({ parent: Id.optional() }),
     response: LibraryFolder,
   }),
   renameLibraryFolder: route({

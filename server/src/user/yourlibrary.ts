@@ -9,10 +9,15 @@ import type { Playlists } from './playlists.ts';
 
 type Kind = 'playlist' | 'album' | 'artist';
 export interface Ref { kind: Kind; id: string }
-export type Arrangement = (Ref | { kind: 'folder'; id: string; items: Ref[] })[];
+/** A folder holds things and folders, which hold things and folders, MAX_DEPTH levels down. */
+export type Node = Ref | { kind: 'folder'; id: string; items: Node[] };
+export type Arrangement = Node[];
 
 const MAX = 20_000;
+/** A folder at the top is level 1. */
+export const MAX_DEPTH = 5;
 const key = (kind: string, id: string) => `${kind}:${id}`;
+const count = (nodes: Node[]): number => nodes.reduce((n, node) => n + 1 + (node.kind === 'folder' ? count(node.items) : 0), 0);
 
 export class YourLibrary {
   private readonly db: Db;
@@ -44,49 +49,75 @@ export class YourLibrary {
       'SELECT id, name, art, created_at FROM library_folders WHERE user_id = ? ORDER BY created_at DESC, id', userId);
   }
 
+  /** Where everything is, as stored: each folder's children in order, and what is at the top. */
+  private places(userId: string, mine: Set<string>) {
+    const rows = this.db.all<{ kind: Kind | 'folder'; item_id: string; folder_id: string | null }>(
+      'SELECT kind, item_id, folder_id FROM library_places WHERE user_id = ? ORDER BY position, item_id', userId);
+    const parentOf = new Map(rows.filter((r) => r.kind === 'folder' && mine.has(r.item_id)).map((r) => [r.item_id, r.folder_id]));
+    /** How deep a folder is, or 0 when its chain of folders does not reach the top (a loop, a folder that is gone) or is too long. */
+    const level = (id: string): number => {
+      let depth = 1;
+      for (let at = parentOf.get(id) ?? null; at !== null; at = parentOf.get(at) ?? null) {
+        if (!mine.has(at) || ++depth > MAX_DEPTH) return 0;
+      }
+      return depth;
+    };
+    const children = new Map<string | null, { kind: Kind | 'folder'; id: string }[]>();
+    for (const r of rows) {
+      if (r.kind === 'folder' && !mine.has(r.item_id)) continue;
+      // What cannot stay where it is said to be is at the top.
+      let parent = r.folder_id !== null && mine.has(r.folder_id) && level(r.folder_id) > 0 ? r.folder_id : null;
+      if (r.kind === 'folder' && (level(r.item_id) === 0 || level(r.item_id) > MAX_DEPTH)) parent = null;
+      children.set(parent, [...(children.get(parent) ?? []), { kind: r.kind, id: r.item_id }]);
+    }
+    return children;
+  }
+
   get(userId: string) {
     const saved = this.saved(userId);
-    const folders = new Map(this.folders(userId).map((f) => [f.id, { at: f.created_at, folder: { id: f.id, name: f.name, art: f.art }, items: [] as SavedEntry[] }]));
     type SavedEntry = NonNullable<ReturnType<typeof saved.get>>['entry'];
-    type Entry = SavedEntry | { kind: 'folder'; folder: { id: string; name: string; art: string | null }; items: SavedEntry[] };
-    const placed: Entry[] = [];
+    type Entry = SavedEntry | { kind: 'folder'; folder: { id: string; name: string; art: string | null }; items: Entry[] };
+    const folders = new Map(this.folders(userId).map((f) => [f.id, { at: f.created_at, folder: { id: f.id, name: f.name, art: f.art } }]));
+    const children = this.places(userId, new Set(folders.keys()));
     const seen = new Set<string>();
-    const places = this.db.all<{ kind: string; item_id: string; folder_id: string | null }>(
-      'SELECT kind, item_id, folder_id FROM library_places WHERE user_id = ? ORDER BY position, item_id', userId);
-    for (const p of places) {
-      const k = key(p.kind, p.item_id);
-      if (p.kind === 'folder') {
-        const f = folders.get(p.item_id);
-        if (f) placed.push({ kind: 'folder', folder: f.folder, items: f.items });
-      } else {
-        const s = saved.get(k);
-        if (!s) continue; // no longer saved
-        const inside = p.folder_id ? folders.get(p.folder_id) : undefined;
-        if (inside) inside.items.push(s.entry);
-        else placed.push(s.entry);
+    const build = (parent: string | null): Entry[] => {
+      const out: Entry[] = [];
+      for (const c of children.get(parent) ?? []) {
+        const k = key(c.kind, c.id);
+        if (seen.has(k)) continue;
+        if (c.kind === 'folder') {
+          seen.add(k);
+          out.push({ kind: 'folder', folder: folders.get(c.id)!.folder, items: build(c.id) });
+        } else if (saved.has(k)) {
+          seen.add(k);
+          out.push(saved.get(k)!.entry);
+        }
       }
-      seen.add(k);
-    }
+      return out;
+    };
+    const placed = build(null);
     // No place yet: at the top, newest first.
     const fresh: { at: number; entry: Entry }[] = [];
     for (const [k, s] of saved) if (!seen.has(k)) fresh.push(s);
-    for (const [id, f] of folders) if (!seen.has(key('folder', id))) fresh.push({ at: f.at, entry: { kind: 'folder', folder: f.folder, items: f.items } });
+    for (const [id, f] of folders) if (!seen.has(key('folder', id))) fresh.push({ at: f.at, entry: { kind: 'folder', folder: f.folder, items: build(id) } });
     fresh.sort((a, b) => b.at - a.at);
     return { items: [...fresh.map((f) => f.entry), ...placed] };
   }
 
   /** Stores the arrangement, putting right what does not fit. */
   arrange(userId: string, items: Arrangement) {
-    if (items.reduce((n, i) => n + 1 + (i.kind === 'folder' ? i.items.length : 0), 0) > MAX) {
-      throw badRequest(`Your Library holds at most ${MAX} things`);
-    }
+    if (count(items) > MAX) throw badRequest(`Your Library holds at most ${MAX} things`);
     const saved = this.saved(userId);
     const mine = new Set(this.folders(userId).map((f) => f.id));
-    const before = new Map<string, Ref[]>();
-    for (const p of this.db.all<{ kind: Kind; item_id: string; folder_id: string }>(
-      "SELECT kind, item_id, folder_id FROM library_places WHERE user_id = ? AND folder_id IS NOT NULL ORDER BY position", userId)) {
-      before.set(p.folder_id, [...(before.get(p.folder_id) ?? []), { kind: p.kind, id: p.item_id }]);
-    }
+    const before = this.places(userId, mine);
+    /** A folder as it was, with all that was in it. */
+    const asItWas = (id: string, guard = new Set<string>()): Node[] =>
+      (before.get(id) ?? []).flatMap((c): Node[] => {
+        if (c.kind !== 'folder') return [{ kind: c.kind, id: c.id }];
+        if (guard.has(c.id)) return [];
+        guard.add(c.id);
+        return [{ kind: 'folder', id: c.id, items: asItWas(c.id, guard) }];
+      });
 
     const seen = new Set<string>();
     // Named twice: the first place counts. Not saved (any more): left out.
@@ -96,44 +127,62 @@ export class YourLibrary {
       seen.add(k);
       return true;
     };
-    const top: { kind: string; id: string }[] = [];
-    const inside = new Map<string, Ref[]>();
-    for (const item of items) {
-      if (item.kind !== 'folder') {
-        if (take(item)) top.push(item);
-      } else if (mine.has(item.id)) {
-        if (take(item)) {
-          top.push({ kind: 'folder', id: item.id });
-          inside.set(item.id, item.items.filter(take));
+    type Folder = { kind: 'folder'; id: string; items: Node[] };
+    const top: Node[] = [];
+    /** `level`: how deep a folder in this list would be. */
+    const place = (nodes: Node[], level: number, out: Node[]) => {
+      for (const node of nodes) {
+        if (node.kind !== 'folder') {
+          if (take(node)) out.push(node);
+        } else if (!mine.has(node.id) || !take(node)) {
+          // A folder another device deleted meanwhile (or one named twice): what it held goes where it was.
+          place(node.items, level, out);
+        } else {
+          const folder: Folder = { kind: 'folder', id: node.id, items: [] };
+          // Deeper than folders go: it moves to the top.
+          (level > MAX_DEPTH ? top : out).push(folder);
+          place(node.items, level > MAX_DEPTH ? 2 : level + 1, folder.items);
         }
-      } else {
-        // A folder another device deleted meanwhile: what it held goes where it was.
-        for (const ref of item.items) if (take(ref)) top.push(ref);
       }
-    }
+    };
+    place(items, 1, top);
     // A folder the arrangement left out keeps what it held, and goes first.
-    for (const id of mine) {
+    // Outer folders before the ones inside them, so that those stay inside.
+    const parentBefore = new Map<string, string | null>();
+    for (const [parent, list] of before) for (const c of list) if (c.kind === 'folder') parentBefore.set(c.id, parent);
+    const depthBefore = (id: string) => {
+      let depth = 1;
+      for (let at = parentBefore.get(id) ?? null; at !== null && depth <= MAX_DEPTH; at = parentBefore.get(at) ?? null) depth++;
+      return depth;
+    };
+    for (const id of [...mine].sort((x, y) => depthBefore(x) - depthBefore(y))) {
       if (seen.has(key('folder', id))) continue;
       seen.add(key('folder', id));
-      top.unshift({ kind: 'folder', id });
-      inside.set(id, (before.get(id) ?? []).filter(take));
+      const folder: Folder = { kind: 'folder', id, items: [] };
+      top.unshift(folder);
+      place(asItWas(id), 2, folder.items);
     }
 
     this.db.transaction(() => {
       this.db.run('DELETE FROM library_places WHERE user_id = ?', userId);
-      const insert = (ref: { kind: string; id: string }, folder: string | null, position: number) =>
-        this.db.run('INSERT INTO library_places (user_id, kind, item_id, folder_id, position) VALUES (?, ?, ?, ?, ?)', userId, ref.kind, ref.id, folder, position);
-      top.forEach((ref, i) => insert(ref, null, i));
-      for (const [folder, refs] of inside) refs.forEach((ref, i) => insert(ref, folder, i));
+      const store = (nodes: Node[], folder: string | null) =>
+        nodes.forEach((node, position) => {
+          this.db.run('INSERT INTO library_places (user_id, kind, item_id, folder_id, position) VALUES (?, ?, ?, ?, ?)', userId, node.kind, node.id, folder, position);
+          if (node.kind === 'folder') store(node.items, node.id);
+        });
+      store(top, null);
     });
     return this.get(userId);
   }
 
   /** The arrangement as it is now, in the shape `arrange` takes. */
   private current(userId: string): Arrangement {
-    const ref = (e: { kind: Kind } & Record<string, unknown>): Ref => ({ kind: e.kind, id: (e[e.kind] as { id: string }).id });
-    return this.get(userId).items.map((e) =>
-      e.kind === 'folder' ? { kind: 'folder' as const, id: e.folder.id, items: e.items.map(ref) } : ref(e));
+    type Entry = ReturnType<YourLibrary['get']>['items'][number];
+    const node = (e: Entry): Node =>
+      e.kind === 'folder'
+        ? { kind: 'folder', id: e.folder.id, items: e.items.map(node) }
+        : { kind: e.kind, id: ((e as unknown as Record<string, { id: string }>)[e.kind]!).id };
+    return this.get(userId).items.map(node);
   }
 
   private folder(userId: string, id: string) {
@@ -143,13 +192,24 @@ export class YourLibrary {
     return row;
   }
 
-  createFolder(userId: string, name: string) {
+  /** A new, empty folder: first at the top, or first in `parent`. */
+  createFolder(userId: string, name: string, parent?: string) {
     const id = newId();
     const now = this.now();
     this.db.transaction(() => {
       // Everything gets a place first, so the new folder (which has none) is the one on top.
-      this.arrange(userId, this.current(userId));
+      const tree = this.arrange(userId, this.current(userId));
+      if (parent !== undefined) {
+        this.folder(userId, parent);
+        const levelOf = (nodes: typeof tree.items, level: number): number =>
+          nodes.reduce((found, n) => found || (n.kind !== 'folder' ? 0 : n.folder.id === parent ? level : levelOf(n.items as typeof tree.items, level + 1)), 0);
+        if (levelOf(tree.items, 1) >= MAX_DEPTH) throw badRequest(`Folders go ${MAX_DEPTH} levels deep, no further`);
+      }
       this.db.run('INSERT INTO library_folders (id, user_id, name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)', id, userId, name, now, now);
+      if (parent !== undefined) {
+        this.db.run('UPDATE library_places SET position = position + 1 WHERE user_id = ? AND folder_id = ?', userId, parent);
+        this.db.run("INSERT INTO library_places (user_id, kind, item_id, folder_id, position) VALUES (?, 'folder', ?, ?, 0)", userId, id, parent);
+      }
     });
     return this.folder(userId, id);
   }
@@ -168,13 +228,15 @@ export class YourLibrary {
     return this.folder(userId, id);
   }
 
-  /** What the folder held goes back to the library where the folder was, in the folder's order. */
+  /** What the folder held goes where the folder was (one level up), in the folder's order. */
   deleteFolder(userId: string, id: string) {
     this.folder(userId, id);
     this.db.transaction(() => {
-      const flat = this.current(userId).flatMap((e) => (e.kind === 'folder' && e.id === id ? e.items : [e]));
+      const without = (nodes: Node[]): Node[] =>
+        nodes.flatMap((n): Node[] => (n.kind !== 'folder' ? [n] : n.id === id ? without(n.items) : [{ ...n, items: without(n.items) }]));
+      const tree = without(this.current(userId));
       this.db.run('DELETE FROM library_folders WHERE id = ?', id);
-      this.arrange(userId, flat);
+      this.arrange(userId, tree);
     });
   }
 }

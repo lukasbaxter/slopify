@@ -26,6 +26,7 @@ import { Likes } from './user/likes.ts';
 import { Playlists } from './user/playlists.ts';
 import { Plays } from './user/plays.ts';
 import { Prefs } from './user/prefs.ts';
+import { Scrobbling, type Fetch } from './user/scrobbling.ts';
 import { YourLibrary } from './user/yourlibrary.ts';
 
 export interface ServiceOptions {
@@ -38,6 +39,8 @@ export interface ServiceOptions {
   lyricsProviders?: LyricsProvider[];
   /** Tests make shuffling repeatable. */
   random?: () => number;
+  /** Tests stand in for the services that plays are sent on to. */
+  fetch?: Fetch;
 }
 
 export function createServices(config: Config, options: ServiceOptions = {}): Services {
@@ -85,9 +88,11 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const scheduler = new Scheduler(db, now, log);
   addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics });
   const sessions = new Sessions({ db, library, likes, playlists, plays, now, ...(options.random && { random: options.random }) });
+  const scrobbling = new Scrobbling({ db, config, plays, now, log, ...(options.fetch && { fetch: options.fetch }) });
   return {
     lyrics,
     sessions,
+    scrobbling,
     loudness,
     scheduler,
     config,

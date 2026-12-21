@@ -28,11 +28,9 @@ export class Db {
   }
 
   /**
-   * Compiled statements, kept by their text. Compiling one for every call
-   * was slow, and each left native memory behind until the garbage collector
-   * got to it: a scan of 100,000 files grew the process to a gigabyte.
-   * The oldest is dropped past a limit, because some statements are built
-   * with a varying number of placeholders.
+   * Compiled statements, kept by their text, so a statement is compiled
+   * once and not on every call. The oldest is dropped past a limit, because
+   * some statements are built with a varying number of placeholders.
    */
   private readonly statements = new Map<string, StatementSync>();
 

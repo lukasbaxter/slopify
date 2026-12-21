@@ -21,9 +21,11 @@ await services.transcoder.load();
 await app.listen({ port: config.port, host: config.host });
 // The one clock for background work.
 services.scheduler.start();
+services.scrobbling.start();
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, async () => {
+    services.scrobbling.stop();
     await services.scheduler.stop();
     await app.close();
     services.sessions.close();

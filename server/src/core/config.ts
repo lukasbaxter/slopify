@@ -1,6 +1,7 @@
 // Every setting, read once from the environment at start and handed to the
 // parts that need it. Nothing about any one installation belongs here; only
 // defaults.
+import fs from 'node:fs';
 import path from 'node:path';
 
 export interface Config {
@@ -24,6 +25,14 @@ export interface Config {
   saveToLibrary: boolean;
   /** An LRCLIB server to ask for lyrics. Empty: do not ask one. */
   lrclibUrl: string;
+  /** A Last.fm API account (https://www.last.fm/api/account/create). Both empty: no Last.fm. */
+  lastfmApiKey: string;
+  lastfmApiSecret: string;
+  /**
+   * Where listens are sent in the ListenBrainz format: ListenBrainz itself
+   * (https://api.listenbrainz.org/1) or a Koito or Maloja server. Empty: nowhere.
+   */
+  listenbrainzUrl: string;
   /** Files read at once during a scan. */
   scanConcurrency: number;
   /** Name of the first admin, created when there are no accounts. */
@@ -44,7 +53,26 @@ const int = (v: string | undefined, fallback: number) => {
   return v !== undefined && v !== '' && Number.isFinite(n) ? n : fallback;
 };
 
-export function loadConfig(env: Record<string, string | undefined> = process.env): Config {
+/** An http(s) address with no sign-in or query in it, without a trailing slash; anything else is empty. */
+function address(v: string | undefined): string {
+  try {
+    const url = new URL((v ?? '').trim());
+    if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash) return '';
+    return url.toString().replace(/\/+$/, '');
+  } catch {
+    return '';
+  }
+}
+
+export function loadConfig(from: Record<string, string | undefined> = process.env): Config {
+  // A secret can be given as a file instead ("ADMIN_PASSWORD_FILE=/run/secrets/..."),
+  // which is how Docker and Kubernetes hand secrets to a container.
+  const env = new Proxy(from, {
+    get(target, name: string) {
+      const file = target[`${name}_FILE`];
+      return target[name] ?? (file ? fs.readFileSync(file, 'utf8').trim() : undefined);
+    },
+  });
   return {
     port: int(env.PORT, 8096),
     host: env.HOST ?? '0.0.0.0',
@@ -55,6 +83,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     musicDir: path.resolve(env.MUSIC_DIR ?? './music'),
     saveToLibrary: (env.SAVE_TO_LIBRARY ?? '1') !== '0',
     lrclibUrl: env.LRCLIB_URL ?? 'https://lrclib.net',
+    lastfmApiKey: (env.LASTFM_API_KEY ?? '').trim(),
+    lastfmApiSecret: (env.LASTFM_API_SECRET ?? '').trim(),
+    listenbrainzUrl: address(env.LISTENBRAINZ_URL),
     scanConcurrency: int(env.SCAN_CONCURRENCY, 4),
     adminUser: env.ADMIN_USER ?? 'admin',
     adminPassword: env.ADMIN_PASSWORD ?? '',

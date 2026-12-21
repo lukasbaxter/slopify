@@ -36,10 +36,12 @@ import type { Likes } from '../user/likes.ts';
 import type { Playlists } from '../user/playlists.ts';
 import type { Plays } from '../user/plays.ts';
 import type { Prefs } from '../user/prefs.ts';
+import type { Scrobbling } from '../user/scrobbling.ts';
 import type { YourLibrary } from '../user/yourlibrary.ts';
 import { registerYourLibraryRoutes } from './routes/yourlibrary.ts';
 import { registerListeningRoutes } from './routes/listening.ts';
 import { registerPlaybackRoutes } from './routes/playback.ts';
+import { registerScrobblingRoutes } from './routes/scrobbling.ts';
 import { registerSessionRoutes } from './routes/session.ts';
 import { registerTaskRoutes } from './routes/tasks.ts';
 import { registerUserDataRoutes } from './routes/userdata.ts';
@@ -70,6 +72,7 @@ export interface Services {
   yourLibrary: YourLibrary;
   scheduler: Scheduler;
   sessions: Sessions;
+  scrobbling: Scrobbling;
   events: Events;
   /** For things that happen outside a request, e.g. a scan. */
   log: (message: string) => void;
@@ -240,6 +243,7 @@ export async function buildApp(services: Services) {
   registerTaskRoutes(implement, services);
   registerLyricsRoutes(implement, services);
   registerSessionRoutes(implement, services);
+  registerScrobblingRoutes(implement, services);
   await registerSessionSocket(app, services);
 
   // The server must do everything the contract promises.

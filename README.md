@@ -33,6 +33,9 @@ version is on `main`.
   reach. Listening is logged from its reports (plays, and how each song was
   left). Live over a WebSocket at `/api/v1/session/socket`; its messages are
   `ClientMessage` and `ServerMessage` in `packages/contract/src/session.ts`.
+- Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
+  Plays wait in a queue until the service has taken them; a play is sent
+  once half the song or four minutes were heard.
 - Lyrics: a `.lrc` beside the song, the song's own tags, then an LRCLIB
   server; line-timed and word- or character-timed (karaoke). What is looked
   up is saved beside the song.
@@ -67,6 +70,8 @@ password is printed in the log once.
 | `SCAN_CONCURRENCY` | `4` | Files read at once during a scan |
 | `SAVE_TO_LIBRARY` | `1` | Lyrics that were looked up are also saved beside the music as `.lrc`. Never overwrites. `0`: the library is never written. |
 | `LRCLIB_URL` | `https://lrclib.net` | The lyrics server to ask. Empty: none. |
+| `LASTFM_API_KEY`, `LASTFM_API_SECRET` | empty | A Last.fm API account. Both empty: no Last.fm. |
+| `LISTENBRAINZ_URL` | empty | Where listens go in the ListenBrainz format, e.g. `https://api.listenbrainz.org/1` or a Koito server. |
 | `CACHE_DIR` | `DATA_DIR/cache` | Transcoded streams. Can be deleted at any time. Put it on a fast disk. |
 | `CACHE_MAX_GB` | `60` | The cache never grows past this; the least recently used goes first |
 | `TRANSCODE_CONCURRENCY` | `2` | Songs prepared at once for someone waiting to hear them |
@@ -76,6 +81,9 @@ password is printed in the log once.
 | `TOKEN_MAX_DAYS` | `90` | ...and at the latest this long after it was made. `0`: no such limit. Service and household sign-ins never end. |
 | `LOGIN_ATTEMPTS_PER_MINUTE` | `10` | Wrong passwords per address and account |
 | `LOG_LEVEL` | `info` | |
+
+Any setting can be given as a file instead: `ADMIN_PASSWORD_FILE=/run/secrets/admin`
+reads the value from that file. Use it for secrets.
 
 ## How a route is made
 

@@ -1,10 +1,11 @@
 import { routes } from '@slopify/contract';
-import { HttpError, badRequest } from '../../core/errors.ts';
+import { HttpError, badRequest, tooMany } from '../../core/errors.ts';
+import { RateLimit } from '../../core/limits.ts';
 import type { Implement, Services } from '../app.ts';
 
 const OK = { ok: true as const };
 
-export function registerAuthRoutes(implement: Implement, { accounts, audit, artwork, blocklist, passkeys }: Services) {
+export function registerAuthRoutes(implement: Implement, { accounts, audit, artwork, blocklist, passkeys, mail }: Services) {
   implement(routes.login, async ({ body, req }) => {
     try {
       return await accounts.login({ ...body, address: req.from });
@@ -61,7 +62,77 @@ export function registerAuthRoutes(implement: Implement, { accounts, audit, artw
     return OK;
   });
 
-  implement(routes.signInMethods, () => ({ password: true, passkeys: passkeys.enabled }));
+  implement(routes.signInMethods, () => ({ password: true, passkeys: passkeys.enabled, mail: mail.enabled }));
+
+  /** A wrong mailed code is a failed sign-in like a wrong password is. */
+  const counted = async <T>(req: { from: string }, who: string, run: () => T | Promise<T>): Promise<T> => {
+    try {
+      return await run();
+    } catch (err) {
+      if (err instanceof HttpError && err.code === 'code_wrong') {
+        audit.record({ event: 'login.failed', target: who, address: req.from, details: { by: 'mailed code' } });
+        if (blocklist.failed(req.from, who)) audit.record({ event: 'address.blocked', target: req.from, address: req.from });
+      }
+      throw err;
+    }
+  };
+  // One address may have codes mailed only so often, whoever they are for.
+  const asked = new RateLimit(6, 10 * 60_000, Date.now);
+  const mayAsk = (req: { from: string }) => {
+    if (!asked.allow(req.from)) throw tooMany('Too many codes were asked for. Try again in a few minutes.');
+  };
+  implement(routes.forgotPassword, async ({ body, req }) => {
+    mayAsk(req);
+    await mail.ask(body.username, 'reset');
+    return OK;
+  });
+  implement(routes.resetPassword, ({ body, req }) =>
+    counted(req, body.username, async () => {
+      const user = await mail.resetPassword(body.username, body.code, body.password);
+      audit.record({ event: 'password.reset', target: user.name, address: req.from, details: { by: 'mailed code' } });
+      return OK;
+    }));
+  implement(routes.mailLoginCode, async ({ body, req }) => {
+    mayAsk(req);
+    await mail.ask(body.username, 'login');
+    return OK;
+  });
+  implement(routes.mailCodeLogin, ({ body, req }) =>
+    counted(req, body.username, () => {
+      const signedIn = mail.login({ login: body.username, code: body.code, twoStep: body.twoStep, device: body.device, kind: body.kind });
+      audit.record({ event: 'login.mailed-code', actor: signedIn.user, target: signedIn.user.name, address: req.from });
+      return signedIn;
+    }));
+  implement(routes.setEmail, async ({ user, body, req }) => {
+    await accounts.mustKnowPassword(user.id, body.password);
+    if (body.email === null) {
+      accounts.setEmail(user.id, null);
+      audit.record({ event: 'user.email', actor: user, target: user.name, address: req.from, details: { removed: true } });
+      return { pending: null };
+    }
+    await mail.startEmail(user, body.email);
+    return { pending: body.email.trim().toLowerCase() };
+  });
+  implement(routes.confirmEmail, ({ user, body, req }) => {
+    mail.confirmEmail(user.id, body.code);
+    audit.record({ event: 'user.email', actor: user, target: user.name, address: req.from });
+    return accounts.listUsers().find((u) => u.id === user.id)!;
+  });
+  implement(routes.mailSettings, () => mail.settings());
+  implement(routes.setMailSettings, ({ user, body, req }) => {
+    const set = mail.configure(body);
+    audit.record({ event: 'mail.settings', actor: user, target: set.host, address: req.from });
+    return set;
+  });
+  implement(routes.removeMailSettings, ({ user, req }) => {
+    mail.forget();
+    audit.record({ event: 'mail.settings', actor: user, target: '', address: req.from, details: { removed: true } });
+    return OK;
+  });
+  implement(routes.testMail, async ({ body }) => {
+    await mail.test(body.to);
+    return OK;
+  });
   implement(routes.passkeyLoginOptions, () => passkeys.loginOptions());
   implement(routes.passkeyLogin, ({ body, req }) => {
     try {

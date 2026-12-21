@@ -122,5 +122,5 @@ test('an account can have an address; only admins see or set it, and no two acco
   assert.equal((await s.me('PUT', `/users/${mine}/email`, { email: 'BO@example.org' })).status, 409);
   assert.equal((await s.me('PUT', `/users/${mine}/email`, { email: 'not an address' })).status, 400);
   assert.equal((await s.me('PUT', `/users/${made.user.id}/email`, { email: null })).body.email, null);
-  assert.equal('email' in (await s.me('GET', '/auth/me')).body, false);
+  assert.equal((await s.me('GET', '/auth/me')).body.email, null);
 });

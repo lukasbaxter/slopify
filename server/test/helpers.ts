@@ -1,5 +1,6 @@
 import type { LyricsProvider } from '../src/lyrics/lyrics.ts';
 import type { Fetch } from '../src/user/scrobbling.ts';
+import type { SendMail } from '../src/mail/smtp.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,7 +10,7 @@ import { buildApp } from '../src/http/app.ts';
 import { createServices } from '../src/services.ts';
 
 /** A whole server on an in-memory database, with a clock the test controls. */
-export async function testServer(overrides: Partial<Config> = {}, options: { realTags?: boolean; lyricsProviders?: LyricsProvider[]; random?: () => number; fetch?: Fetch } = {}) {
+export async function testServer(overrides: Partial<Config> = {}, options: { realTags?: boolean; lyricsProviders?: LyricsProvider[]; random?: () => number; fetch?: Fetch; sendMail?: SendMail } = {}) {
   const clock = { now: 1_800_000_000_000 };
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'slopify-test-'));
   const music = new FakeMusic(path.join(root, 'music'));
@@ -32,6 +33,8 @@ export async function testServer(overrides: Partial<Config> = {}, options: { rea
     lyricsProviders: options.lyricsProviders ?? [],
     ...(options.random && { random: options.random }),
     // Never a real service from a test.
+    // Never a real mail server either.
+    sendMail: options.sendMail ?? (async () => { throw new Error('a test tried to send mail'); }),
     fetch: options.fetch ?? (async () => { throw new Error('a test reached for the internet'); }),
   });
   await services.accounts.ensureFirstAdmin();

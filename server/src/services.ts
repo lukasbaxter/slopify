@@ -3,6 +3,8 @@
 import path from 'node:path';
 import { Accounts } from './auth/accounts.ts';
 import { Passkeys } from './auth/passkeys.ts';
+import { Mail } from './mail/mail.ts';
+import { sendMail, type SendMail } from './mail/smtp.ts';
 import { Audit } from './auth/audit.ts';
 import { Blocklist } from './auth/blocklist.ts';
 import { Events } from './core/events.ts';
@@ -39,6 +41,8 @@ import { Scrobbling, type Fetch } from './user/scrobbling.ts';
 import { YourLibrary } from './user/yourlibrary.ts';
 
 export interface ServiceOptions {
+  /** Tests: where mail goes instead of to a mail server. */
+  sendMail?: SendMail;
   dbFile?: string;
   now?: () => number;
   log?: (message: string) => void;
@@ -114,6 +118,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     log,
     accounts,
     passkeys: new Passkeys(db, config, accounts, now),
+    mail: new Mail({ db, config, accounts, now, send: options.sendMail ?? sendMail, log }),
     library,
     likes,
     yourLibrary: new YourLibrary(db, playlists, likes, artwork, now),

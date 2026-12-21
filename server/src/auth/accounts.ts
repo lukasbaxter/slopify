@@ -17,6 +17,8 @@ export interface Account {
   avatar: string | null;
   /** Signing in takes a code from an authenticator app as well. */
   twoStep: boolean;
+  /** Optional. Signs in like the name does, and is where codes are mailed. */
+  email: string | null;
 }
 
 interface UserRow {
@@ -41,6 +43,7 @@ const toAccount = (r: UserRow): Account => ({
   mustChangePassword: r.must_change_password === 1,
   avatar: r.avatar ?? null,
   twoStep: r.totp_secret != null,
+  email: r.email ?? null,
 });
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
@@ -95,24 +98,57 @@ export class Accounts {
     const key = `${input.address}|${input.username.toLowerCase()}`;
     const miss = this.attempt(key);
 
-    const row = this.db.get<UserRow>('SELECT * FROM users WHERE name = ?', input.username);
+    const row = this.byLogin(input.username);
     const ok = await verifyPassword(row ? row.password_hash : await this.dummyHash, input.password);
     if (!row || !ok) {
       miss();
       throw unauthorized('Wrong username or password');
     }
-    if (row.totp_secret) {
+    try {
       // Said only to someone who knows the password. Asking is not a failed try; a wrong code is.
-      if (!input.code?.trim()) throw new HttpError(401, 'code_required', 'Enter the code from your authenticator app');
-      if (!this.useCode(row, input.code)) {
-        miss();
-        throw new HttpError(401, 'code_wrong', 'That code is not right');
-      }
+      this.requireTwoStep(row.id, input.code);
+    } catch (err) {
+      if (err instanceof HttpError && err.code === 'code_wrong') miss();
+      throw err;
     }
     this.misses.delete(key);
 
     this.db.run('UPDATE users SET last_seen_at = ? WHERE id = ?', this.now(), row.id);
     return { token: this.issueToken(row.id, input.device, input.kind), user: toAccount(row) };
+  }
+
+  /** The account a name or an address belongs to. Names cannot hold an @, so the two never collide. */
+  private byLogin(login: string): UserRow | undefined {
+    const given = login.trim();
+    return given.includes('@')
+      ? this.db.get<UserRow>('SELECT * FROM users WHERE email IS NOT NULL AND lower(email) = ?', given.toLowerCase())
+      : this.db.get<UserRow>('SELECT * FROM users WHERE name = ?', given);
+  }
+
+  find(login: string): { id: string; name: string; email: string | null } | null {
+    const row = this.byLogin(login);
+    return row ? { id: row.id, name: row.name, email: row.email ?? null } : null;
+  }
+
+  /** For an account with two-step sign-in: throws unless the code is given and right. It is used up. */
+  requireTwoStep(userId: string, code: string | undefined) {
+    const row = this.mustFind(userId);
+    if (!row.totp_secret) return;
+    if (!code?.trim()) throw new HttpError(401, 'code_required', 'Enter the code from your authenticator app');
+    if (!this.useCode(row, code)) throw new HttpError(401, 'code_wrong', 'That code is not right');
+  }
+
+  /** A new password for someone who proved who they are another way (a mailed code). Signed out everywhere. */
+  async setPassword(userId: string, password: string) {
+    const hash = await hashPassword(password);
+    this.db.transaction(() => {
+      this.db.run('UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?', hash, userId);
+      this.db.run('DELETE FROM tokens WHERE user_id = ?', userId);
+    });
+  }
+
+  emailTaken(email: string, exceptUserId: string): boolean {
+    return this.db.get('SELECT 1 FROM users WHERE lower(email) = ? AND id != ?', email.toLowerCase(), exceptUserId) !== undefined;
   }
 
   /** A sign-in for an account whose owner was recognised some other way than by password (a passkey). */
@@ -368,11 +404,11 @@ export class Accounts {
     this.db.run('DELETE FROM recovery_codes WHERE user_id = ?', userId);
   }
 
-  /** The account's address, which only an admin sets. Null: none. */
+  /** The account's address, as confirmed by a mailed code or set by an admin. Null: none. */
   setEmail(id: string, email: string | null) {
     this.mustFind(id);
     const clean = email?.trim().toLowerCase() || null;
-    if (clean && this.db.get('SELECT 1 FROM users WHERE lower(email) = ? AND id != ?', clean, id)) {
+    if (clean && this.emailTaken(clean, id)) {
       throw conflict('Another account has that address');
     }
     this.db.run('UPDATE users SET email = ? WHERE id = ?', clean, id);
@@ -420,7 +456,6 @@ export class Accounts {
       ...toAccount(r),
       createdAt: r.created_at,
       lastSeenAt: r.last_seen_at,
-      email: r.email ?? null,
     }));
   }
 

@@ -13,6 +13,7 @@ export const User = z
     mustChangePassword: z.boolean(),
     avatar: z.string().nullable().describe('A picture id for /art, or null'),
     twoStep: z.boolean().describe('Signing in takes a code from an authenticator app as well'),
+    email: z.string().nullable().describe('Optional. Signs in like the name does, and is where codes are mailed. Seen by the account itself and by admins.'),
   })
   .meta({ id: 'User' });
 export type User = z.infer<typeof User>;
@@ -43,7 +44,6 @@ export const Device = z
 export const AdminUser = User.extend({
   createdAt: Timestamp,
   lastSeenAt: Timestamp.nullable(),
-  email: z.string().nullable().describe('Set by an admin. Nothing is sent to it; single sign-on finds the account by it.'),
 }).meta({ id: 'AdminUser' });
 
 const Password = z.string().min(8).max(256);
@@ -54,11 +54,23 @@ const Username = z
   .max(64)
   .regex(/^[^\s/\\@:]+$/, 'No spaces or / \\ @ :');
 const UserIdParams = z.object({ id: z.string() });
+/** What someone types to say who they are: the account's name, or its address. */
+const Login = z.string().trim().min(1).max(254).describe("The account's name or its email address");
+const MailedCode = z.string().trim().min(6).max(12);
 const B64 = z.string().regex(/^[A-Za-z0-9_-]*$/).max(8192);
 const Passkey = z
   .object({ id: z.string(), name: z.string(), createdAt: Timestamp, lastUsedAt: Timestamp.nullable() })
   .meta({ id: 'Passkey' });
 const PasskeyKind = z.object({ type: z.literal('public-key'), alg: z.number().int() });
+const MailSecurity = z
+  .enum(['tls', 'starttls', 'none'])
+  .describe('tls: encrypted from the start (port 465). starttls: encrypted before anything is said (port 587). none: never (port 25, same machine).');
+const MailSettings = z
+  .object({
+    configured: z.boolean(), host: z.string(), port: z.number().int(), security: MailSecurity,
+    username: z.string(), passwordSet: z.boolean(), from: z.string(),
+  })
+  .meta({ id: 'MailSettings' });
 const Code = z.string().trim().min(6).max(24);
 const RecoveryCodes = z
   .object({ recoveryCodes: z.array(z.string()).describe('Each works once in place of a code. Shown only now.') })
@@ -82,7 +94,7 @@ export const authRoutes = {
       'An account with two-step sign-in answers 401 `code_required` to the right password: ask for the code and send all three again. ' +
       'A wrong code is 401 `code_wrong`.',
     body: z.object({
-      username: z.string().min(1).max(64),
+      username: Login,
       password: z.string().min(1).max(256),
       code: Code.optional().describe('From the authenticator app, or a recovery code'),
       device: z.string().max(80).default('').describe('Name shown in the device list'),
@@ -158,7 +170,88 @@ export const authRoutes = {
   signInMethods: route({
     id: 'getSignInMethods', method: 'GET', path: '/auth/methods', access: 'public',
     summary: 'The ways to sign in to this server, for the sign-in page',
-    response: z.object({ password: z.boolean(), passkeys: z.boolean() }),
+    response: z.object({
+      password: z.boolean(),
+      passkeys: z.boolean(),
+      mail: z.boolean().describe('The server sends mail: a forgotten password can be replaced by a mailed code, and a mailed code signs in'),
+    }),
+  }),
+  forgotPassword: route({
+    id: 'forgotPassword', method: 'POST', path: '/auth/password/forgot', access: 'public',
+    summary:
+      "Mail a code to choose a new password with, to the account's address. Always answers ok: " +
+      'whether the account exists or has an address is not told.',
+    body: z.object({ username: Login }),
+    response: Ok,
+  }),
+  resetPassword: route({
+    id: 'resetPassword', method: 'POST', path: '/auth/password/reset', access: 'public',
+    summary: 'Choose a new password with the mailed code. The account is signed out everywhere. A wrong code is 401 `code_wrong`.',
+    body: z.object({ username: Login, code: MailedCode, password: Password }),
+    response: Ok,
+  }),
+  mailLoginCode: route({
+    id: 'mailLoginCode', method: 'POST', path: '/auth/mail-code', access: 'public',
+    summary: "Mail a code to sign in with, to the account's address. Always answers ok.",
+    body: z.object({ username: Login }),
+    response: Ok,
+  }),
+  mailCodeLogin: route({
+    id: 'mailCodeLogin', method: 'POST', path: '/auth/mail-code/login', access: 'public',
+    summary:
+      'Sign in with the mailed code in place of the password. An account with two-step sign-in answers 401 `code_required` ' +
+      'to the right mailed code: send it again with `twoStep`.',
+    body: z.object({
+      username: Login,
+      code: MailedCode,
+      twoStep: Code.optional().describe('From the authenticator app, or a recovery code'),
+      device: z.string().max(80).default(''),
+      kind: SignInKind.default('web'),
+    }),
+    response: SignedIn,
+  }),
+  setEmail: route({
+    id: 'setEmail', method: 'PUT', path: '/auth/me/email', access: 'user', changes: 'profile',
+    summary:
+      "Give the account an address, or null to remove it. Takes the password. A code is mailed to the new address, and it " +
+      'counts once `/auth/me/email/confirm` gets that code; until then the old one stays.',
+    body: z.object({ email: z.email().max(254).nullable(), password: z.string().min(1).max(256) }),
+    response: z.object({ pending: z.string().nullable().describe('The address a code was mailed to') }),
+  }),
+  confirmEmail: route({
+    id: 'confirmEmail', method: 'POST', path: '/auth/me/email/confirm', access: 'user', changes: 'profile',
+    summary: 'Confirm the new address with the code mailed to it',
+    body: z.object({ code: MailedCode }),
+    response: User,
+  }),
+  mailSettings: route({
+    id: 'getMailSettings', method: 'GET', path: '/admin/mail', access: 'admin',
+    summary: 'The mail server this server sends through. The password is never shown.',
+    response: MailSettings,
+  }),
+  setMailSettings: route({
+    id: 'setMailSettings', method: 'PUT', path: '/admin/mail', access: 'admin',
+    summary: 'Set the mail server: any mailbox that sends (host, port, username, password). Leave `password` out to keep the stored one.',
+    body: z.object({
+      host: z.string().trim().min(1).max(253).regex(/^[A-Za-z0-9.:-]+$/),
+      port: z.number().int().min(1).max(65535),
+      security: MailSecurity,
+      username: z.string().max(254).default(''),
+      password: z.string().max(1024).optional(),
+      from: z.email().max(254),
+    }),
+    response: MailSettings,
+  }),
+  removeMailSettings: route({
+    id: 'removeMailSettings', method: 'DELETE', path: '/admin/mail', access: 'admin',
+    summary: 'Forget the mail server. The server sends no more mail.',
+    response: Ok,
+  }),
+  testMail: route({
+    id: 'testMail', method: 'POST', path: '/admin/mail/test', access: 'admin',
+    summary: "Send a test message, to see that it arrives. 502 `mail_failed` with the mail server's own words when it does not go out.",
+    body: z.object({ to: z.email().max(254) }),
+    response: Ok,
   }),
   passkeyLoginOptions: route({
     id: 'passkeyLoginOptions', method: 'POST', path: '/auth/passkeys/options', access: 'public',
@@ -274,7 +367,7 @@ export const authRoutes = {
   }),
   setUserEmail: route({
     id: 'setUserEmail', method: 'PUT', path: '/users/:id/email', access: 'admin',
-    summary: "An account's address, or null for none. Only admins see or set it.",
+    summary: "Set an account's address without the confirming mail, or null for none",
     params: UserIdParams,
     body: z.object({ email: z.email().max(254).nullable() }),
     response: AdminUser,

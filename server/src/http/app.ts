@@ -17,6 +17,7 @@ import {
 import type { z } from 'zod';
 import type { Account, Accounts } from '../auth/accounts.ts';
 import type { Passkeys } from '../auth/passkeys.ts';
+import type { Mail } from '../mail/mail.ts';
 import type { Config } from '../core/config.ts';
 import type { Db } from '../core/db.ts';
 import { forbidden, HttpError, unauthorized } from '../core/errors.ts';
@@ -75,6 +76,7 @@ export interface Services {
   db: Db;
   accounts: Accounts;
   passkeys: Passkeys;
+  mail: Mail;
   library: Library;
   artwork: Artwork;
   scanner: Scanner;

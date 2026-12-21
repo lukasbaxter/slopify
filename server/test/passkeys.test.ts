@@ -79,7 +79,7 @@ test('the few kinds of CBOR a passkey uses are read; nonsense is refused', () =>
 
 test('a passkey is added with the password, and then signs in with no password at all', async () => {
   const s = await setup();
-  assert.deepEqual((await s.call('GET', '/auth/methods')).body, { password: true, passkeys: true });
+  assert.deepEqual((await s.call('GET', '/auth/methods')).body, { password: true, passkeys: true, mail: false });
   assert.ok((await s.me('GET', '/capabilities')).body.features.includes('passkeys'));
   assert.equal((await s.me('POST', '/auth/passkeys/register/options', { password: 'wrong' })).status, 401);
 
@@ -171,7 +171,7 @@ test('passkeys are renamed and removed; an admin removes them all; each account 
 
 test('with no fixed https address there are no passkeys; Apple apps are named when set', async () => {
   const plain = await setup({ publicUrl: 'http://192.168.1.20:8096' });
-  assert.deepEqual((await plain.call('GET', '/auth/methods')).body, { password: true, passkeys: false });
+  assert.deepEqual((await plain.call('GET', '/auth/methods')).body, { password: true, passkeys: false, mail: false });
   assert.equal((await plain.call('POST', '/auth/passkeys/options')).status, 404);
   assert.equal((await plain.app.inject({ url: '/.well-known/apple-app-site-association' })).statusCode, 404);
 

@@ -73,6 +73,11 @@ version is on `main`.
 - Passkeys: sign in with a security key, a phone's fingerprint or face check,
   or a passkey kept in a password manager (Bitwarden, Vaultwarden, ...), with
   no password. Needs `PUBLIC_URL` to be the https address people use.
+- Mail, when an admin names a mail server in the app (any mailbox: host,
+  port, username, password): an account may have an address, which signs in
+  like its name does; a forgotten password is replaced with a mailed code;
+  a mailed code signs in. Without a mail server, `slopify reset-password`
+  is the way back in.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.

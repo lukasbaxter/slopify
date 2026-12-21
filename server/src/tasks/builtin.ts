@@ -2,6 +2,7 @@
 import type { Config } from '../core/config.ts';
 import path from 'node:path';
 import { backupDatabase, listBackups } from '../core/backup.ts';
+import type { Pictures } from '../library/pictures.ts';
 import type { Db } from '../core/db.ts';
 import type { Scanner } from '../library/scanner.ts';
 import type { History } from '../user/history.ts';
@@ -13,7 +14,7 @@ import type { Scheduler } from './scheduler.ts';
 
 const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
-export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder; loudness: Loudness; lyrics: Lyrics; history: History; genres: Genres; db: Db; now: () => number }) {
+export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder; loudness: Loudness; lyrics: Lyrics; history: History; genres: Genres; db: Db; now: () => number; pictures: Pictures }) {
   scheduler.add({
     id: 'scan',
     name: 'Scan library',
@@ -79,6 +80,43 @@ export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scann
       };
       await Promise.all(Array.from({ length: ctx.setting<number>('workers') }, worker));
       return `${done} measured${failed ? `, ${failed} could not be measured` : ''}`;
+    },
+  });
+
+  scheduler.add({
+    id: 'pictures',
+    name: 'Fetch pictures',
+    description:
+      'Looks for pictures the library lacks: album covers, artist portraits (artist.jpg in the artist\'s folder) and backdrops (backdrop.jpg). ' +
+      'What is not in the music folder is asked of the plugins that are switched on. Not found: asked again weekly, later monthly.',
+    schedule: { mode: 'interval', hours: 6 },
+    settings: [
+      { key: 'covers', label: 'Album covers', type: 'toggle', default: true },
+      { key: 'artists', label: 'Artist pictures', type: 'toggle', default: true },
+      { key: 'backdrops', label: 'Artist backdrops', type: 'toggle', default: true },
+      { key: 'perRun', label: 'Lookups per run', type: 'number', min: 10, max: 100000, default: 500 },
+    ],
+    info: () => {
+      const c = o.pictures.counts();
+      const n = (x: number) => x.toLocaleString('en');
+      return `${n(c.covers)} of ${n(c.albums)} albums have a cover; ${n(c.portraits)} of ${n(c.artists)} artists a picture, ${n(c.backdrops)} a backdrop`;
+    },
+    async run(ctx) {
+      let left = ctx.setting<number>('perRun');
+      const found = { album: 0, artist: 0, backdrop: 0 };
+      let looked = 0;
+      for (const [kind, key] of [['album', 'covers'], ['artist', 'artists'], ['backdrop', 'backdrops']] as const) {
+        if (!ctx.setting<boolean>(key)) continue;
+        const ids = o.pictures.pending(kind, left);
+        for (const [i, id] of ids.entries()) {
+          if ((await o.pictures.find(kind, id)) === 'found') found[kind]++;
+          if (i % 10 === 0) ctx.step(`${kind === 'album' ? 'Album covers' : kind === 'artist' ? 'Artist pictures' : 'Backdrops'}: ${i} of ${ids.length}`, i / ids.length);
+        }
+        looked += ids.length;
+        left -= ids.length;
+        if (left <= 0) break;
+      }
+      return looked ? `Found ${found.album} covers, ${found.artist} artist pictures, ${found.backdrop} backdrops (looked for ${looked})` : 'Nothing to look for';
     },
   });
 

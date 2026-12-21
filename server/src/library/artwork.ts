@@ -16,6 +16,9 @@ const KINDS: { mime: string; ext: string; magic: number[] }[] = [
 ];
 
 /** Works out what kind of picture the bytes are from how they start. */
+/** What kind of picture these bytes are (JPEG, PNG, WebP, GIF), or undefined when they are not one. */
+export const imageKind = (bytes: Uint8Array) => kindOf(bytes);
+
 function kindOf(bytes: Uint8Array) {
   const kind = KINDS.find((k) => k.magic.every((b, i) => bytes[i] === b)) ?? null;
   // "RIFF" also starts sound and video files; a WebP says so eight bytes in.

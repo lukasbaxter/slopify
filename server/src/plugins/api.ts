@@ -66,8 +66,8 @@ export interface MailMessage { to: string; subject: string; text: string; sender
 
 export interface AlbumWanted { title: string; artist: string; year: number | null; mbid: string | null }
 export interface ArtistWanted { name: string; mbid: string | null }
-/** A picture: where it is, or the picture itself (JPEG, PNG or WebP). */
-export type PictureFound = { url: string } | { bytes: Uint8Array };
+/** A picture itself: the bytes of a JPEG, PNG or WebP. The plugin fetches it; Slopify keeps and files it. */
+export type PictureFound = Uint8Array;
 
 /**
  * What a plugin can answer. Every one is optional. Each returns null for

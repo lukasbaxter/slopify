@@ -105,6 +105,7 @@ export class Library {
     if (!artist) throw notFound('artist');
     return {
       ...artist,
+      backdrop: this.db.get<{ backdrop: string | null }>('SELECT backdrop FROM artists WHERE id = ?', id)!.backdrop,
       albums: this.docs<AlbumSummary>(
         `SELECT ${ALBUM} AS doc FROM albums al WHERE al.artist_id = ? AND al.track_count > 0
          ORDER BY al.year DESC NULLS LAST, al.sort_title`,

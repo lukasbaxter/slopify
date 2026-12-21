@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Accounts } from './auth/accounts.ts';
 import { Passkeys } from './auth/passkeys.ts';
 import { Plugins, type FetchLike } from './plugins/plugins.ts';
+import { Pictures } from './library/pictures.ts';
 import { isSynced, parseLrc } from './lyrics/lrc.ts';
 import { Pairing } from './auth/pairing.ts';
 import { Mail } from './mail/mail.ts';
@@ -117,7 +118,8 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const scheduler = new Scheduler(db, now, log);
   const history = new History(db, now);
   const genres = new Genres(db);
-  addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics, history, genres, db, now });
+  const pictures = new Pictures({ db, artwork, plugins, musicDir: config.musicDir, saveToLibrary: config.saveToLibrary, now, log });
+  addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics, history, genres, db, now, pictures });
   const prefs = new Prefs(db, now);
   const mixer = new Mixer({ db, now, ...(options.random && { random: options.random }) });
   const mixes = new Mixes({ db, mixer, genres, now, ...(options.random && { random: options.random }) });
@@ -135,6 +137,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     accounts,
     passkeys: new Passkeys(db, config, accounts, now),
     plugins,
+    pictures,
     pairing: new Pairing(accounts, now),
     mail: new Mail({ db, config, accounts, now, plugins, log }),
     library,

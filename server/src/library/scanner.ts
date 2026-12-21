@@ -382,8 +382,9 @@ export function refreshCounts(db: Db) {
     UPDATE albums SET
       track_count = (SELECT COUNT(*) FROM tracks t WHERE t.album_id = albums.id AND t.missing_since IS NULL),
       duration_ms = (SELECT COALESCE(SUM(t.duration_ms), 0) FROM tracks t WHERE t.album_id = albums.id AND t.missing_since IS NULL),
-      art = (SELECT t.art FROM tracks t WHERE t.album_id = albums.id AND t.missing_since IS NULL AND t.art IS NOT NULL
-             ORDER BY t.disc_no, t.track_no, t.path LIMIT 1);
+      -- Its own picture (in its folder or files), else one a plugin found for it.
+      art = COALESCE((SELECT t.art FROM tracks t WHERE t.album_id = albums.id AND t.missing_since IS NULL AND t.art IS NOT NULL
+             ORDER BY t.disc_no, t.track_no, t.path LIMIT 1), fetched_art);
     UPDATE artists SET
       album_count = (SELECT COUNT(*) FROM albums al WHERE al.artist_id = artists.id AND al.track_count > 0),
       track_count = (SELECT COUNT(*) FROM track_artists ta JOIN tracks t ON t.id = ta.track_id

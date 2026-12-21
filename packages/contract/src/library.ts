@@ -75,6 +75,7 @@ export const ArtistSummary = z
 export type ArtistSummary = z.infer<typeof ArtistSummary>;
 
 export const Artist = ArtistSummary.extend({
+  backdrop: ArtId.describe('A wide picture for the top of the page: an id for GET /art/{id}, or null'),
   albums: z.array(AlbumSummary).describe('Their own albums, newest first'),
   appearsOn: z.array(AlbumSummary).describe("Other artists' albums they are credited on"),
 }).meta({ id: 'Artist' });

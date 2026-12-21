@@ -81,6 +81,9 @@ version is on `main`.
   you type them on your phone where you are signed in, and it is in. The
   other way round works too: a signed-in device shows a code for a new one
   to type.
+- Pictures the library lacks: `artist.jpg` and `backdrop.jpg` in an artist's
+  folder are used; what is missing the metadata plugin looks up, and it is
+  saved beside the music (`cover.jpg`, `artist.jpg`, `backdrop.jpg`).
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.
@@ -167,9 +170,14 @@ that does (looking up lyrics and pictures, and more to come) is a plugin,
 switched on and set up by an admin in the app.
 
 - The plugins that come with the server are in [`plugins/`](plugins).
-  `lyrics` (from LRCLIB, and from your Mooi server if you have one, in the
-  order you rank them) is on from the start; switch it off and the server
-  talks to nobody. `smtp` sends mail through a mailbox you name.
+  - `lyrics`: looks up lyrics in LRCLIB and your Mooi server.
+  - `metadata`: finds album covers, artist pictures and backdrops in your
+    Mooi server, MusicBrainz with the Cover Art Archive, Deezer and
+    TheAudioDB.
+  - `smtp`: sends mail through a mailbox you name.
+
+  `lyrics` and `metadata` are on from the start, and you rank the sources
+  each asks. Switch both off and the server talks to nobody.
 - Your own go in the plugins folder of the data directory: one folder
   each, holding a `plugin.ts` or `plugin.js`. They are read at start.
 - What a plugin is and can do is one short file:

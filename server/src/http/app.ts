@@ -18,6 +18,7 @@ import type { z } from 'zod';
 import type { Account, Accounts } from '../auth/accounts.ts';
 import type { Passkeys } from '../auth/passkeys.ts';
 import type { Plugins } from '../plugins/plugins.ts';
+import type { Pictures } from '../library/pictures.ts';
 import type { Pairing } from '../auth/pairing.ts';
 import type { Mail } from '../mail/mail.ts';
 import type { Config } from '../core/config.ts';
@@ -80,6 +81,7 @@ export interface Services {
   accounts: Accounts;
   passkeys: Passkeys;
   plugins: Plugins;
+  pictures: Pictures;
   pairing: Pairing;
   mail: Mail;
   library: Library;

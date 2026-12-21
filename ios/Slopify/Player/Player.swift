@@ -234,6 +234,8 @@ final class Player: Queueing {
             s.upNext.removeFirst()
             s.index += 1
             s.positionMs = 0
+            // Skipping plays the song it lands on, also from a pause.
+            s.playing = true
         }, { try await $0.call(Routes.next) })
     }
 
@@ -244,7 +246,7 @@ final class Player: Queueing {
         if let local { return took(local.previous(at: at)) }
         let restarts = at > OfflineSession.restartAfterMs
         let mine = restarts && isOutputHere
-        return send(steers: true, done: mine, act: mine ? { $0.seek(to: 0) } : nil, guess: { s in if restarts { s.positionMs = 0 } }, { try await $0.call(Routes.previous) })
+        return send(steers: true, done: mine, act: mine ? { $0.seek(to: 0) } : nil, guess: { s in if restarts { s.positionMs = 0 }; s.playing = true }, { try await $0.call(Routes.previous) })
     }
 
     @discardableResult

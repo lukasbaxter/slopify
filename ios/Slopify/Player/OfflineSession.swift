@@ -90,7 +90,8 @@ final class OfflineSession {
 
     func next() -> Session {
         // Past the last song: it stops there.
-        if !queue.advance() { playing = false }
+        // Skipping plays the song it lands on, also from a pause.
+        playing = queue.advance()
         positionMs = 0
         return steered()
     }
@@ -98,6 +99,7 @@ final class OfflineSession {
     func previous(at positionMs: Int) -> Session {
         if positionMs <= Self.restartAfterMs { queue.back() }
         self.positionMs = 0
+        if queue.current != nil { playing = true }
         return steered()
     }
 

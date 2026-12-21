@@ -336,7 +336,9 @@ class CoverFinder {
 
   private async folderCover(dir: string): Promise<string | null> {
     try {
-      const names = new Map((await fs.readdir(dir)).map((n) => [n.toLowerCase(), n]));
+      // Files only: a folder can be called "cover.jpg" too.
+      const entries = (await fs.readdir(dir, { withFileTypes: true })).filter((e) => !e.isDirectory());
+      const names = new Map(entries.map((e) => [e.name.toLowerCase(), e.name]));
       for (const base of COVER_NAMES) {
         for (const ext of COVER_EXTENSIONS) {
           const hit = names.get(base + ext);

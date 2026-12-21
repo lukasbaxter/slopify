@@ -1,5 +1,7 @@
 // Reads what a music file says about itself.
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
 import { parseFile } from 'music-metadata';
 
 export interface FileTags {
@@ -60,10 +62,34 @@ export function splitArtists(list: string[] | undefined, single: string | undefi
 
 const whole = (n: number | null | undefined) => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : null);
 
+/**
+ * A file's length as ffprobe measures it. For the few files whose own
+ * headers give a wrong length (seen on real libraries: MP3s that claim to
+ * be a fraction of a second long).
+ */
+function probedSeconds(file: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    execFile(
+      'ffprobe',
+      ['-v', 'error', '-show_entries', 'format=duration', '-of', 'default=noprint_wrappers=1:nokey=1', file],
+      { timeout: 30_000 },
+      (err, stdout) => {
+        const seconds = Number(String(stdout).trim());
+        resolve(!err && Number.isFinite(seconds) && seconds > 0 ? seconds : null);
+      },
+    );
+  });
+}
+
 export const readTags: TagReader = async (file) => {
   const meta = await parseFile(file, { duration: true, skipCovers: false });
   const c = meta.common;
   const f = meta.format;
+  // Under a second, in a file too big for that: do not believe it.
+  if ((f.duration ?? 0) < 1 && (await fs.stat(file)).size > 64 * 1024) {
+    const seconds = await probedSeconds(file);
+    if (seconds) f.duration = seconds;
+  }
   const artists = splitArtists(c.artists, c.artist);
   return {
     // A file with no tags is named after itself and filed under its folder.

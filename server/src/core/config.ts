@@ -41,6 +41,8 @@ export interface Config {
    */
   publicUrl: string;
   /** Public links to songs, albums and playlists. Off: none can be made and none work. */
+  /** Whether songs may be downloaded to keep: for offline listening in the apps, as files and as zips. Playing is not affected. */
+  downloads: boolean;
   sharing: boolean;
   /** The longest a public link may last. */
   shareMaxDays: number;
@@ -99,6 +101,7 @@ export function loadConfig(from: Record<string, string | undefined> = process.en
     listenbrainzUrl: address(env.LISTENBRAINZ_URL),
     scanConcurrency: int(env.SCAN_CONCURRENCY, 4),
     publicUrl: address(env.PUBLIC_URL),
+    downloads: (env.DOWNLOADS ?? '1') !== '0',
     sharing: (env.SHARING ?? '1') !== '0',
     shareMaxDays: Math.max(1, int(env.SHARE_MAX_DAYS, 365)),
     shareMaxZipBytes: Math.min(3.9, Math.max(0.01, Number(env.SHARE_MAX_ZIP_GB ?? 2) || 2)) * 1024 ** 3,

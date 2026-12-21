@@ -1,7 +1,7 @@
 import fsp from 'node:fs/promises';
 import { routes } from '@slopify/contract';
 import type { FastifyReply, FastifyRequest } from 'fastify';
-import { HttpError, notFound } from '../../core/errors.ts';
+import { forbidden, HttpError, notFound } from '../../core/errors.ts';
 import { Busy, ffmpeg } from '../../playback/ffmpeg.ts';
 import { AUDIO_MIME, chunkSize, sendRanged } from '../../playback/files.ts';
 import {
@@ -131,6 +131,7 @@ export function registerPlaybackRoutes(implement: Implement, services: Services)
   });
 
   implement(routes.download, async ({ params, query, reply }) => {
+    if (!services.config.downloads) throw forbidden('downloads_off', 'Downloading is turned off on this server');
     const source = await sourceOf(params.id);
     const base = safeName(query.name ?? '') || safeName(`${source.artist} - ${source.title}`);
     if (query.format === 'original') {

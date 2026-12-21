@@ -57,7 +57,10 @@ export class Plays {
   private readonly library: Library;
   private readonly playlists: Playlists;
   private readonly now: () => number;
-  /** Told about each new play made now (not imported or sent late): scrobbling listens here. */
+  /**
+   * Told about each new play that is not an import: scrobbling listens here.
+   * Also for plays made offline and sent up to twelve days later (Last.fm takes nothing older than two weeks).
+   */
   readonly listeners: ((userId: string, trackId: string, at: number) => void)[] = [];
 
   constructor(db: Db, library: Library, playlists: Playlists, now: () => number) {
@@ -86,7 +89,7 @@ export class Plays {
       userId, play.trackId, at, play.client ?? null, source?.kind ?? null, source?.id ?? null,
       play.id ?? null, play.listenedMs ?? null,
     );
-    if (now - at < 10 * 60_000 && play.client !== 'import') for (const tell of this.listeners) tell(userId, play.trackId, at);
+    if (now - at < 12 * 86_400_000 && play.client !== 'import') for (const tell of this.listeners) tell(userId, play.trackId, at);
     return true;
   }
 

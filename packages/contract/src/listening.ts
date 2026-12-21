@@ -38,6 +38,20 @@ export const HomeShortcut = z
   ])
   .meta({ id: 'HomeShortcut' });
 
+/** One play, as a device reports it. */
+export const PlayReport = z.object({
+  trackId: z.string().max(64),
+  id: z.guid().optional().describe('An id the device makes up for this play. A report sent again with the same id is counted once.'),
+  listenedMs: z.number().int().min(0).optional().describe('How long they actually listened'),
+  at: Timestamp.optional().describe('When, for plays made offline and sent later'),
+  client: z.string().max(80).optional(),
+  from: z
+    .object({ kind: z.enum(['album', 'playlist', 'artist']), id: z.string().max(64) })
+    .optional()
+    .describe('What the listener started playing. Counts for Home only if the song really belongs to it.'),
+  picked: z.boolean().default(false).describe('The listener chose this one song by itself (from search, say): that counts as its album'),
+}).meta({ id: 'PlayReport' });
+
 export const listeningRoutes = {
   recordPlay: route({
     id: 'recordPlay', changes: 'plays',
@@ -45,18 +59,7 @@ export const listeningRoutes = {
     path: '/plays',
     access: 'user',
     summary: 'Report that a song was played. The same song again within a minute is the same play.',
-    body: z.object({
-      trackId: z.string().max(64),
-      id: z.guid().optional().describe('An id the device makes up for this play. A report sent again with the same id is counted once.'),
-      listenedMs: z.number().int().min(0).optional().describe('How long they actually listened'),
-      at: Timestamp.optional().describe('When, for plays made offline and sent later'),
-      client: z.string().max(80).optional(),
-      from: z
-        .object({ kind: z.enum(['album', 'playlist', 'artist']), id: z.string().max(64) })
-        .optional()
-        .describe('What the listener started playing. Counts for Home only if the song really belongs to it.'),
-      picked: z.boolean().default(false).describe('The listener chose this one song by itself (from search, say): that counts as its album'),
-    }),
+    body: PlayReport,
     response: z.object({ recorded: z.boolean().describe('False when it was already known') }),
   }),
   home: route({

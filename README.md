@@ -49,6 +49,9 @@ version is on `main`.
   "This Is" for your top artists. Browse by genre: every album gets one of
   twenty broad genres from its songs' tags.
 - "Recommended" under a playlist: songs that go with it and are not in it.
+- Keeping music on a device: per-song versions so an app knows what to
+  download again, plays made offline handed in later (and still scrobbled),
+  an album or playlist as one zip with a playlist file.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.
@@ -91,6 +94,7 @@ password is printed in the log once.
 | `LASTFM_API_KEY`, `LASTFM_API_SECRET` | empty | A Last.fm API account. Both empty: no Last.fm. |
 | `LISTENBRAINZ_URL` | empty | Where listens go in the ListenBrainz format, e.g. `https://api.listenbrainz.org/1` or a Koito server. |
 | `PUBLIC_URL` | empty | The address people outside reach the server at, e.g. `https://music.example.org`. Used to write out links for others. |
+| `DOWNLOADS` | `1` | Whether songs may be downloaded to keep (files, zips, offline in the apps). `0`: playing only. |
 | `SHARING` | `1` | Public links. `0`: none can be made and none work. |
 | `SHARE_MAX_DAYS` | `365` | The longest a public link may last. |
 | `SHARE_MAX_ZIP_GB` | `2` | The largest album or playlist a visitor may download as one zip. |

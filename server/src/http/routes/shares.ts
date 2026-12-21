@@ -9,15 +9,12 @@ import { AUDIO_MIME, sendRanged } from '../../playback/files.ts';
 import { searchLinks, UNLOCK_MS, type ShareRow } from '../../share/shares.ts';
 import { zipStored } from '../../share/zip.ts';
 import type { Implement, Services } from '../app.ts';
+import { attachment, collectionFiles, fileName, safeName } from '../collectionzip.ts';
 
 const OK = { ok: true } as const;
 /** What a visitor without the untouched file is sent when the song is lossless. */
 const STREAM_PROFILE = 'aac-320';
 const LOSSLESS_EXT = new Set(['.flac', '.wav', '.aiff', '.aif', '.ape', '.alac', '.wv', '.dsf']);
-
-const safeName = (s: string) => s.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '-').replace(/\s+/g, ' ').trim().slice(0, 120) || 'audio';
-const attachment = (name: string) =>
-  `attachment; filename="${name.replace(/[^\x20-\x7e]/g, '_').replace(/"/g, '')}"; filename*=UTF-8''${encodeURIComponent(name)}`;
 
 function cookiesOf(req: FastifyRequest): Record<string, string> {
   const out: Record<string, string> = {};
@@ -141,11 +138,6 @@ export function registerShareRoutes(implement: Implement, services: Services) {
   const allowDownload = (row: ShareRow) => {
     if (!row.allow_download) throw new HttpError(403, 'downloads_off', 'This link does not allow downloads');
   };
-  const fileName = (t: { trackNo: number | null; discNo: number | null; title: string }, ext: string, withDisc: boolean) => {
-    const number = t.trackNo === null ? '' : `${withDisc ? `${t.discNo ?? 1}-` : ''}${String(t.trackNo).padStart(2, '0')} `;
-    return `${number}${safeName(t.title)}${ext}`;
-  };
-
   implement(routes.publicShareDownload, async ({ params, req, reply }) => {
     const row = open(req, reply, params.token);
     shares.has(row, params.trackId);
@@ -160,21 +152,7 @@ export function registerShareRoutes(implement: Implement, services: Services) {
     const row = open(req, reply, params.token);
     allowDownload(row);
     const about = shares.view(row);
-    const files: { name: string; path: string }[] = [];
-    const names = new Set<string>();
-    let total = 0;
-    const manyDiscs = new Set(about.tracks.map((t) => t.discNo ?? 1)).size > 1;
-    for (const [i, track] of about.tracks.entries()) {
-      const source = await sources.find(track.id);
-      if (!source) continue;
-      total += source.size;
-      // In a playlist the songs are numbered by their place in it.
-      const numbered = row.kind === 'playlist' ? { ...track, trackNo: i + 1, discNo: null } : track;
-      let name = fileName(numbered, source.ext, row.kind === 'album' && manyDiscs);
-      for (let n = 2; names.has(name.toLowerCase()); n++) name = fileName({ ...numbered, title: `${track.title} (${n})` }, source.ext, row.kind === 'album' && manyDiscs);
-      names.add(name.toLowerCase());
-      files.push({ name: `${safeName(about.title)}/${name}`, path: source.path });
-    }
+    const { files, total } = await collectionFiles(sources, about);
     if (!files.length) throw notFound('link');
     if (total > config.shareMaxZipBytes) throw new HttpError(413, 'too_large', 'This is too large to download as one file. Download the songs one by one.');
     enter(downloads, req, reply, 60);

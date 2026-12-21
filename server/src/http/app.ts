@@ -55,6 +55,7 @@ import { registerScrobblingRoutes } from './routes/scrobbling.ts';
 import { registerSessionRoutes } from './routes/session.ts';
 import { registerShareRoutes } from './routes/shares.ts';
 import { registerHistoryRoutes } from './routes/history.ts';
+import { registerOfflineRoutes } from './routes/offline.ts';
 import type { History } from '../user/history.ts';
 import { registerTaskRoutes } from './routes/tasks.ts';
 import { registerUserDataRoutes } from './routes/userdata.ts';
@@ -312,6 +313,7 @@ export async function buildApp(services: Services) {
   registerRecoRoutes(implement, services);
   registerShareRoutes(implement, services);
   registerHistoryRoutes(implement, services);
+  registerOfflineRoutes(implement, services);
   await registerSessionSocket(app, services);
 
   // The server must do everything the contract promises.

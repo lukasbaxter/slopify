@@ -189,11 +189,17 @@ test('an outage loses nothing: plays wait and are sent later, in order', async (
   assert.equal((await s.api('GET', '/scrobbling')).body.listenbrainz.connected, false);
 });
 
-test('plays brought in from elsewhere or sent in late are not scrobbled', async () => {
+test('plays made offline and handed in later are scrobbled; imports and very old ones are not', async () => {
   const s = await setup();
   await s.api('PUT', '/scrobbling/listenbrainz', { token: 'good' });
+  // Three hours ago, on a plane.
   await s.api('POST', '/plays', { trackId: s.id('Long'), picked: true, at: s.clock.now - 3 * 3_600_000 });
-  assert.equal((await s.api('GET', '/scrobbling')).body.waiting, 0);
+  assert.equal((await s.api('GET', '/scrobbling')).body.waiting, 1);
+  // Three weeks ago: Last.fm would refuse it, so nobody is sent it.
+  await s.api('POST', '/plays', { trackId: s.id('Long'), at: s.clock.now - 21 * 86_400_000 });
+  // An import is history, not listening.
+  await s.api('POST', '/plays', { trackId: s.id('Long'), at: s.clock.now - 7_200_000, client: 'import' });
+  assert.equal((await s.api('GET', '/scrobbling')).body.waiting, 1);
 });
 
 test('a setting can come from a file, the way containers are handed secrets', () => {

@@ -3,7 +3,7 @@ import type { Implement, Services } from '../app.ts';
 
 const OK = { ok: true as const };
 
-export function registerUserDataRoutes(implement: Implement, { likes, playlists }: Services) {
+export function registerUserDataRoutes(implement: Implement, { likes, playlists, mixer, library }: Services) {
   implement(routes.likedTrackIds, ({ user }) => likes.trackIds(user.id));
   implement(routes.likedTracks, ({ user, query }) => likes.tracks(user.id, query.offset, query.limit));
   implement(routes.likeTrack, ({ user, params, body }) => (likes.add('track', user.id, params.id, body?.at), OK));
@@ -20,6 +20,7 @@ export function registerUserDataRoutes(implement: Implement, { likes, playlists 
   implement(routes.playlists, ({ user }) => playlists.list(user.id));
   implement(routes.createPlaylist, ({ user, body }) => playlists.create(user.id, body.name, body.trackIds));
   implement(routes.playlist, ({ user, params }) => playlists.get(user.id, params.id));
+  implement(routes.playlistRecommended, ({ user, params, query }) => library.tracks(mixer.forPlaylist(user.id, params.id, query.limit)));
   implement(routes.renamePlaylist, ({ user, params, body }) => playlists.rename(user.id, params.id, body.name));
   implement(routes.deletePlaylist, ({ user, params }) => (playlists.delete(user.id, params.id), OK));
   implement(routes.setPlaylistCover, ({ user, params, body }) => playlists.setCover(user.id, params.id, body));

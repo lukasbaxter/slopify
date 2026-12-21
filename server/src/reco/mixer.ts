@@ -239,6 +239,48 @@ export class Mixer {
     return this.candidates(userId, '1', [], n + Math.min(exclude.size, 500)).map((c) => c.id).filter((id) => !exclude.has(id)).slice(0, n);
   }
 
+  /**
+   * Songs to add to a playlist: ones that go with what is in it, not what
+   * is in it already (in any version), and not what was suggested the last
+   * times, until there is nothing else left to suggest.
+   */
+  forPlaylist(userId: string, playlistId: string, n: number): string[] {
+    if (!this.db.get('SELECT 1 FROM playlists WHERE id = ? AND user_id = ?', playlistId, userId)) throw notFound('playlist');
+    const members = this.db.all<{ id: string; title: string; artistId: string | null }>(
+      `SELECT t.id, t.title, ${FIRST_ARTIST} AS artistId FROM playlist_items i JOIN tracks t ON t.id = i.track_id
+       WHERE i.playlist_id = ? AND t.missing_since IS NULL ORDER BY i.position`, playlistId);
+    const inIt = new Set(members.map((m) => m.id));
+    const versions = new Set(members.map((m) => `${m.artistId}|${baseTitle(m.title)}`));
+    // An empty playlist: go by what the listener played last.
+    const seeds = members.length
+      ? this.shuffled(members.map((m) => m.id)).slice(0, 200)
+      : this.db.all<{ id: string }>('SELECT track_id AS id FROM plays WHERE user_id = ? GROUP BY track_id ORDER BY MAX(played_at) DESC LIMIT 30', userId).map((r) => r.id);
+    const shown = JSON.parse(
+      this.db.get<{ track_ids: string }>('SELECT track_ids FROM playlist_suggested WHERE playlist_id = ?', playlistId)?.track_ids ?? '[]') as string[];
+
+    const pick = (skip: string[]): string[] => {
+      const ids = this.continueFrom(userId, seeds, n * 4, new Set([...inIt, ...skip]));
+      if (!ids.length) return [];
+      const info = new Map(
+        this.db.all<{ id: string; title: string; artistId: string | null }>(
+          `SELECT t.id, t.title, ${FIRST_ARTIST} AS artistId FROM tracks t WHERE t.id IN (${marks(ids.length)})`, ...ids).map((r) => [r.id, r]),
+      );
+      return ids.filter((id) => !versions.has(`${info.get(id)?.artistId}|${baseTitle(info.get(id)?.title ?? '')}`)).slice(0, n);
+    };
+    let picked = pick(shown);
+    let remembered = shown;
+    if (picked.length < n && shown.length) {
+      // Everything has been suggested once: start over.
+      picked = pick([]);
+      remembered = [];
+    }
+    this.db.run(
+      'INSERT INTO playlist_suggested (playlist_id, track_ids) VALUES (?, ?) ON CONFLICT (playlist_id) DO UPDATE SET track_ids = excluded.track_ids',
+      playlistId, JSON.stringify([...remembered, ...picked].slice(-150)),
+    );
+    return picked;
+  }
+
   // --- radio -------------------------------------------------------------------
 
   /** What a station is built around, and what to call it. Throws when it does not exist (or is another account's playlist). */

@@ -102,6 +102,13 @@ export const userDataRoutes = {
     response: PlaylistSummary,
   }),
   playlist: route({ id: 'getPlaylist', method: 'GET', path: '/playlists/:id', access: 'user', summary: 'One playlist with its songs in order', params: IdParams, response: Playlist }),
+  playlistRecommended: route({
+    id: 'getPlaylistRecommendations', method: 'GET', path: '/playlists/:id/recommended', access: 'user',
+    summary: 'Songs that would go with a playlist of your own and are not in it. Asking again brings others.',
+    params: IdParams,
+    query: z.object({ limit: z.coerce.number().int().min(1).max(30).default(10) }),
+    response: z.array(Track),
+  }),
   renamePlaylist: route({
     id: 'renamePlaylist', changes: 'playlists',
     method: 'PATCH',

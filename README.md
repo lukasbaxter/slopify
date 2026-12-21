@@ -48,6 +48,7 @@ version is on `main`.
   play most, a mix per genre and decade, seasonal mixes in their season,
   "This Is" for your top artists. Browse by genre: every album gets one of
   twenty broad genres from its songs' tags.
+- "Recommended" under a playlist: songs that go with it and are not in it.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.

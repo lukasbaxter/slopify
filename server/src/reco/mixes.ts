@@ -174,18 +174,30 @@ export class Mixes {
     const out: string[] = [];
     const perArtist = new Map<string, number>();
     const titles = new Set<string>();
+    let lastArtist: string | null = null;
     const take = (queue: Candidate[]): boolean => {
-      while (queue.length) {
-        const c = queue.shift()!;
+      // The next that fits; one by another artist than the last, where there is one.
+      let fallback = -1;
+      let at = -1;
+      for (let i = 0; i < queue.length; i++) {
+        const c = queue[i]!;
         const artist = c.artistId ?? '';
-        const title = `${artist}|${baseTitle(c.title)}`;
-        if (titles.has(title) || (perArtist.get(artist) ?? 0) >= theme.perArtist) continue;
-        titles.add(title);
-        perArtist.set(artist, (perArtist.get(artist) ?? 0) + 1);
-        out.push(c.id);
-        return true;
+        if (titles.has(`${artist}|${baseTitle(c.title)}`) || (perArtist.get(artist) ?? 0) >= theme.perArtist) continue;
+        if (artist !== lastArtist) {
+          at = i;
+          break;
+        }
+        if (fallback < 0) fallback = i;
       }
-      return false;
+      if (at < 0) at = fallback;
+      if (at < 0) return false;
+      const [c] = queue.splice(at, 1) as [Candidate];
+      const artist = c.artistId ?? '';
+      titles.add(`${artist}|${baseTitle(c.title)}`);
+      perArtist.set(artist, (perArtist.get(artist) ?? 0) + 1);
+      lastArtist = artist;
+      out.push(c.id);
+      return true;
     };
     while (out.length < THEME_SIZE) {
       const wantMine = out.length % 5 === 1 || out.length % 5 === 3;

@@ -223,3 +223,29 @@ test('putting a station in order: own artist every few places, nobody twice runn
   const by = (id: string) => (id.startsWith('o') || id === 'lead' ? 'A' : id[0]);
   order.forEach((id, i) => assert.notEqual(by(id), order[i + 1] && by(order[i + 1]!), `${order}`));
 });
+
+test('recommended under a playlist: what goes with it, never what is in it, others each time', async () => {
+  const s = await setup();
+  const list = await s.ok('POST', '/playlists', { name: 'Rock', trackIds: [s.track('b1'), s.track('b2'), s.track('f1')] });
+  const seen = new Set<string>();
+  const rounds: string[][] = [];
+  for (let i = 0; i < 3; i++) {
+    const picks = (await s.ok('GET', `/playlists/${list.id}/recommended?limit=4`)).map((t: any) => t.title);
+    assert.equal(picks.length, 4);
+    for (const title of picks) {
+      assert.ok(!['b1', 'b2', 'f1', 'b1 (karaoke)', 'b2 - Live'].includes(title), `${title} is in the playlist already, or is another version of what is`);
+      assert.ok(!seen.has(title), `${title} was suggested before`);
+      seen.add(title);
+    }
+    rounds.push(picks);
+  }
+  // Rock goes with rock: the first suggestions are not jazz.
+  assert.ok(!rounds[0]!.some((t) => t.startsWith('j')), rounds[0]!.join());
+  // When everything has been suggested, it starts over instead of running dry.
+  for (let i = 0; i < 8; i++) assert.equal((await s.ok('GET', `/playlists/${list.id}/recommended?limit=4`)).length, 4);
+
+  // An empty playlist goes by what was played last; someone else's playlist is not found.
+  const empty = await s.ok('POST', '/playlists', { name: 'New' });
+  assert.equal((await s.ok('GET', `/playlists/${empty.id}/recommended?limit=3`)).length, 3);
+  assert.equal((await s.call('GET', '/playlists/nope/recommended', { token: s.token })).status, 404);
+});

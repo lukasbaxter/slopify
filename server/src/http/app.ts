@@ -15,7 +15,11 @@ import type { Account, Accounts } from '../auth/accounts.ts';
 import type { Config } from '../core/config.ts';
 import type { Db } from '../core/db.ts';
 import { forbidden, HttpError, unauthorized } from '../core/errors.ts';
+import type { Artwork } from '../library/artwork.ts';
+import type { Library } from '../library/library.ts';
+import type { Scanner } from '../library/scanner.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
+import { registerLibraryRoutes } from './routes/library.ts';
 import { registerSystemRoutes } from './routes/system.ts';
 
 export const VERSION = '0.2.0-dev';
@@ -25,6 +29,11 @@ export interface Services {
   config: Config;
   db: Db;
   accounts: Accounts;
+  library: Library;
+  artwork: Artwork;
+  scanner: Scanner;
+  /** For things that happen outside a request, e.g. a scan. */
+  log: (message: string) => void;
 }
 
 type Out<R, K extends string> = R extends { [P in K]: infer S extends z.ZodType } ? z.output<S> : undefined;
@@ -120,7 +129,9 @@ export async function buildApp(services: Services) {
         ...(route.params && { params: route.params }),
         ...(route.query && { querystring: route.query }),
         ...(route.body && { body: route.body }),
-        response: { 200: route.response, ...errors },
+        // A route that sends a file has no JSON answer to check.
+        response: route.produces ? errors : { 200: route.response, ...errors },
+        ...(route.produces && { produces: [route.produces] }),
       },
       // The access rule comes from the contract, so a route cannot be left
       // open by forgetting a check. It runs before the request is validated:
@@ -150,6 +161,7 @@ export async function buildApp(services: Services) {
 
   registerSystemRoutes(implement, services);
   registerAuthRoutes(implement, services);
+  registerLibraryRoutes(implement, services);
 
   // The server must do everything the contract promises.
   const missing = Object.values(contractRoutes).filter((r) => !implemented.has(r.id));

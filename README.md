@@ -15,6 +15,9 @@ version is on `main`.
 ## The server so far
 
 - Accounts and sign-in.
+- The library: scans the music folder (only ever reads it), keeps artists,
+  albums and tracks, serves them with search and cover art. A moved or
+  retagged file keeps its id.
 - `slopify reset-password [name]` gives an account a new temporary password
   without the UI (run it inside the container).
 
@@ -32,7 +35,9 @@ password is printed in the log once.
 |---|---|---|
 | `PORT` | `8096` | |
 | `HOST` | `0.0.0.0` | |
-| `DATA_DIR` | `./data` | The database lives here |
+| `DATA_DIR` | `./data` | The database and cover art live here |
+| `MUSIC_DIR` | `./music` | The music folder. Read, never written. |
+| `SCAN_CONCURRENCY` | `4` | Files read at once during a scan |
 | `ADMIN_USER` | `admin` | Name of the first admin |
 | `ADMIN_PASSWORD` | | Its password. Empty: one is generated and logged. |
 | `TOKEN_TTL_DAYS` | `90` | A sign-in ends this long after its last use |

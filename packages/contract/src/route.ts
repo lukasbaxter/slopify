@@ -25,6 +25,11 @@ export interface Route {
   params?: z.ZodType;
   query?: z.ZodType;
   body?: z.ZodType;
+  /**
+   * Set when the answer is a file, not JSON (e.g. 'image/*'). The handler
+   * then sends the bytes itself and `response` is not checked.
+   */
+  produces?: string;
   /** The 200 answer. */
   response: z.ZodType;
 }

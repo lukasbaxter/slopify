@@ -3,7 +3,9 @@
   "version": "0.2.0-dev",
   "private": true,
   "type": "module",
-  "bin": { "slopify": "./src/cli.ts" },
+  "bin": {
+    "slopify": "./src/cli.ts"
+  },
   "scripts": {
     "start": "node src/main.ts",
     "dev": "node --watch src/main.ts",
@@ -15,6 +17,7 @@
     "@slopify/contract": "*",
     "fastify": "^5.12.0",
     "fastify-type-provider-zod": "^7.0.0",
+    "music-metadata": "^13.6.3",
     "zod": "^4.6.0"
   }
 }

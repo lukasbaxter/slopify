@@ -1,0 +1,87 @@
+// Reads what a music file says about itself.
+import path from 'node:path';
+import { parseFile } from 'music-metadata';
+
+export interface FileTags {
+  title: string;
+  /** Everyone credited on the track, in order. Never empty. */
+  artists: string[];
+  albumArtist: string;
+  album: string;
+  trackNo: number | null;
+  discNo: number | null;
+  year: number | null;
+  genres: string[];
+  durationMs: number;
+  codec: string | null;
+  bitrate: number | null;
+  sampleRate: number | null;
+  bitDepth: number | null;
+  channels: number | null;
+  /** MusicBrainz recording id, when the file was tagged with one. */
+  mbid: string | null;
+  /** The picture stored inside the file, if any. */
+  picture: Uint8Array | null;
+}
+
+export type TagReader = (file: string) => Promise<FileTags>;
+
+// Bands whose names contain a separator and must not be split.
+const KEEP_WHOLE = new Set([
+  'ac/dc', 'sam & dave', 'tyler, the creator', 'earth, wind & fire',
+  'simon & garfunkel', 'hall & oates', 'x ambassadors',
+]);
+
+/**
+ * Splits a credit into its artists: the tag's own list when it has one,
+ * otherwise "A; B", "A / B", "A, B", "A feat. B", "A vs B" and "A x B".
+ */
+export function splitArtists(list: string[] | undefined, single: string | undefined): string[] {
+  const source = list?.length ? list : single ? [single] : [];
+  const out: string[] = [];
+  for (const raw of source) {
+    const credit = raw.trim();
+    if (!credit) continue;
+    if (KEEP_WHOLE.has(credit.toLowerCase())) {
+      if (!out.includes(credit)) out.push(credit);
+      continue;
+    }
+    for (const chunk of credit.split(/\s*(?:;|\/|,|\b(?:feat|ft|featuring|vs)\.?\s+)\s*/i)) {
+      // " x " only splits before a capital: "KAYTRANADA x Anderson .Paak" is
+      // two artists, "salem x bones" is one name.
+      for (const part of chunk.split(/\s+[xX]\s+(?=[A-Z])/)) {
+        const name = part.trim();
+        if (name && !out.includes(name)) out.push(name);
+      }
+    }
+  }
+  return out.length ? out : ['Unknown Artist'];
+}
+
+const whole = (n: number | null | undefined) => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : null);
+
+export const readTags: TagReader = async (file) => {
+  const meta = await parseFile(file, { duration: true, skipCovers: false });
+  const c = meta.common;
+  const f = meta.format;
+  const artists = splitArtists(c.artists, c.artist);
+  return {
+    // A file with no tags is named after itself and filed under its folder.
+    title: (c.title || path.basename(file, path.extname(file))).trim(),
+    artists,
+    albumArtist: (c.albumArtist || artists[0]!).trim(),
+    album: (c.album || path.basename(path.dirname(file))).trim(),
+    trackNo: whole(c.trackNumber),
+    discNo: whole(c.discNumber),
+    year: whole(c.year),
+    genres: [...new Set((c.genres ?? []).map((g) => g.trim()).filter(Boolean))],
+    durationMs: Math.round((f.duration ?? 0) * 1000),
+    codec: f.codec ?? null,
+    bitrate: whole(f.bitrate),
+    sampleRate: whole(f.sampleRate),
+    bitDepth: whole(f.bitsPerSample),
+    channels: whole(f.numberOfChannels),
+    mbid: c.mbRecordingId ?? null,
+    picture: c.picture?.[0]?.data ?? null,
+  };
+};

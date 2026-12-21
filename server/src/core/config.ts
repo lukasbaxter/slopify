@@ -8,6 +8,10 @@ export interface Config {
   host: string;
   /** Folder for the database and anything else that must survive. */
   dataDir: string;
+  /** The music library. Only read, never written. */
+  musicDir: string;
+  /** Files read at once during a scan. */
+  scanConcurrency: number;
   /** Name of the first admin, created when there are no accounts. */
   adminUser: string;
   /** Its password. Empty: one is generated and printed in the log once. */
@@ -29,6 +33,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     port: int(env.PORT, 8096),
     host: env.HOST ?? '0.0.0.0',
     dataDir: path.resolve(env.DATA_DIR ?? './data'),
+    musicDir: path.resolve(env.MUSIC_DIR ?? './music'),
+    scanConcurrency: int(env.SCAN_CONCURRENCY, 4),
     adminUser: env.ADMIN_USER ?? 'admin',
     adminPassword: env.ADMIN_PASSWORD ?? '',
     tokenTtlMs: int(env.TOKEN_TTL_DAYS, 90) * 86_400_000,

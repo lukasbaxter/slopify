@@ -1,12 +1,14 @@
 // The Slopify API contract: every route and every shape that crosses the
 // wire. The server and all clients use this one definition.
 import { authRoutes } from './auth.ts';
+import { libraryRoutes } from './library.ts';
 import { systemRoutes } from './system.ts';
 
 export * from './route.ts';
 export * from './common.ts';
 export * from './auth.ts';
+export * from './library.ts';
 export * from './system.ts';
 
 /** Every route the server has. */
-export const routes = { ...systemRoutes, ...authRoutes };
+export const routes = { ...systemRoutes, ...authRoutes, ...libraryRoutes };

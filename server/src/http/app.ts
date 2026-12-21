@@ -19,6 +19,8 @@ import type { Artwork } from '../library/artwork.ts';
 import type { Library } from '../library/library.ts';
 import type { Scanner } from '../library/scanner.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
+import type { Audit } from '../auth/audit.ts';
+import type { Events } from '../core/events.ts';
 import type { FfmpegPool } from '../playback/ffmpeg.ts';
 import type { Sources } from '../playback/sources.ts';
 import type { Tickets } from '../playback/tickets.ts';
@@ -51,6 +53,8 @@ export interface Services {
   playlists: Playlists;
   plays: Plays;
   prefs: Prefs;
+  audit: Audit;
+  events: Events;
   /** For things that happen outside a request, e.g. a scan. */
   log: (message: string) => void;
 }
@@ -187,8 +191,8 @@ export async function buildApp(services: Services) {
           throw new HttpError(415, 'unsupported_media_type', 'Send the picture itself, with its image/... content type');
         }
       },
-      handler: async (req, reply) =>
-        handler({
+      handler: async (req, reply) => {
+        const result = await handler({
           params: req.params,
           query: req.query,
           body: req.body,
@@ -196,7 +200,17 @@ export async function buildApp(services: Services) {
           tokenId: req.tokenId,
           req,
           reply,
-        } as never),
+        } as never);
+        // It worked: the account's other devices are told what changed.
+        if (route.changes && req.account) {
+          const changeId = req.headers['x-change-id'];
+          services.events.emit(req.account.id, {
+            topic: route.changes,
+            changeId: typeof changeId === 'string' ? changeId.slice(0, 64) : null,
+          });
+        }
+        return result;
+      },
     });
   };
 

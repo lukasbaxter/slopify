@@ -31,6 +31,12 @@ export interface Route {
    */
   ticket?: boolean;
   /**
+   * What this route changes for the account ("likes", "playlists", ...).
+   * After it succeeds the account's other devices are told over the session
+   * socket, so they read it again.
+   */
+  changes?: string;
+  /**
    * Set when the request body is a file, not JSON (e.g. 'image/*'). The
    * handler receives the bytes as `body`.
    */

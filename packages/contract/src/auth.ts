@@ -11,12 +11,20 @@ export const User = z
     name: z.string(),
     role: Role,
     mustChangePassword: z.boolean(),
+    avatar: z.string().nullable().describe('A picture id for /art, or null'),
   })
   .meta({ id: 'User' });
 export type User = z.infer<typeof User>;
 
 /** What kind of program signed in. Shown in the device list. */
-export const DeviceKind = z.enum(['web', 'phone', 'tv', 'service']).meta({ id: 'DeviceKind' });
+/**
+ * "service" is a program acting for the account (a script, an integration);
+ * "household" is a home controller an admin signed in for the account.
+ * Those two never expire; the others end when unused for a while.
+ */
+export const DeviceKind = z.enum(['web', 'phone', 'desktop', 'tv', 'service', 'household']).meta({ id: 'DeviceKind' });
+/** What a program may sign in as. */
+export const SignInKind = DeviceKind.exclude(['household']);
 export type DeviceKind = z.infer<typeof DeviceKind>;
 
 export const Device = z
@@ -26,7 +34,7 @@ export const Device = z
     kind: DeviceKind,
     createdAt: Timestamp,
     lastSeenAt: Timestamp,
-    expiresAt: Timestamp,
+    expiresAt: Timestamp.nullable().describe('Null: never'),
     current: z.boolean().describe('The sign-in this request was made with'),
   })
   .meta({ id: 'Device' });
@@ -50,6 +58,8 @@ const TemporaryPassword = z
   .object({ user: User, temporaryPassword: z.string() })
   .meta({ id: 'TemporaryPassword' });
 
+const SignedIn = z.object({ token: z.string(), user: User }).meta({ id: 'SignedIn' });
+
 export const authRoutes = {
   login: route({
     id: 'login',
@@ -61,9 +71,9 @@ export const authRoutes = {
       username: z.string().min(1).max(64),
       password: z.string().min(1).max(256),
       device: z.string().max(80).default('').describe('Name shown in the device list'),
-      kind: DeviceKind.default('web'),
+      kind: SignInKind.default('web'),
     }),
-    response: z.object({ token: z.string(), user: User }),
+    response: SignedIn,
   }),
   logout: route({
     id: 'logout',
@@ -96,6 +106,40 @@ export const authRoutes = {
     }),
     response: Ok,
   }),
+  register: route({
+    id: 'register',
+    method: 'POST',
+    path: '/auth/register',
+    access: 'public',
+    summary: 'Make an account with an invitation from an admin, and sign in. One invitation, one account.',
+    body: z.object({
+      invite: z.string().min(1).max(200),
+      username: Username,
+      password: Password,
+      device: z.string().max(80).default(''),
+      kind: SignInKind.default('web'),
+    }),
+    response: SignedIn,
+  }),
+  setAvatar: route({
+    id: 'setAvatar',
+    method: 'PUT',
+    path: '/auth/me/avatar',
+    access: 'user',
+    summary: 'Upload a profile picture. The body is the image itself.',
+    consumes: 'image/*',
+    changes: 'profile',
+    response: User,
+  }),
+  removeAvatar: route({
+    id: 'removeAvatar',
+    method: 'DELETE',
+    path: '/auth/me/avatar',
+    access: 'user',
+    summary: 'Remove the profile picture',
+    changes: 'profile',
+    response: User,
+  }),
   devices: route({
     id: 'listDevices',
     method: 'GET',
@@ -114,6 +158,55 @@ export const authRoutes = {
     response: Ok,
   }),
 
+  revokeOtherDevices: route({
+    id: 'revokeOtherDevices',
+    method: 'POST',
+    path: '/auth/devices/revoke-others',
+    access: 'user',
+    summary: 'Sign out everywhere except here',
+    response: z.object({ revoked: z.number().int() }),
+  }),
+  createInvite: route({
+    id: 'createInvite',
+    method: 'POST',
+    path: '/invites',
+    access: 'admin',
+    summary: 'An invitation code, good for one new account within a week',
+    response: z.object({ invite: z.string(), expiresAt: Timestamp }),
+  }),
+  householdToken: route({
+    id: 'createHouseholdToken',
+    method: 'POST',
+    path: '/users/:id/household-token',
+    access: 'admin',
+    summary:
+      "A sign-in to someone's account for a home controller (Home Assistant, say), so it can follow and steer " +
+      'their playback. It shows in their device list as "<device> (household)" and they can remove it. ' +
+      'Asking again for the same device replaces it.',
+    params: UserIdParams,
+    body: z.object({ device: z.string().trim().min(1).max(60).optional().describe('Default "Home Assistant"') }).nullish(),
+    response: z.object({ token: z.string() }),
+  }),
+  audit: route({
+    id: 'listAuditEvents',
+    method: 'GET',
+    path: '/audit',
+    access: 'admin',
+    summary: 'Changes to accounts and sign-ins, newest first. For the next page pass the last `id` as `before`.',
+    query: z.object({
+      before: z.coerce.number().int().optional(),
+      limit: z.coerce.number().int().min(1).max(500).default(100),
+    }),
+    response: z.array(z.object({
+      id: z.number().int(),
+      at: Timestamp,
+      event: z.string(),
+      actor: z.object({ id: z.string(), name: z.string() }).nullable(),
+      target: z.string().nullable(),
+      address: z.string().nullable(),
+      details: z.record(z.string(), z.unknown()),
+    })),
+  }),
   listUsers: route({
     id: 'listUsers',
     method: 'GET',

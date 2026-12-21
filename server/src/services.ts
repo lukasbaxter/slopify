@@ -2,6 +2,8 @@
 // command line and the tests, so all three run the same thing.
 import path from 'node:path';
 import { Accounts } from './auth/accounts.ts';
+import { Audit } from './auth/audit.ts';
+import { Events } from './core/events.ts';
 import type { Config } from './core/config.ts';
 import { openDb } from './core/db.ts';
 import type { Services } from './http/app.ts';
@@ -67,6 +69,8 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     playlists,
     plays: new Plays(db, library, playlists, now),
     prefs: new Prefs(db, now),
+    audit: new Audit(db, now),
+    events: new Events(),
     artwork,
     scanner,
     sources,

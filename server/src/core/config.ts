@@ -22,8 +22,10 @@ export interface Config {
   adminUser: string;
   /** Its password. Empty: one is generated and printed in the log once. */
   adminPassword: string;
-  /** A sign-in ends this long after it was last used. */
-  tokenTtlMs: number;
+  /** A sign-in on a phone, browser or TV ends when unused this long... */
+  tokenIdleMs: number;
+  /** ...and at the latest this long after it was made. 0: no such limit. Services never expire. */
+  tokenMaxMs: number;
   /** Wrong passwords allowed per address and account per minute. */
   loginAttemptsPerMinute: number;
   logLevel: string;
@@ -46,7 +48,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     scanConcurrency: int(env.SCAN_CONCURRENCY, 4),
     adminUser: env.ADMIN_USER ?? 'admin',
     adminPassword: env.ADMIN_PASSWORD ?? '',
-    tokenTtlMs: int(env.TOKEN_TTL_DAYS, 90) * 86_400_000,
+    tokenIdleMs: int(env.TOKEN_IDLE_DAYS, 30) * 86_400_000,
+    tokenMaxMs: int(env.TOKEN_MAX_DAYS, 90) * 86_400_000,
     loginAttemptsPerMinute: int(env.LOGIN_ATTEMPTS_PER_MINUTE, 10),
     logLevel: env.LOG_LEVEL ?? 'info',
   };

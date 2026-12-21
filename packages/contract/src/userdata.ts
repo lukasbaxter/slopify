@@ -56,8 +56,8 @@ export const userDataRoutes = {
       total: z.number().int(),
     }),
   }),
-  likeTrack: route({ id: 'likeTrack', method: 'PUT', path: '/likes/tracks/:id', access: 'user', summary: 'Like a song', params: IdParams, body: At, response: Ok }),
-  unlikeTrack: route({ id: 'unlikeTrack', method: 'DELETE', path: '/likes/tracks/:id', access: 'user', summary: 'Take a like back', params: IdParams, response: Ok }),
+  likeTrack: route({ id: 'likeTrack', changes: 'likes', method: 'PUT', path: '/likes/tracks/:id', access: 'user', summary: 'Like a song', params: IdParams, body: At, response: Ok }),
+  unlikeTrack: route({ id: 'unlikeTrack', changes: 'likes', method: 'DELETE', path: '/likes/tracks/:id', access: 'user', summary: 'Take a like back', params: IdParams, response: Ok }),
 
   savedAlbums: route({
     id: 'listSavedAlbums',
@@ -67,8 +67,8 @@ export const userDataRoutes = {
     summary: 'Albums saved to Your Library, newest first',
     response: z.array(z.object({ savedAt: Timestamp, album: AlbumSummary })),
   }),
-  saveAlbum: route({ id: 'saveAlbum', method: 'PUT', path: '/likes/albums/:id', access: 'user', summary: 'Save an album to Your Library', params: IdParams, body: At, response: Ok }),
-  unsaveAlbum: route({ id: 'unsaveAlbum', method: 'DELETE', path: '/likes/albums/:id', access: 'user', summary: 'Remove a saved album', params: IdParams, response: Ok }),
+  saveAlbum: route({ id: 'saveAlbum', changes: 'likes', method: 'PUT', path: '/likes/albums/:id', access: 'user', summary: 'Save an album to Your Library', params: IdParams, body: At, response: Ok }),
+  unsaveAlbum: route({ id: 'unsaveAlbum', changes: 'likes', method: 'DELETE', path: '/likes/albums/:id', access: 'user', summary: 'Remove a saved album', params: IdParams, response: Ok }),
 
   followedArtists: route({
     id: 'listFollowedArtists',
@@ -78,8 +78,8 @@ export const userDataRoutes = {
     summary: 'Artists followed, newest first',
     response: z.array(z.object({ followedAt: Timestamp, artist: ArtistSummary })),
   }),
-  followArtist: route({ id: 'followArtist', method: 'PUT', path: '/likes/artists/:id', access: 'user', summary: 'Follow an artist', params: IdParams, body: At, response: Ok }),
-  unfollowArtist: route({ id: 'unfollowArtist', method: 'DELETE', path: '/likes/artists/:id', access: 'user', summary: 'Stop following an artist', params: IdParams, response: Ok }),
+  followArtist: route({ id: 'followArtist', changes: 'likes', method: 'PUT', path: '/likes/artists/:id', access: 'user', summary: 'Follow an artist', params: IdParams, body: At, response: Ok }),
+  unfollowArtist: route({ id: 'unfollowArtist', changes: 'likes', method: 'DELETE', path: '/likes/artists/:id', access: 'user', summary: 'Stop following an artist', params: IdParams, response: Ok }),
 
   playlists: route({
     id: 'listPlaylists',
@@ -90,7 +90,7 @@ export const userDataRoutes = {
     response: z.array(PlaylistSummary),
   }),
   createPlaylist: route({
-    id: 'createPlaylist',
+    id: 'createPlaylist', changes: 'playlists',
     method: 'POST',
     path: '/playlists',
     access: 'user',
@@ -103,7 +103,7 @@ export const userDataRoutes = {
   }),
   playlist: route({ id: 'getPlaylist', method: 'GET', path: '/playlists/:id', access: 'user', summary: 'One playlist with its songs in order', params: IdParams, response: Playlist }),
   renamePlaylist: route({
-    id: 'renamePlaylist',
+    id: 'renamePlaylist', changes: 'playlists',
     method: 'PATCH',
     path: '/playlists/:id',
     access: 'user',
@@ -112,9 +112,9 @@ export const userDataRoutes = {
     body: z.object({ name: z.string().trim().min(1).max(120) }),
     response: PlaylistSummary,
   }),
-  deletePlaylist: route({ id: 'deletePlaylist', method: 'DELETE', path: '/playlists/:id', access: 'user', summary: 'Delete a playlist', params: IdParams, response: Ok }),
+  deletePlaylist: route({ id: 'deletePlaylist', changes: 'playlists', method: 'DELETE', path: '/playlists/:id', access: 'user', summary: 'Delete a playlist', params: IdParams, response: Ok }),
   setPlaylistCover: route({
-    id: 'setPlaylistCover',
+    id: 'setPlaylistCover', changes: 'playlists',
     method: 'PUT',
     path: '/playlists/:id/cover',
     access: 'user',
@@ -124,7 +124,7 @@ export const userDataRoutes = {
     response: PlaylistSummary,
   }),
   addPlaylistItems: route({
-    id: 'addPlaylistItems',
+    id: 'addPlaylistItems', changes: 'playlists',
     method: 'POST',
     path: '/playlists/:id/items',
     access: 'user',
@@ -144,7 +144,7 @@ export const userDataRoutes = {
     response: z.object({ ids: z.array(z.string()) }),
   }),
   removePlaylistItem: route({
-    id: 'removePlaylistItem',
+    id: 'removePlaylistItem', changes: 'playlists',
     method: 'DELETE',
     path: '/playlists/:id/items/:itemId',
     access: 'user',
@@ -153,7 +153,7 @@ export const userDataRoutes = {
     response: Ok,
   }),
   movePlaylistItem: route({
-    id: 'movePlaylistItem',
+    id: 'movePlaylistItem', changes: 'playlists',
     method: 'POST',
     path: '/playlists/:id/items/:itemId/move',
     access: 'user',

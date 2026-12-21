@@ -40,7 +40,7 @@ export const HomeShortcut = z
 
 export const listeningRoutes = {
   recordPlay: route({
-    id: 'recordPlay',
+    id: 'recordPlay', changes: 'plays',
     method: 'POST',
     path: '/plays',
     access: 'user',
@@ -125,7 +125,7 @@ export const listeningRoutes = {
     response: z.record(z.string(), z.unknown()),
   }),
   setPrefs: route({
-    id: 'setPrefs',
+    id: 'setPrefs', changes: 'prefs',
     method: 'PATCH',
     path: '/prefs',
     access: 'user',

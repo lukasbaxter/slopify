@@ -49,7 +49,8 @@ password is printed in the log once.
 | `TRANSCODE_CONCURRENCY` | `2` | Songs prepared at once for someone waiting to hear them |
 | `ADMIN_USER` | `admin` | Name of the first admin |
 | `ADMIN_PASSWORD` | | Its password. Empty: one is generated and logged. |
-| `TOKEN_TTL_DAYS` | `90` | A sign-in ends this long after its last use |
+| `TOKEN_IDLE_DAYS` | `30` | A sign-in on a phone, browser or TV ends when unused this long |
+| `TOKEN_MAX_DAYS` | `90` | ...and at the latest this long after it was made. `0`: no such limit. Service and household sign-ins never end. |
 | `LOGIN_ATTEMPTS_PER_MINUTE` | `10` | Wrong passwords per address and account |
 | `LOG_LEVEL` | `info` | |
 

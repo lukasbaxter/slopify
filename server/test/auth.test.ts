@@ -50,7 +50,7 @@ test('the token is not stored, only its hash', async () => {
 });
 
 test('a sign-in ends when unused for the configured time, and use extends it', async () => {
-  const s = await testServer({ tokenTtlMs: 10 * 86_400_000 });
+  const s = await testServer({ tokenIdleMs: 10 * 86_400_000, tokenMaxMs: 0 });
   const token = await s.login('admin', 'first-password');
   s.clock.now += 9 * 86_400_000;
   assert.equal((await s.call('GET', '/auth/me', { token })).status, 200);

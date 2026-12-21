@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 
-// Small views only the detail pages use. Candidates for Design/ are marked TODO(lead).
+// Small views only the detail pages use.
 
 /// The page error banner under the top bar (`.banner.error`), tap to dismiss.
 struct DetailErrorBanner: View {
@@ -17,9 +17,8 @@ struct DetailErrorBanner: View {
     }
 }
 
-// TODO(lead): candidate shared component: the outlined pill used by "See more" / "Show less"
-// (`.seemore`) and "See discography" (`.seedisco`): min height 32, padding 0 16, 13/700,
-// 1 pt `--fg-faint` border, fully round. Same look as FollowPill without the state.
+/// The outlined pill of "See more" / "Show less" (`.seemore`) and "See discography"
+/// (`.seedisco`): min height 32, padding 0 16, 13/700, 1 pt `--fg-faint` border, fully round.
 struct DetailOutlinePill: View {
     let title: String
     var action: () -> Void
@@ -35,25 +34,6 @@ struct DetailOutlinePill: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.pressFade)
-    }
-}
-
-/// `.shelf-head` on the artist page with the right-hand hint (`.settings-hint`, 13 pt `--fg-dim`).
-/// TODO(lead): SectionHeader could take a hint string instead.
-struct DetailSectionHeader: View {
-    let title: String
-    var hint: String?
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline) {
-            Text(title).textStyle(.sectionArtist).foregroundStyle(theme.fg).lineLimit(2)
-            Spacer(minLength: 8)
-            if let hint { Text(hint).font(.system(size: 13)).foregroundStyle(theme.fgDim).lineLimit(1) }
-        }
-        .padding(.top, 24).padding(.bottom, 12)
-        .padding(.horizontal, Spacing.gutter)
-        .accessibilityAddTraits(.isHeader)
     }
 }
 
@@ -85,14 +65,5 @@ struct DetailFocalImage: View {
             withAnimation(Motion.imageFade) { image = img }
         }
         .accessibilityHidden(true)
-    }
-}
-
-extension View {
-    /// Re-read the playlists whenever the library changes (another page, another device).
-    func detailOnLibraryChanged(_ action: @escaping @MainActor () async -> Void) -> some View {
-        task {
-            for await _ in NotificationCenter.default.notifications(named: .libraryChanged) { await action() }
-        }
     }
 }

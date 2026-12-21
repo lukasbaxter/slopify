@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Artist page (UI.md 6.3.7; Library.jsx detail kind 'Artist'): banner hero, Follow / ⋯ |
-/// Shuffle / Play, then Popular, Popular releases or Discography, Appears On, Fans also like.
+/// Artist page (UI.md 6.3.7): banner hero, Follow / ⋯ | Shuffle / Play, then Popular,
+/// Popular releases or Discography, Appears On.
 struct ArtistView: View {
     let id: String
 
@@ -9,6 +9,7 @@ struct ArtistView: View {
     @Environment(Player.self) private var player
     @Environment(Likes.self) private var likes
     @Environment(OfflineStore.self) private var offline
+    @Environment(Connectivity.self) private var connectivity
     @Environment(\.theme) private var theme
     @State private var model: DetailArtistModel
     @State private var actions = DetailActions()
@@ -20,13 +21,14 @@ struct ArtistView: View {
         _model = State(initialValue: DetailArtistModel(id: id))
     }
 
-    private var here: Bool { player.context == model.context }
-    private var following: Bool { model.followOverride ?? (likes.artists.contains(id) || model.followed) }
+    private var source: PlayBody.Source { .artist(id: id) }
+    private var here: Bool { player.isContext(.artist, id: id) }
+    private var following: Bool { likes.isLiked(id, kind: .artist) }
 
     var body: some View {
         @Bindable var actions = actions
         Group {
-            if actions.offline && !model.loading && model.artist == nil {
+            if connectivity.offline && !model.loading && model.artist == nil {
                 offlineEmpty
             } else {
                 page
@@ -36,23 +38,16 @@ struct ArtistView: View {
         .contextMenuSheet($actions.menu)
         .nameDialog($actions.nameDialog)
         .confirmDialog($actions.confirm)
-        .task {
-            actions.attach(app)
-            let api = app.account.api
-            let colour = Task { await model.sampleColour(api: api) }
-            let lists = Task { await actions.refreshPlaylists() }
-            await model.load(api: api, scope: app.account.user?.id)
-            await colour.value
-            await lists.value
-        }
-        .task(id: model.hasPending) { await pollRequests() }
-        .detailOnLibraryChanged { await actions.refreshPlaylists() }
+        .task { await load() }
+    }
+
+    private func load() async {
+        await model.load(api: app.account.api, scope: app.account.detailScope)
     }
 
     private var page: some View {
         let hero = model.hero
-        return DetailScaffold(title: model.artist?.name ?? "", heroColor: hero, barStyle: .artist,
-                              onRefresh: { await model.load(api: app.account.api, scope: app.account.user?.id) }) {
+        return DetailScaffold(title: model.artist?.name ?? "", heroColor: hero, barStyle: .artist, onRefresh: { await load() }) {
             ArtistHero(model: model, hero: hero)
             ActionRow(heroColor: hero, artist: true) {
                 FollowPill(following: following) { toggleFollow() }
@@ -65,20 +60,18 @@ struct ArtistView: View {
                     player.setShuffle(shuffled ? .off : .on)
                 }) { ShuffleGlyph(mode: .off, size: 24) }
                 BigPlayButton(playing: here && player.isPlaying) {
-                    if here { player.togglePlay() } else if !model.tracks.isEmpty { offline.playPage(model.tracks, context: model.context, player: player) }
+                    if here { player.togglePlay() } else if !model.tracks.isEmpty { player.play(source, tracks: model.tracks) }
                 }
                 .padding(.leading, 4)
             }
             VStack(alignment: .leading, spacing: 0) {
                 popularSection
                 if discoOpen {
-                    DetailDiscographySection(model: model, onOpen: openAlbum, onRequest: request, onRetry: reloadDiscography)
+                    DetailDiscographySection(entries: model.entries, onOpen: openAlbum)
                 } else {
                     releasesSection
                 }
                 appearsOnSection
-                similarSection
-                // "About" needs `Overview`, which the API does not send (Spec issues).
             }
             .padding(.top, 8)
         }
@@ -88,17 +81,19 @@ struct ArtistView: View {
 
     @ViewBuilder private var popularSection: some View {
         let tracks = model.tracks
-        SectionHeader(L("Popular"), style: .artist, first: true)
+        let off = connectivity.offline
+        // A composer's page: the songs are credited to their performers, so there are none to list.
+        if !tracks.isEmpty || model.loading { SectionHeader(L("Popular"), style: .artist, first: true) }
         VStack(spacing: 0) {
             ForEach(Array(tracks.prefix(popularExpanded ? 10 : 5).enumerated()), id: \.offset) { i, t in
-                let current = player.current?.id == t.id
+                let current = player.isCurrent(t)
+                let held = offline.has(t.id)
                 TrackRow(track: t, showArt: true, number: i + 1, isCurrent: current, isPlaying: current && player.isPlaying,
-                         isDownloaded: offline.has(t.id),
-                         isUnavailable: actions.offline && !offline.has(t.id),
-                         subtitle: DetailLogic.playsSubtitle(t, locale: Localizer.shared.locale),
-                         onTap: { current ? player.togglePlay() : offline.play(tracks, at: i, context: model.context, player: player) },
-                         onMore: { actions.openTrackMenu(t) },
-                         onArt: { app.nav.push(.album(id: t.albumId)) },
+                         isDownloaded: held, isUnavailable: off && !held,
+                         subtitle: DetailLogic.playsSubtitle(t, plays: model.plays[t.id], locale: Localizer.shared.locale),
+                         onTap: { if current { player.togglePlay() } else { player.play(source, tracks: tracks, startAt: i) } },
+                         onMore: { actions.openTrackMenu(t, app: app) },
+                         onArt: { app.nav.push(.album(id: t.album.id)) },
                          onTouchDown: { player.prewarm(t) })
             }
         }
@@ -112,50 +107,33 @@ struct ArtistView: View {
 
     @ViewBuilder private var releasesSection: some View {
         let all = model.entries
-        let top = Array(DetailLogic.newestFirst(all).prefix(5))
-        if !all.isEmpty || model.discog == .loading || model.discog == .failed {
+        if !all.isEmpty {
             SectionHeader(L("Popular releases"), style: .artist)
-            if model.discog == .loading && top.isEmpty { PlaceholderNote(text: L("Loading…")) }
-            if model.discog == .failed { DetailDiscographyFailedNote(offline: actions.offline) { reloadDiscography() } }
             VStack(spacing: 0) {
-                ForEach(top) { e in
-                    DetailReleaseRow(entry: e, request: model.requestState(e), onOpen: openAlbum, onRequest: request)
+                ForEach(DetailLogic.newestFirst(all).prefix(5)) { e in
+                    DetailReleaseRow(entry: e, onOpen: openAlbum)
                 }
             }
             .padding(.horizontal, Spacing.gutter)
-            if !all.isEmpty {
-                DetailOutlinePill(L("See discography")) { discoOpen = true }
-                    .padding(.top, 12).padding(.bottom, 4).padding(.horizontal, Spacing.gutter)
-            }
+            DetailOutlinePill(L("See discography")) { discoOpen = true }
+                .padding(.top, 12).padding(.bottom, 4).padding(.horizontal, Spacing.gutter)
         }
     }
 
-    // MARK: Appears On / Fans also like
+    // MARK: Appears On
 
     @ViewBuilder private var appearsOnSection: some View {
-        if !model.appearsOn.isEmpty {
+        if let on = model.artist?.appearsOn, !on.isEmpty {
             SectionHeader(L("Appears On"), style: .artist)
-            Shelf(items: model.appearsOn) { a in
-                MediaCard(.init(a), title: a.name, subtitle: a.artist) { app.nav.push(.album(id: a.id)) } onLongPress: {
-                    actions.menu = CardMenuBuilder(app: app).album(a.id, name: a.name, artist: a.artist, artistId: a.artistId)
+            Shelf(items: on) { a in
+                MediaCard(.init(a), title: a.title, subtitle: a.artist.name) { app.nav.push(.album(id: a.id)) } onLongPress: {
+                    actions.menu = CardMenuBuilder(app: app).album(a.id, name: a.title, artist: a.artist.name, artistId: a.artist.id, art: a.art)
                 }
             }
         }
     }
 
-    @ViewBuilder private var similarSection: some View {
-        let similar = model.similar.compactMap { s in s.id.map { SimilarArtist(id: $0, name: s.name) } }
-        if !similar.isEmpty {
-            SectionHeader(L("Fans also like"), style: .artist)
-            Shelf(items: similar) { a in
-                MediaCard(.artist(id: a.id, image: nil), title: a.name, subtitle: L("Artist"), round: true) { app.nav.push(.artist(id: a.id)) } onLongPress: {
-                    actions.menu = CardMenuBuilder(app: app).artist(a.id, name: a.name)
-                }
-            }
-        }
-    }
-
-    // MARK: Offline, never opened (Library.jsx:1113-1120)
+    // MARK: Offline, never opened
 
     private var offlineEmpty: some View {
         VStack(spacing: 8) {
@@ -173,43 +151,12 @@ struct ArtistView: View {
 
     private func openAlbum(_ albumId: String) { app.nav.push(.album(id: albumId)) }
 
-    private func reloadDiscography() {
-        Task { await model.loadDiscography(api: app.account.api) }
-    }
-
-    private func request(_ e: DetailLogic.Entry) {
-        Task {
-            do { try await model.request(e, api: app.account.api) }
-            catch { actions.error = DetailActions.message(error) }
-        }
-    }
-
-    /// While a request is on its way, look again every 5 s for up to 30 minutes.
-    private func pollRequests() async {
-        guard model.hasPending else { return }
-        let started = Date()
-        while !Task.isCancelled, model.hasPending, Date().timeIntervalSince(started) < 30 * 60 {
-            try? await Task.sleep(nanoseconds: 5_000_000_000)
-            if Task.isCancelled { return }
-            await model.refreshDiscography(api: app.account.api)
-        }
-    }
-
-    /// Optimistic follow; reverts and shows the banner on failure (Library.jsx toggleFollow).
+    /// The pill flips at once; it flips back and the banner says why when the server says no.
     private func toggleFollow() {
         let on = !following
-        model.followOverride = on
-        let api = app.account.api
         Task {
-            do {
-                if on { _ = try await api.like(id) } else { try await api.unlike(id) }
-                await likes.refresh()
-                model.followOverride = nil
-                NotificationCenter.default.post(name: .libraryChanged, object: nil)
-            } catch {
-                model.followOverride = !on
-                actions.error = DetailActions.message(error)
-            }
+            do { try await likes.set(id, kind: .artist, liked: on) }
+            catch { actions.error = DetailActions.message(error) }
         }
     }
 
@@ -219,16 +166,14 @@ struct ArtistView: View {
         var items: [MenuItem] = [
             MenuItem(L("Add to queue"), icon: .queue, offline: true) { player.addToQueue(tracks) },
             MenuItem(following ? L("Unfollow") : L("Follow"), icon: .follow) { toggleFollow() },
-            MenuItem(L("Go to radio"), icon: .radio) { actions.radio(id, name: a.name) },
+            MenuItem(L("Go to radio"), icon: .radio) { app.nav.open(.radio(seed: RadioSeed(kind: .artist, id: id), name: a.name)) },
         ]
-        if !tracks.isEmpty { items.append(MenuItem(L("Add to playlist"), icon: .plus, sub: actions.playlistSub(tracks: tracks))) }
-        items.append(MenuItem(L("Share"), icon: .share) { actions.share(.artist, id: id, title: a.name, by: nil) })
+        if !tracks.isEmpty { items.append(MenuItem(L("Add to playlist"), icon: .plus, sub: actions.playlistSub(tracks: tracks, app: app))) }
+        items.append(MenuItem(L("Share"), icon: .share) { TrackMenuBuilder.share(.artist(id: id), title: a.name, by: nil, account: app.account) })
         let header = MenuHeader(art: .cover(.init(a), round: true), title: a.name, subtitle: L("Artist"))
-        actions.menu = MenuSheet(header: header, items: actions.offline ? MenuItem.offlineSubset(items) : MenuItem.tidy(items))
+        actions.menu = MenuSheet(header: header, items: connectivity.offline ? MenuItem.offlineSubset(items) : MenuItem.tidy(items))
     }
 }
-
-private struct SimilarArtist: Identifiable { let id: String; let name: String }
 
 /// The artist hero (UI.md 6.3.7): at least 300 pt, content at the bottom, the banner melting into
 /// the action-row band (or a flat `--hero`), verified badge, 48 pt name, song count.
@@ -241,10 +186,9 @@ private struct ArtistHero: View {
 
     private var bannerURL: URL? {
         guard let a = model.artist else { return nil }
-        // Phone: the 640 px copy (`bannerWidth`); the portrait when there is no wide photo.
-        if a.banner != nil { return CoverSource.banner(artistId: a.id).url(api, size: 640) }
-        if a.image != nil { return CoverSource.artist(id: a.id, image: a.image).url(api, size: 640) }
-        return nil
+        // The wide picture as stored (the sized copies are squares); else the portrait at 640.
+        if a.backdrop != nil { return api?.artURL(a.backdrop) }
+        return api?.artURL(a.art, size: 640)
     }
 
     var body: some View {
@@ -269,7 +213,7 @@ private struct ArtistHero: View {
             } else {
                 SkeletonTitle()
             }
-            Text(L("{n} songs in your library", ["n": model.tracks.count]))
+            Text(L("{n} songs in your library", ["n": model.total]))
                 .font(.system(size: 13)).foregroundStyle(Color.white)
         }
         .padding(.horizontal, Spacing.gutter)

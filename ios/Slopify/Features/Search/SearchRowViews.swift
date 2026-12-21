@@ -1,36 +1,30 @@
 import SwiftUI
 
-/// `SearchRow` (Library.jsx:86-103, mobile-home-search.css:145-154): 48 pt art (round for
-/// artists), name 16 / lh 1.3, sub 13 `--fg-sub`, min height 64, padding 8 0, gap 12; optional
-/// trailing action and the 44 pt remove button (recent searches).
-struct SearchRow<Action: View>: View {
+/// One row of the phone search list: 48 pt art (round for artists), name 16 / lh 1.3, sub 13
+/// `--fg-sub`, min height 64, padding 8 0, gap 12; the 44 pt remove button on a recent
+/// search. Songs are `TrackRow`s (they carry the ⋯ menu and the queue swipe).
+struct SearchRow: View {
     var source: CoverSource
     var round = false
     var name: String
     var sub: String
-    /// Everywhere release the library lacks: art `grayscale(.4) brightness(.7)`, name `--fg-sub`.
-    var missing = false
     var onTap: () -> Void
     var onRemove: (() -> Void)? = nil
-    @ViewBuilder var action: () -> Action
     @Environment(\.theme) private var theme
 
     var body: some View {
         HStack(spacing: 12) {
             CoverImage(source, size: 48, shape: round ? .circle : .rounded(Radius.art), placeholder: .chip)
                 .frame(width: 48, height: 48)
-                .grayscale(missing ? 0.4 : 0)
-                .colorMultiply(Color(white: missing ? 0.7 : 1))
             VStack(alignment: .leading, spacing: 2) {
                 Text(name).textStyle(TextStyle(size: 16, weight: .regular, lineHeight: 1.3))
-                    .foregroundStyle(missing ? theme.fgSub : theme.fg).lineLimit(1)
+                    .foregroundStyle(theme.fg).lineLimit(1)
                 if !sub.isEmpty {
                     Text(sub).textStyle(TextStyle(size: 13, weight: .regular, lineHeight: 1.3))
                         .foregroundStyle(theme.fgSub).lineLimit(1)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            action()
             if let onRemove {
                 Button(action: onRemove) {
                     IconView(.close, size: 16).foregroundStyle(theme.fgSub).frame(width: 44, height: 44)
@@ -49,14 +43,7 @@ struct SearchRow<Action: View>: View {
     }
 }
 
-extension SearchRow where Action == EmptyView {
-    init(source: CoverSource, round: Bool = false, name: String, sub: String, missing: Bool = false,
-         onTap: @escaping () -> Void, onRemove: (() -> Void)? = nil) {
-        self.init(source: source, round: round, name: name, sub: sub, missing: missing, onTap: onTap, onRemove: onRemove) { EmptyView() }
-    }
-}
-
-/// Browse tile (`.tile`, app.css:947-951, mobile-home-search.css:139-143): 100 pt high, radius 4,
+/// Browse tile: 100 pt high, radius 4,
 /// padding 12, the tile colour; 15/700 title top-left at 58 % width; a 56 % cover rotated 25°
 /// peeking out bottom-right (-18 %), shadow `0 8 24 rgba(0,0,0,.5)`. Press: brightness .8.
 struct SearchBrowseTile<Cover: View>: View {

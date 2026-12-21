@@ -1,29 +1,36 @@
 import XCTest
 @testable import Slopify
 
-// Fixtures shaped like API.md §5.
-private func searchTrack(_ id: String, _ title: String, artists: [String] = ["Radiohead"], album: String = "a1") -> Track {
-    Track(id: id, title: title, artist: artists.joined(separator: ", "), artists: artists, artistIds: artists.map { "id-\($0)" },
-          albumId: album, album: "OK Computer", albumArtist: "Radiohead", trackNo: nil, discNo: nil, year: 1997, genres: nil,
-          durationMs: 1000, codec: nil, bitrate: nil, cover: nil, format: nil, gain: nil, addedAt: nil, plays: nil)
+private func ref(_ name: String) -> ArtistRef { ArtistRef(id: "id-\(name)", name: name) }
+
+private func searchTrack(_ id: String, _ title: String, artists: [String] = ["Radiohead"], album: String = "a1", art: String? = "pic-a1") -> Track {
+    Track(id: id, title: title, artists: artists.map(ref), album: AlbumRef(id: album, title: "OK Computer"), albumArtist: ref("Radiohead"),
+          trackNo: nil, discNo: nil, year: 1997, durationMs: 1000, genres: [], art: art,
+          format: AudioFormat(codec: nil, bitrate: nil, sampleRate: nil, bitDepth: nil, channels: nil),
+          addedAt: 0, gain: .init(track: nil, album: nil))
 }
-private func searchAlbum(_ id: String, _ name: String, year: Int? = 1997) -> Album { Album(id: id, name: name, artist: "Radiohead", year: year) }
-private func searchArtist(_ id: String, _ name: String) -> Artist { Artist(id: id, name: name) }
-private func searchPlaylist(_ id: String, _ name: String) -> Playlist { Playlist(id: id, name: name) }
+private func searchAlbum(_ id: String, _ title: String, year: Int? = 1997, addedAt: Timestamp = 0) -> AlbumSummary {
+    AlbumSummary(id: id, title: title, artist: ref("Radiohead"), year: year, art: "pic-\(id)", trackCount: 1, durationMs: 1000, addedAt: addedAt)
+}
+private func searchArtist(_ id: String, _ name: String) -> ArtistSummary { ArtistSummary(id: id, name: name, art: "pic-\(id)", albumCount: 1, trackCount: 1) }
+private func searchPlaylist(_ id: String, _ name: String) -> PlaylistSummary {
+    PlaylistSummary(id: id, name: name, art: nil, trackCount: 0, durationMs: 0, createdAt: 0, updatedAt: 0)
+}
+private func top(_ plays: Int, _ t: Track) -> GetHomeResponse.TopTrack { .init(plays: plays, track: t) }
 
 final class SearchLogicTests: XCTestCase {
     func testTopResultPrefersArtistThenAlbumThenSongPrefix() {
-        let r = SearchResults(tracks: [searchTrack("t1", "Karma Police")], albums: [searchAlbum("al", "Kid A")], artists: [searchArtist("ar", "Radiohead")])
+        let r = SearchResponse(tracks: [searchTrack("t1", "Karma Police")], albums: [searchAlbum("al", "Kid A")], artists: [searchArtist("ar", "Radiohead")])
         XCTAssertEqual(SearchLogic.topResult(query: "radio", results: r)?.key, "Artist:ar")
         XCTAssertEqual(SearchLogic.topResult(query: "KID", results: r)?.key, "Album:al")
-        XCTAssertEqual(SearchLogic.topResult(query: "karma", results: r)?.key, "Song:t1")
+        XCTAssertEqual(SearchLogic.topResult(query: " karma ", results: r)?.key, "Song:t1")
         // No prefix match: first artist.
         XCTAssertEqual(SearchLogic.topResult(query: "zzz", results: r)?.key, "Artist:ar")
-        XCTAssertNil(SearchLogic.topResult(query: "x", results: SearchResults(tracks: [], albums: [], artists: [])))
+        XCTAssertNil(SearchLogic.topResult(query: "x", results: SearchResponse(tracks: [], albums: [], artists: [])))
     }
 
     func testTopResultNormalisesNFKC() {
-        let r = SearchResults(tracks: [], albums: [], artists: [searchArtist("ar", "ＡＢＢＡ")])
+        let r = SearchResponse(tracks: [], albums: [], artists: [searchArtist("ar", "ＡＢＢＡ")])
         XCTAssertEqual(SearchLogic.topResult(query: "abba", results: r)?.key, "Artist:ar")
     }
 
@@ -31,7 +38,7 @@ final class SearchLogicTests: XCTestCase {
         let tracks = (1...6).map { searchTrack("t\($0)", "Song \($0)") }
         let artists = (1...3).map { searchArtist("r\($0)", "Zed \($0)") }
         let albums = (1...3).map { searchAlbum("a\($0)", "Album \($0)") }
-        let res = SearchResults(tracks: tracks, albums: albums, artists: artists)
+        let res = SearchResponse(tracks: tracks, albums: albums, artists: artists)
         let page = SearchPage(query: "zed", results: res, playlists: [searchPlaylist("p1", "zed mix"), searchPlaylist("p2", "Zed two"), searchPlaylist("p3", "other")])
         let keys = SearchLogic.phoneRows(page, type: .all).map(\.key)
         XCTAssertEqual(keys, ["Artist:r1", "Song:t1", "Song:t2", "Song:t3", "Song:t4", "Artist:r2", "Album:a1", "Album:a2", "Playlist:p1",
@@ -40,15 +47,16 @@ final class SearchLogicTests: XCTestCase {
     }
 
     func testPhoneRowsFilterByType() {
-        let res = SearchResults(tracks: [searchTrack("t1", "x")], albums: [searchAlbum("a1", "x")], artists: [searchArtist("r1", "x")])
-        let page = SearchPage(query: "x", results: res, playlists: [])
+        let res = SearchResponse(tracks: [searchTrack("t1", "x")], albums: [searchAlbum("a1", "x")], artists: [searchArtist("r1", "x")])
+        let page = SearchPage(query: "x", results: res, playlists: [searchPlaylist("p1", "x")])
         XCTAssertEqual(SearchLogic.phoneRows(page, type: .albums).map(\.key), ["Album:a1"])
         XCTAssertEqual(SearchLogic.phoneRows(page, type: .songs).map(\.key), ["Song:t1"])
-        XCTAssertEqual(SearchLogic.phoneRows(page, type: .everywhere), [])
+        XCTAssertEqual(SearchLogic.phoneRows(page, type: .artists).map(\.key), ["Artist:r1"])
+        XCTAssertEqual(SearchLogic.phoneRows(page, type: .playlists).map(\.key), ["Playlist:p1"])
     }
 
     func testPlaylistsFilteredBySubstringCaseInsensitive() {
-        let page = SearchPage(query: "Road", results: SearchResults(tracks: [], albums: [], artists: []),
+        let page = SearchPage(query: "Road", results: SearchResponse(tracks: [], albums: [], artists: []),
                               playlists: [searchPlaylist("p1", "Road Trip"), searchPlaylist("p2", "Crossroads"), searchPlaylist("p3", "Gym")])
         XCTAssertEqual(page.playlists.map(\.id), ["p1", "p2"])
     }
@@ -60,56 +68,57 @@ final class SearchLogicTests: XCTestCase {
         // No artists: falls back to the album artist.
         XCTAssertEqual(SearchItem.song(searchTrack("t", "x", artists: [])).subtitle, "\(L("Song")) • Radiohead")
         XCTAssertEqual(SearchItem.artist(searchArtist("r", "x")).subtitle, L("Artist"))
+        XCTAssertEqual(SearchItem.playlist(searchPlaylist("p", "x")).subtitle, L("Playlist"))
     }
 
-    func testTileColoursCycleThroughSixteen() {
-        XCTAssertEqual(SearchLogic.tileColor(0).hex, "#e13300")
-        XCTAssertEqual(SearchLogic.tileColor(15).hex, "#e61e32")
-        XCTAssertEqual(SearchLogic.tileColor(16).hex, "#e13300")
-        let tiles = [BrowseTile(id: "genre:Rock", name: "Rock"), BrowseTile(id: "genre:Jazz", name: "Jazz")]
-        XCTAssertEqual(SearchBrowseData.tileColor(genre: "Jazz", tiles: tiles)?.hex, "#1e3264")
-        XCTAssertNil(SearchBrowseData.tileColor(genre: "Pop", tiles: tiles))
-    }
-
-    func testGenreHeroUsesTileColour() {
-        // UI.md 6.3.1 table: #1e3264 -> #18233e, default #3d3c3c -> #2a2929.
-        XCTAssertEqual(ColorMath.heroTint(SearchLogic.tileColor(1)).hex, "#18233e")
-        XCTAssertEqual(ColorMath.heroTint(Theme.Fixed.defaultHero).hex, "#2a2929")
-        XCTAssertEqual(ColorMath.heroTint(Theme.Fixed.radarHero).hex, "#402d4d")
+    func testGenreTileColourGoesByItsPlaceAndIsThePagesColour() {
+        XCTAssertEqual(SearchLogic.tileColor(16), SearchLogic.tileColor(0))
+        let genres = [SearchBrowseData.Genre(name: "Rock", albums: 2, tracks: 20, art: nil), .init(name: "Jazz", albums: 1, tracks: 9, art: nil)]
+        XCTAssertEqual(SearchBrowseData.tileColor(genre: "Jazz", genres: genres), SearchLogic.tileColor(1))
+        XCTAssertNil(SearchBrowseData.tileColor(genre: "Pop", genres: genres))
+        XCTAssertNil(SearchBrowseData.tileColor(genre: "Rock", genres: nil))
     }
 
     func testTopArtistRanking() {
-        var a = searchTrack("1", "x", artists: ["A"]); a.plays = 1
-        var b = searchTrack("2", "x", artists: ["B"]); b.plays = 5
-        let c = searchTrack("3", "x", artists: ["A", "C"])
+        let a = top(1, searchTrack("1", "x", artists: ["A"]))
+        let b = top(5, searchTrack("2", "x", artists: ["B"]))
+        let c = top(0, searchTrack("3", "x", artists: ["A", "C"]))
         XCTAssertEqual(SearchLogic.topArtistIds([a, b, c]), ["id-B", "id-A", "id-C"])
     }
 
-    @MainActor func testChartsAlbumsFromTracks() {
-        let t = [searchTrack("1", "x", album: "a1"), searchTrack("2", "y", album: "a2"), searchTrack("3", "z", album: "a1")]
-        XCTAssertEqual(SearchBrowsePage.albumsFromTracks(t, unknown: "?").map(\.id), ["a1", "a2"])
-    }
-
-    func testRequestStates() {
-        XCTAssertEqual(SearchRequestState.state(server: nil, mine: "queued"), "queued")
-        XCTAssertEqual(SearchRequestState.state(server: "failed", mine: "queued"), "queued")
-        XCTAssertEqual(SearchRequestState.state(server: "downloading", mine: "queued"), "downloading")
-        XCTAssertEqual(SearchRequestState.state(server: "failed", mine: nil), "failed")
-        XCTAssertEqual(SearchRequestState.ui(nil).label, L("Request"))
-        XCTAssertTrue(SearchRequestState.ui("exists").busy)
-        XCTAssertEqual(SearchRequestState.ui("failed").label, L("Retry"))
-        XCTAssertFalse(SearchRequestState.ui("error").busy)
+    @MainActor func testGenreNewAdditionsAreTheTwelveAddedLast() {
+        let albums = (0..<15).map { searchAlbum("a\($0)", "x", addedAt: Double($0 % 14)) }
+        let recent = GenreView.recent(albums)
+        XCTAssertEqual(recent.count, 12)
+        XCTAssertEqual(recent.first?.id, "a13")
+        // Added at the same moment: the server's order is kept.
+        XCTAssertEqual(GenreView.recent([searchAlbum("x", "x"), searchAlbum("y", "y")]).map(\.id), ["x", "y"])
     }
 }
 
+@MainActor
 final class SearchRecentTests: XCTestCase {
-    func testEntryFromSongUsesAlbumAsArt() {
+    private var suite = ""
+    private var defaults: UserDefaults!
+
+    override func setUp() {
+        suite = "search-tests-\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suite)
+    }
+
+    override func tearDown() { defaults.removePersistentDomain(forName: suite) }
+
+    func testEntryKeepsThePictureAndASongsAlbum() {
         let e = SearchRecent(query: "  karma ", item: .song(searchTrack("t1", "Karma Police")))
         XCTAssertEqual(e.q, "karma")
         XCTAssertEqual(e.kind, .song)
-        XCTAssertEqual(e.art, "a1")
+        XCTAssertEqual(e.art, "pic-a1")
+        XCTAssertEqual(e.albumId, "a1")
         XCTAssertEqual(e.sub, "\(L("Song")) • Radiohead")
-        XCTAssertEqual(SearchRecent(query: "x", item: .artist(searchArtist("r", "R"))).art, "r")
+        let artist = SearchRecent(query: "x", item: .artist(searchArtist("r", "R")))
+        XCTAssertEqual(artist.art, "pic-r")
+        XCTAssertNil(artist.albumId)
+        XCTAssertEqual(SearchRecent(q: "", kind: .song, id: "s", art: nil, name: "", sub: "").subtitle, L("Song"))
     }
 
     func testAddMovesToTopAndCapsAtTen() {
@@ -125,13 +134,46 @@ final class SearchRecentTests: XCTestCase {
         XCTAssertEqual(list.filter { $0.id == "a5" }.count, 2)
     }
 
-    func testPrefsRoundTripIgnoresJunk() throws {
-        let json = #"["old string", {"q":"x","kind":"Artist","id":"r1","art":"r1","name":"Radiohead","sub":"Artist"}, {"kind":"Album"}, {"kind":"Nope","id":"z"}]"#
-        let v = try JSONDecoder().decode(JSONValue.self, from: Data(json.utf8))
-        let list = SearchRecent.list(v)
-        XCTAssertEqual(list.map(\.key), ["Artist:r1"])
-        XCTAssertEqual(SearchRecent.list(SearchRecent.json(list)), list)
-        XCTAssertEqual(SearchRecent(q: "", kind: .song, id: "s", art: nil, name: "", sub: "").subtitle, L("Song"))
+    func testStoreKeepsPerAccountAcrossLaunches() {
+        let mine = SearchRecents.storageKey(server: "https://s", userId: "u1"), theirs = SearchRecents.storageKey(server: "https://s", userId: "u2")
+        let a = SearchRecent(query: "x", item: .artist(searchArtist("r1", "Radiohead")))
+        let b = SearchRecent(query: "x", item: .album(searchAlbum("a1", "Kid A")))
+        let store = SearchRecents(defaults: defaults)
+        store.use(key: mine)
+        store.add(a); store.add(b); store.add(a)
+        XCTAssertEqual(store.list.map(\.key), ["Artist:r1", "Album:a1"])
+
+        let again = SearchRecents(defaults: defaults)
+        again.use(key: mine)
+        XCTAssertEqual(again.list, store.list)
+        again.use(key: theirs)
+        XCTAssertEqual(again.list, [])
+
+        store.remove(a)
+        XCTAssertEqual(store.list.map(\.key), ["Album:a1"])
+        store.clear()
+        let after = SearchRecents(defaults: defaults)
+        after.use(key: mine)
+        XCTAssertEqual(after.list, [])
+    }
+
+    func testStoredJunkIsDroppedEntryByEntry() {
+        let json = #"["old string", {"q":"x","kind":"Artist","id":"r1","art":"p","name":"Radiohead","sub":"Artist"}, {"kind":"Album"}, {"kind":"Nope","id":"z","q":"","name":"","sub":""}]"#
+        XCTAssertEqual(SearchRecents.decode(Data(json.utf8)).map(\.key), ["Artist:r1"])
+        XCTAssertEqual(SearchRecents.decode(Data("nonsense".utf8)), [])
+    }
+
+    func testBrowseCopyIsPaintedFirstAndPerAccount() throws {
+        let key = SearchBrowseData.storageKey(server: "https://s", userId: "u1")
+        let saved = SearchBrowseData.Saved(genres: [.init(name: "Rock", albums: 1, tracks: 2, art: "p")], madeForYouCover: "m", newReleasesCover: "n", made: nil)
+        defaults.set(try JSONEncoder().encode(saved), forKey: key)
+        let data = SearchBrowseData(defaults: defaults)
+        XCTAssertNil(data.genres)
+        data.use(key: key)
+        XCTAssertEqual(data.saved, saved)
+        XCTAssertEqual(data.made, [])
+        data.use(key: SearchBrowseData.storageKey(server: "https://s", userId: "u2"))
+        XCTAssertNil(data.genres)
     }
 }
 
@@ -140,9 +182,7 @@ final class SearchRecentTests: XCTestCase {
     var calls: [String] = []
     var delays: [String: Duration] = [:]
     var fail: Error?
-    var everywhere: Result<EverywhereResults, Error> = .success(EverywhereResults(albums: [], artists: []))
-    var everywhereCalls = 0
-    var requestStatus: String? = "queued"
+    var offline = false
 
     var backend: SearchModel.Backend {
         SearchModel.Backend(
@@ -150,11 +190,11 @@ final class SearchRecentTests: XCTestCase {
                 self.calls.append(q)
                 if let d = self.delays[q] { try await Task.sleep(for: d) }
                 if let e = self.fail { throw e }
-                return SearchResults(tracks: [searchTrack("t-\(q)", q)], albums: [], artists: [])
+                return SearchResponse(tracks: [searchTrack("t-\(q)", q)], albums: [], artists: [])
             },
             playlists: { [searchPlaylist("p1", "abc list")] },
-            everywhere: { _ in self.everywhereCalls += 1; return try self.everywhere.get() },
-            request: { _ in self.requestStatus })
+            offline: { self.offline },
+            searchOffline: { q in [searchTrack("down-\(q)", q)] })
     }
 }
 
@@ -163,8 +203,6 @@ final class SearchModelTests: XCTestCase {
     private func make(_ fake: SearchFakeBackend) -> SearchModel {
         let m = SearchModel(backend: fake.backend)
         m.searchDelay = .milliseconds(30)
-        m.everywhereDelay = .milliseconds(30)
-        m.pollInterval = .milliseconds(30)
         return m
     }
 
@@ -176,12 +214,26 @@ final class SearchModelTests: XCTestCase {
 
     func testDebounceSendsOnlyTheLastQuery() async {
         let fake = SearchFakeBackend(), m = make(fake)
+        XCTAssertFalse(m.showsChips)
         m.setQuery("a"); m.setQuery("ab"); m.setQuery("abc")
         await searchWait { m.page != nil }
         XCTAssertEqual(fake.calls, ["abc"])
         XCTAssertEqual(m.page?.query, "abc")
         XCTAssertEqual(m.page?.playlists.map(\.id), ["p1"])
         XCTAssertTrue(m.showsChips)
+        XCTAssertEqual(m.rows?.map(\.key), ["Song:t-abc", "Playlist:p1"])
+        m.setType(.playlists)
+        XCTAssertEqual(m.rows?.map(\.key), ["Playlist:p1"])
+    }
+
+    func testSpacesAroundTheWordsDoNotAskAgain() async {
+        let fake = SearchFakeBackend(), m = make(fake)
+        m.setQuery("abc")
+        await searchWait { m.page != nil }
+        m.setQuery("abc ")
+        try? await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(fake.calls, ["abc"])
+        XCTAssertEqual(m.query, "abc ")
     }
 
     func testOlderReplyNeverOverwritesNewer() async {
@@ -206,6 +258,9 @@ final class SearchModelTests: XCTestCase {
         XCTAssertNil(m.page)
         XCTAssertNil(m.rows)
         XCTAssertFalse(m.focusMode)
+        // The answer that was on its way does not come back.
+        try? await Task.sleep(for: .milliseconds(300))
+        XCTAssertNil(m.page)
     }
 
     func testFocusModeAndCancel() {
@@ -223,65 +278,37 @@ final class SearchModelTests: XCTestCase {
 
     func testErrorShowsBannerButOfflineDoesNot() async {
         let fake = SearchFakeBackend(), m = make(fake)
-        fake.fail = APIError.http(500, "boom")
+        fake.fail = APIError.server(status: 500, code: "internal", message: "boom")
         m.setQuery("x")
         await searchWait { m.error != nil }
         XCTAssertEqual(m.error, "boom")
+        XCTAssertNil(m.page)
+        // The server cannot be reached: the downloaded songs answer, without a banner.
         fake.fail = APIError.offline
         m.clearError()
         m.setQuery("xy")
-        try? await Task.sleep(for: .milliseconds(150))
+        await searchWait { m.page != nil }
         XCTAssertNil(m.error)
+        XCTAssertEqual(m.rows?.map(\.key), ["Song:down-xy"])
     }
 
-    func testEverywhereWaitsThenLoadsOrFails() async {
+    func testOfflineSearchesTheDownloadsWithoutAsking() async {
         let fake = SearchFakeBackend(), m = make(fake)
+        fake.offline = true
         m.setQuery("abc")
-        XCTAssertNil(m.everywhere)
-        m.setType(.everywhere)
-        guard case .waiting? = m.everywhere else { return XCTFail("not waiting") }
-        await searchWait { if case .loaded? = m.everywhere { true } else { false } }
-        XCTAssertNil(m.rows)
-        fake.everywhere = .failure(APIError.offline)
-        m.setQuery("abcd")
-        await searchWait { if case .failed? = m.everywhere { true } else { false } }
+        await searchWait { m.page != nil }
+        XCTAssertEqual(fake.calls, [])
+        XCTAssertEqual(m.rows?.map(\.key), ["Song:down-abc"])
+    }
+
+    func testAGoodAnswerClearsTheBanner() async {
+        let fake = SearchFakeBackend(), m = make(fake)
+        fake.fail = APIError.server(status: 500, code: "internal", message: "boom")
+        m.setQuery("x")
+        await searchWait { m.error != nil }
+        fake.fail = nil
+        m.setQuery("xy")
+        await searchWait { m.page != nil }
         XCTAssertNil(m.error)
-        m.setType(.all)
-        XCTAssertNil(m.everywhere)
-    }
-
-    func testRequestMarksPendingAndPolls() async {
-        let fake = SearchFakeBackend(), m = make(fake)
-        let rel = Release(album_id: "mb1", title: "Kid A")
-        fake.everywhere = .success(EverywhereResults(albums: [rel], artists: []))
-        m.setType(.everywhere)
-        m.setQuery("kid")
-        await searchWait { if case .loaded? = m.everywhere { true } else { false } }
-        XCTAssertFalse(m.hasPending)
-        fake.requestStatus = "exists"
-        await m.request(rel)
-        XCTAssertEqual(m.state(of: rel), "exists")
-        XCTAssertTrue(m.hasPending)
-        let before = fake.everywhereCalls
-        await searchWait { fake.everywhereCalls > before }
-        // The server now has it: polling stops.
-        var owned = rel; owned.inLibrary = "al1"
-        fake.everywhere = .success(EverywhereResults(albums: [owned], artists: []))
-        await searchWait { !m.hasPending }
-        let settled = fake.everywhereCalls
-        try? await Task.sleep(for: .milliseconds(150))
-        XCTAssertEqual(fake.everywhereCalls, settled)
-        m.setType(.all)
-    }
-
-    func testFailedRequestShowsFailed() async {
-        let fake = SearchFakeBackend(), m = make(fake)
-        let rel = Release(album_id: "mb2", title: "x")
-        m.backend.request = { _ in throw APIError.http(502, "lidarr down") }
-        await m.request(rel)
-        XCTAssertEqual(m.state(of: rel), "error")
-        XCTAssertEqual(SearchRequestState.ui(m.state(of: rel)).label, L("Failed"))
-        XCTAssertEqual(m.error, "lidarr down")
-        _ = fake
     }
 }

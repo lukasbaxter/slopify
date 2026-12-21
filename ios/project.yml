@@ -33,7 +33,6 @@ targets:
           - "Features/Home/Old/**"
           - "Features/Library/Old/**"
           - "Features/NowPlaying/Old/**"
-          - "Features/Search/Old/**"
           - "Features/SignIn/Old/**"
       - path: Shared
       - path: Generated
@@ -79,7 +78,6 @@ targets:
           - "Home/**"
           - "Library/**"
           - "NowPlaying/**"
-          - "Search/**"
           - "SignIn/**"
     dependencies: [{ target: Slopify }]
     settings:

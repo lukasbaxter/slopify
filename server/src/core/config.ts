@@ -35,6 +35,17 @@ export interface Config {
   listenbrainzUrl: string;
   /** Files read at once during a scan. */
   scanConcurrency: number;
+  /**
+   * The address people outside reach this server at, e.g. https://music.example.org.
+   * Used to write out links that are handed to others. Empty: links are written as paths.
+   */
+  publicUrl: string;
+  /** Public links to songs, albums and playlists. Off: none can be made and none work. */
+  sharing: boolean;
+  /** The longest a public link may last. */
+  shareMaxDays: number;
+  /** The largest album or playlist a visitor may download as one zip file. */
+  shareMaxZipBytes: number;
   /** Name of the first admin, created when there are no accounts. */
   adminUser: string;
   /** Its password. Empty: one is generated and printed in the log once. */
@@ -87,6 +98,10 @@ export function loadConfig(from: Record<string, string | undefined> = process.en
     lastfmApiSecret: (env.LASTFM_API_SECRET ?? '').trim(),
     listenbrainzUrl: address(env.LISTENBRAINZ_URL),
     scanConcurrency: int(env.SCAN_CONCURRENCY, 4),
+    publicUrl: address(env.PUBLIC_URL),
+    sharing: (env.SHARING ?? '1') !== '0',
+    shareMaxDays: Math.max(1, int(env.SHARE_MAX_DAYS, 365)),
+    shareMaxZipBytes: Math.min(3.9, Math.max(0.01, Number(env.SHARE_MAX_ZIP_GB ?? 2) || 2)) * 1024 ** 3,
     adminUser: env.ADMIN_USER ?? 'admin',
     adminPassword: env.ADMIN_PASSWORD ?? '',
     tokenIdleMs: int(env.TOKEN_IDLE_DAYS, 30) * 86_400_000,

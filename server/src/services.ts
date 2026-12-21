@@ -21,6 +21,7 @@ import { Tickets } from './playback/tickets.ts';
 import { Transcoder } from './playback/transcoder.ts';
 import { Mixer } from './reco/mixer.ts';
 import { Sessions } from './session/sessions.ts';
+import { Shares } from './share/shares.ts';
 import { addBuiltinTasks } from './tasks/builtin.ts';
 import { Scheduler } from './tasks/scheduler.ts';
 import { Likes } from './user/likes.ts';
@@ -110,6 +111,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     plays,
     prefs,
     mixer,
+    shares: new Shares({ db, config, library, prefs, now }),
     hidden: new Hidden(db, now),
     audit: new Audit(db, now),
     events: new Events(),

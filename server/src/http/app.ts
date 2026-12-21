@@ -32,6 +32,7 @@ import { registerLibraryRoutes } from './routes/library.ts';
 import { registerLyricsRoutes } from './routes/lyrics.ts';
 import type { Mixer } from '../reco/mixer.ts';
 import type { Sessions } from '../session/sessions.ts';
+import type { Shares } from '../share/shares.ts';
 import type { Scheduler } from '../tasks/scheduler.ts';
 import type { Likes } from '../user/likes.ts';
 import type { Playlists } from '../user/playlists.ts';
@@ -46,6 +47,7 @@ import { registerPlaybackRoutes } from './routes/playback.ts';
 import { registerRecoRoutes } from './routes/reco.ts';
 import { registerScrobblingRoutes } from './routes/scrobbling.ts';
 import { registerSessionRoutes } from './routes/session.ts';
+import { registerShareRoutes } from './routes/shares.ts';
 import { registerTaskRoutes } from './routes/tasks.ts';
 import { registerUserDataRoutes } from './routes/userdata.ts';
 import { registerSessionSocket } from './socket.ts';
@@ -75,6 +77,7 @@ export interface Services {
   yourLibrary: YourLibrary;
   scheduler: Scheduler;
   sessions: Sessions;
+  shares: Shares;
   mixer: Mixer;
   hidden: Hidden;
   scrobbling: Scrobbling;
@@ -250,6 +253,7 @@ export async function buildApp(services: Services) {
   registerSessionRoutes(implement, services);
   registerScrobblingRoutes(implement, services);
   registerRecoRoutes(implement, services);
+  registerShareRoutes(implement, services);
   await registerSessionSocket(app, services);
 
   // The server must do everything the contract promises.

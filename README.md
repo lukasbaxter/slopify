@@ -37,6 +37,9 @@ version is on `main`.
   alone (who is credited with whom, genre tags, plays, likes): autoplay when
   the queue runs out, smart shuffle, radio stations around a song, artist,
   album or playlist, an endless "Shuffle All". Hidden songs are never picked.
+- Public links to a song, an album or a playlist, for people without an
+  account: play in the browser, optionally download (a zip for albums),
+  optional password, an end date always, an optional number of plays.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.
@@ -76,6 +79,10 @@ password is printed in the log once.
 | `LRCLIB_URL` | `https://lrclib.net` | The lyrics server to ask. Empty: none. |
 | `LASTFM_API_KEY`, `LASTFM_API_SECRET` | empty | A Last.fm API account. Both empty: no Last.fm. |
 | `LISTENBRAINZ_URL` | empty | Where listens go in the ListenBrainz format, e.g. `https://api.listenbrainz.org/1` or a Koito server. |
+| `PUBLIC_URL` | empty | The address people outside reach the server at, e.g. `https://music.example.org`. Used to write out links for others. |
+| `SHARING` | `1` | Public links. `0`: none can be made and none work. |
+| `SHARE_MAX_DAYS` | `365` | The longest a public link may last. |
+| `SHARE_MAX_ZIP_GB` | `2` | The largest album or playlist a visitor may download as one zip. |
 | `CACHE_DIR` | `DATA_DIR/cache` | Transcoded streams. Can be deleted at any time. Put it on a fast disk. |
 | `CACHE_MAX_GB` | `60` | The cache never grows past this; the least recently used goes first |
 | `TRANSCODE_CONCURRENCY` | `2` | Songs prepared at once for someone waiting to hear them |

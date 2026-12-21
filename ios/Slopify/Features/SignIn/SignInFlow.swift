@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Everything before the shell (UI.md 2.12): server address, demo check, sign-in / invite
-/// sign-up, and the forced first password (`Account.state == .passwordChange`).
+/// Everything before the shell: server address, sign-in / invite sign-up and the other ways in,
+/// and the forced first password (`Account.state == .passwordChange`).
 struct SignInFlow: View {
     @Environment(Account.self) private var account
 
@@ -17,7 +17,7 @@ private struct SignInFlowContent: View {
 
     init(account: Account) {
         self.account = account
-        _model = State(initialValue: SignInModel(backend: AccountSignInBackend(account: account)))
+        _model = State(initialValue: SignInModel(backend: account))
     }
 
     var body: some View {
@@ -25,25 +25,22 @@ private struct SignInFlowContent: View {
             theme.black.ignoresSafeArea()
             if account.state == .passwordChange {
                 ChangePasswordView(model: model, name: account.user?.name)
+                    // The app only checks a sign-in that is fully in. One left waiting here from
+                    // an earlier launch may be dead by now (account removed, password reset
+                    // again): ask, so the page gives way to the sign-in form.
+                    .task { await account.refreshAfterSignIn() }
             } else {
                 switch model.stage {
                 case .server: ServerAddressForm(model: model)
-                case .starting: StartingView()
                 case .login: LoginForm(model: model)
+                case .mailCode: MailCodeForm(model: model, forgot: false)
+                case .forgot: MailCodeForm(model: model, forgot: true)
+                case .quickConnect: QuickConnectView(model: model)
                 }
             }
         }
         .preferredColorScheme(.dark)
         .task { await model.start() }
         .onOpenURL { url in Task { await model.acceptInvite(url) } }
-    }
-}
-
-/// `.boot`: centred `Starting Slopify...` while the demo check runs.
-private struct StartingView: View {
-    @Environment(\.theme) private var theme
-    var body: some View {
-        Text(L("Starting Slopify...")).textStyle(.body).foregroundStyle(theme.fgDim)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

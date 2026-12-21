@@ -1,13 +1,13 @@
 import SwiftUI
 
-/// Sign-in form (web/src/App.jsx Login, phone CSS app.css:1394-1406). With an invite code it is
-/// the sign-up form.
+/// Sign-in form. With an invite code it is the sign-up form; an account with two-step sign-in
+/// gets a third field once its password was right.
 struct LoginForm: View {
     @Bindable var model: SignInModel
     @FocusState private var focus: Field?
     @Environment(\.theme) private var theme
 
-    private enum Field { case username, password }
+    private enum Field { case username, password, code }
 
     var body: some View {
         LoginPage {
@@ -29,6 +29,20 @@ struct LoginForm: View {
                     .submitLabel(.go)
                     .onSubmit(submit)
             }
+            if model.needCode {
+                LoginLabeled(title: L("Code")) {
+                    TextField("", text: $model.code)
+                        .textFieldStyle(LoginFieldStyle(focused: focus == .code))
+                        .focused($focus, equals: .code)
+                        .textContentType(.oneTimeCode)
+                        // Not the number pad: a recovery code has letters.
+                        .keyboardType(.asciiCapable)
+                        .textInputAutocapitalization(.never).autocorrectionDisabled()
+                        .submitLabel(.go)
+                        .onSubmit(submit)
+                    LoginHint(text: L("From your authenticator app, or a recovery code."))
+                }
+            }
             if let e = model.loginError { ErrorBanner(message: e) }
             if model.invite != nil {
                 Text(L("You have been invited. Pick a username and a password (8 characters or more)."))
@@ -36,15 +50,19 @@ struct LoginForm: View {
                     .padding(.top, 2)
             }
             LoginButton(title: buttonTitle, enabled: model.canLogIn, action: submit)
-            // Native only: the web phone page has no server field; the shell reached its server
-            // screen from Settings. This is the way back before signing in.
-            Button(L("Server address")) { model.editServer() }
-                .font(.system(size: 14, weight: .semibold)).foregroundStyle(theme.fgDim)
-                .buttonStyle(.pressFade)
-                .frame(maxWidth: .infinity)
-                .disabled(model.busy)
+            if model.invite == nil {
+                if model.mailOn {
+                    LoginLink(title: L("Forgot your password?"), enabled: !model.busy) { model.showForgot() }
+                    LoginLink(title: L("Log in with a mailed code"), enabled: !model.busy) { model.showMailCode() }
+                }
+                LoginLink(title: L("Quick Connect"), enabled: !model.busy) { model.showQuickConnect() }
+            }
+            // Native only: the web page is served by its server. This is the way back to the
+            // server screen before signing in.
+            LoginLink(title: L("Server address"), enabled: !model.busy) { model.editServer() }
         }
-        .onAppear { focus = .username }
+        .focusOnArrival(afterKeyboard: model.cameFrom == .mailCode || model.cameFrom == .forgot) { focus = model.username.isEmpty ? .username : .password }
+        .onChange(of: model.needCode) { _, need in if need { focus = .code } }
     }
 
     private var buttonTitle: String {

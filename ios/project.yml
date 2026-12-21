@@ -34,7 +34,6 @@ targets:
           - "Features/Library/Old/**"
           - "Features/NowPlaying/Old/**"
           - "Features/Search/Old/**"
-          - "Features/SignIn/Old/**"
       - path: Shared
       - path: Generated
     resources: []
@@ -80,7 +79,6 @@ targets:
           - "Library/**"
           - "NowPlaying/**"
           - "Search/**"
-          - "SignIn/**"
     dependencies: [{ target: Slopify }]
     settings:
       base:

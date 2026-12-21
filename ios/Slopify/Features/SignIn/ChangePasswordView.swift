@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// "Choose a new password" (web/src/App.jsx ChangePassword): the sign-in page style, no logo.
-/// Nothing else works until it is done (API.md 3.4).
+/// "Choose a new password": the sign-in page style. The server refuses everything else until
+/// the account has chosen one.
 struct ChangePasswordView: View {
     @Bindable var model: SignInModel
     let name: String?
@@ -32,7 +32,7 @@ struct ChangePasswordView: View {
             if let e = model.passwordError { ErrorBanner(message: e) }
             LoginButton(title: model.saving ? L("Saving…") : L("Save and continue"), enabled: model.canSavePassword, action: submit)
         }
-        .onAppear { focus = .new }
+        .focusOnArrival(afterKeyboard: true) { focus = .new }
     }
 
     private func submit() {

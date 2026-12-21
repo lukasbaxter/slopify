@@ -119,7 +119,8 @@ final class APIClient {
             let error = APIError.server(status: status, code: said?.error ?? "error",
                                         message: said?.message ?? HTTPURLResponse.localizedString(forStatusCode: status))
             // Only the token in use signs the app out: an answer to an older sign-in's call does not.
-            if status == 401, route.access != .public, let sent, sent == token { onUnauthorized?() }
+            // Nor does a wrong code typed into a form, which is also a 401.
+            if status == 401, said?.error == "unauthorized", route.access != .public, let sent, sent == token { onUnauthorized?() }
             if status == 403, said?.error == APIError.Code.passwordChangeRequired, sent == token { onPasswordChangeRequired?() }
             throw error
         }

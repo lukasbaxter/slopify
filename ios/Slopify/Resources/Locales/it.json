@@ -1,5 +1,7 @@
 {
  "\"{song}\" is already in {name}.": "\"{song}\" è già in {name}.",
+ "Removed from queue": "Rimosso dalla coda",
+ "Undo": "Annulla",
  "{app} is free software under the <a>GNU AGPL v3</a>.": "{app} è software libero distribuito con licenza <a>GNU AGPL v3</a>.",
  "{done} of {total} songs": "{done} di {total} brani",
  "{done} of 1 song": "{done} di 1 brano",

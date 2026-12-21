@@ -1,5 +1,7 @@
 {
  "\"{song}\" is already in {name}.": "\"{song}\"은(는) 이미 {name}에 있어요.",
+ "Removed from queue": "대기열에서 삭제됨",
+ "Undo": "실행 취소",
  "{app} is free software under the <a>GNU AGPL v3</a>.": "{app}은(는) <a>GNU AGPL v3</a>에 따른 자유 소프트웨어입니다.",
  "{done} of {total} songs": "{total}곡 중 {done}곡",
  "{done} of 1 song": "1곡 중 {done}곡",

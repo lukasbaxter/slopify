@@ -1,16 +1,18 @@
 import SwiftUI
 
-/// Full-screen now playing (UI.md 3.2, 4.2.2, 4.5.4; FullScreen.jsx, mobile-nowplaying.css:5-111).
-/// Always opens on the Album tab; swipe down or the chevron closes it, swipe the art to skip.
+/// Full-screen now playing. Always opens on the Album tab; swipe down or the chevron closes it,
+/// swipe the art to skip. Everything it does is an intent to the player, so it steers another
+/// device the same way it plays here.
 struct NowPlayingView: View {
     @Environment(AppModel.self) private var app
     @Environment(Player.self) private var player
     @Environment(SessionClient.self) private var session
     @Environment(Navigator.self) private var nav
     @Environment(Likes.self) private var likes
-    @Environment(Account.self) private var account
+    @Environment(Prefs.self) private var prefs
+    @Environment(OfflineStore.self) private var offline
     @Environment(\.theme) private var theme
-    @Environment(\.apiClient) private var envApi
+    @Environment(\.apiClient) private var api
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum Tab { case album, lyrics }
@@ -30,10 +32,8 @@ struct NowPlayingView: View {
     @State private var menu: MenuSheet?
     @State private var showDevices = false
     @State private var dialog: NameDialog?
-    @State private var sleepOverride: SleepOverride?
 
-    private var api: APIClient { envApi ?? account.api }
-    private var ps: NowPlayingSession { NowPlayingSession(player: player, session: session) }
+    private var ps: NowPlayingSession { NowPlayingSession(player: player) }
 
     var body: some View {
         GeometryReader { g in
@@ -72,10 +72,17 @@ struct NowPlayingView: View {
         .contextMenuSheet($menu)
         .nameDialog($dialog)
         .bottomSheet(isPresented: $showDevices) { DeviceSheet() }
-        .task(id: player.context) { from = NowPlayingFrom.immediate(player.context) ?? from; from = await NowPlayingFrom.resolve(player.context, api: api) }
-        .task(id: colorURL) { let c = await ArtworkColor.shared.vibrant(colorURL); withAnimation(.linear(duration: 0.3)) { npColor = c } }
-        .onAppear { ToastCenter.shared.layout = .nowPlaying }
-        .onDisappear { ToastCenter.shared.layout = .shell(miniPlayer: true) }
+        .onChange(of: player.context, initial: true) { _, ctx in from = NowPlayingFrom.resolve(ctx, previous: from) }
+        .task(id: colorURL) {
+            let c = await ArtworkColor.shared.vibrant(colorURL)
+            withAnimation(.linear(duration: 0.3)) { npColor = c }
+            await loadBackdropScrim()
+        }
+        // A new song: the thumb is the new song's, not where the last one was dragged to.
+        .onChange(of: player.currentEntry?.id) { _, _ in
+            guard !scrubbing else { return }
+            scrubRelease?.cancel(); scrub = nil
+        }
     }
 
     // MARK: Background
@@ -93,7 +100,7 @@ struct NowPlayingView: View {
             ZStack {
                 theme.page
                 if let t = player.current {
-                    CoverImage(NowPlayingCover.source(t), size: 320, shape: .rounded(0), placeholder: .none)
+                    CoverImage(.init(t), size: 320, shape: .rounded(0), placeholder: .none)
                         .scaleEffect(1.1)
                         .blur(radius: 60)
                         // CSS brightness() multiplies; SwiftUI .brightness() adds and crushed it to black.
@@ -112,12 +119,12 @@ struct NowPlayingView: View {
 
     /// Average cover colour -> scrim that keeps light covers readable under white lyrics.
     private func loadBackdropScrim() async {
-        guard let u = colorURL, let data = await ImageLoader.shared.data(u),
+        guard let u = colorURL, let data = await ImageLoader.shared.data(u), !Task.isCancelled,
               let px = ArtworkColor.pixels(data, side: 8), let avg = NowPlayingMath.averageColor(px) else { backdropScrim = 0; return }
         backdropScrim = NowPlayingMath.lyricsScrimOpacity(average: avg)
     }
 
-    private var colorURL: URL? { player.current.map { NowPlayingCover.source($0).url(api, size: 320) } ?? nil }
+    private var colorURL: URL? { player.current.map { CoverSource($0).url(api, size: 320) } ?? nil }
 
     // MARK: Top row (.fs-top)
 
@@ -138,7 +145,7 @@ struct NowPlayingView: View {
                     Text(from.name).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.fg)
                 } else {
                     Text(player.current?.title ?? "").font(.system(size: 13, weight: .bold)).foregroundStyle(theme.fg)
-                    Text(player.current?.creditLine ?? "").font(.system(size: 13)).foregroundStyle(theme.fgSub)
+                    Text(player.current?.artistLine ?? "").font(.system(size: 13)).foregroundStyle(theme.fgSub)
                 }
             }
             .lineLimit(1)
@@ -205,18 +212,20 @@ struct NowPlayingView: View {
                     NowPlayingArtistLinks(track: t) { id in nav.open(.artist(id: id)) }
                         .font(.system(size: 16)).foregroundStyle(theme.fgSub)
                         .padding(.top, 2)
-                    QualityBadge(format: ps.deliveredFormat(t)).padding(.top, 6)
+                    QualityBadge(format: ps.deliveredFormat(t, planned: NowPlayingQuality.planned(t, prefs: prefs, offline: offline)))
+                        .padding(.top, 6)
                 }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
             if let t {
                 let liked = likes.isLiked(t.id)
-                Button { Task { await NowPlayingLike.toggle(t.id, likes: likes) } } label: {
+                Button { TrackMenuBuilder(app: app) { dialog = $0 }.like(t) } label: {
                     IconView(.heart, filled: liked, size: 24).foregroundStyle(theme.fg).frame(width: 44, height: 44)
                 }
                 .buttonStyle(.pressFade)
                 .padding(.trailing, -10)
                 .accessibilityLabel(liked ? L("Remove from Liked Songs") : L("Save to Liked Songs"))
+                .accessibilityIdentifier("np-like")
             }
         }
     }
@@ -224,7 +233,9 @@ struct NowPlayingView: View {
     // MARK: Seek bar (.fs-seek)
 
     private var seek: some View {
-        // Every frame while it plays: the bar glides instead of stepping four times a second.
+        // Every frame while it plays: the bar glides instead of stepping twice a second. The
+        // position is the player's: this phone's own sound, or the other device's on the
+        // server's clock.
         TimelineView(.animation(minimumInterval: nil, paused: !(player.isPlaying && scrub == nil))) { _ in
             // Read the tick so a paused seek redraws, but never `.id` it: a new identity every
             // 0.5 s cancels the drag in progress (owner, 11-11: the handle let go mid-drag).
@@ -280,10 +291,14 @@ struct NowPlayingView: View {
                 scrub = value
                 scrubbing = false
                 player.seek(to: value)
-                let hold = NowPlayingMath.scrubHold(mirroring: ps.mirroring)
                 scrubRelease?.cancel()
                 scrubRelease = Task {
-                    try? await Task.sleep(nanoseconds: UInt64(hold * 1_000_000_000))
+                    // The thumb stays where it was let go until the player is there too.
+                    let started = Date()
+                    while !Task.isCancelled, Date().timeIntervalSince(started) < NowPlayingMath.scrubHoldMax {
+                        try? await Task.sleep(nanoseconds: 50_000_000)
+                        if NowPlayingMath.scrubSettled(position: player.positionNow(), target: value) { break }
+                    }
                     guard !Task.isCancelled else { return }
                     scrub = nil
                 }
@@ -301,6 +316,7 @@ struct NowPlayingView: View {
             }
             .padding(.leading, -6)
             .accessibilityLabel(L("Shuffle"))
+            .accessibilityValue(player.shuffle.rawValue)
             Spacer(minLength: 0)
             Button { player.previous() } label: {
                 IconView(.previous, size: 32).foregroundStyle(theme.fg).frame(width: 44, height: 44)
@@ -327,6 +343,7 @@ struct NowPlayingView: View {
             }
             .padding(.trailing, -6)
             .accessibilityLabel(L("Repeat"))
+            .accessibilityValue(player.repeatMode.rawValue)
         }
         .buttonStyle(.pressFade)
     }
@@ -336,7 +353,7 @@ struct NowPlayingView: View {
     private var phoneRow: some View {
         let ps = ps
         return HStack(spacing: 0) {
-            NowPlayingDeviceButton(casting: ps.casting, label: NowPlayingDevices.label(ps.active, in: ps.devices), showName: true) { showDevices = true }
+            NowPlayingDeviceButton(casting: ps.casting, label: NowPlayingDevices.name(ps.active), showName: true) { showDevices = true }
                 .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                 .padding(.leading, -10)
             Button { tab = .lyrics } label: {
@@ -358,43 +375,19 @@ struct NowPlayingView: View {
 
     // MARK: Menu
 
-    private struct SleepOverride { var value: (at: Double?, endOfTrack: Bool)?; var until: Date }
-
-    private var sleepState: (at: Double?, endOfTrack: Bool)? {
-        if let o = sleepOverride, o.until > Date() { return o.value }
-        return session.sleep
-    }
-
     private func openMenu() {
         guard let t = player.current else { return }
-        let menus = NowPlayingMenus(menus: TrackMenuBuilder(app: app) { dialog = $0 }, sleep: sleepState,
-                                    setSleep: { pick in setSleep(pick) })
+        let menus = NowPlayingMenus(menus: TrackMenuBuilder(app: app) { dialog = $0 }, now: session.serverNow())
         menu = menus.nowPlaying(t)
-    }
-
-    private func setSleep(_ pick: NowPlayingMenus.SleepPick) {
-        // Optimistic: shown at once, the server's broadcast confirms it.
-        let now = Date().timeIntervalSince1970 * 1000
-        switch pick {
-        case .minutes(let m):
-            sleepOverride = SleepOverride(value: (at: now + Double(m) * 60000, endOfTrack: false), until: Date().addingTimeInterval(3))
-            session.setSleep(minutes: m)
-        case .endOfTrack:
-            sleepOverride = SleepOverride(value: (at: nil, endOfTrack: true), until: Date().addingTimeInterval(3))
-            session.setSleepEndOfTrack()
-        case .off:
-            sleepOverride = SleepOverride(value: nil, until: Date().addingTimeInterval(3))
-            session.setSleep(minutes: nil)
-        }
     }
 }
 
-/// The big cover (`useSteadyArt`, FullScreen.jsx:66-102): keeps the previous song's art until the
-/// new one has loaded, paints the 320 copy then swaps in the 640 one, and fades each new song in
-/// (`fs-art-in .45s`: opacity .4 -> 1, scale .985 -> 1).
+/// The big cover: keeps the previous song's art until the new one has loaded, paints the 320
+/// copy then swaps in the 640 one, and fades each new song in (0.45 s: opacity .4 -> 1,
+/// scale .985 -> 1).
 private struct SteadyArt: View {
     let track: Track?
-    let api: APIClient
+    let api: APIClient?
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var image: UIImage?
@@ -417,7 +410,7 @@ private struct SteadyArt: View {
 
     private func load() async {
         guard let track else { image = nil; shownId = nil; return }
-        let src = NowPlayingCover.source(track)
+        let src = CoverSource(track)
         let lo = src.url(api, size: 320), hi = src.url(api, size: 640)
         var first = true
         for u in [lo, hi].compactMap({ $0 }) {

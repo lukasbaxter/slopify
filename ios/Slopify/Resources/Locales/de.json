@@ -1,5 +1,7 @@
 {
  "\"{song}\" is already in {name}.": "„{song}“ ist schon in {name}.",
+ "Removed from queue": "Aus Warteschlange entfernt",
+ "Undo": "Rückgängig",
  "{app} is free software under the <a>GNU AGPL v3</a>.": "{app} ist freie Software unter der <a>GNU AGPL v3</a>.",
  "{done} of {total} songs": "{done} von {total} Songs",
  "{done} of 1 song": "{done} von 1 Song",

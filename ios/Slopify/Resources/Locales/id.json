@@ -1,5 +1,7 @@
 {
  "\"{song}\" is already in {name}.": "\"{song}\" sudah ada di {name}.",
+ "Removed from queue": "Dihapus dari antrean",
+ "Undo": "Urungkan",
  "{app} is free software under the <a>GNU AGPL v3</a>.": "{app} adalah perangkat lunak bebas di bawah <a>GNU AGPL v3</a>.",
  "{done} of {total} songs": "{done} dari {total} lagu",
  "{done} of 1 song": "{done} dari 1 lagu",

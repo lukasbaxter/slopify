@@ -1,5 +1,7 @@
 {
  "\"{song}\" is already in {name}.": "\"{song}\" zaten {name} içinde.",
+ "Removed from queue": "Sıradan kaldırıldı",
+ "Undo": "Geri al",
  "{app} is free software under the <a>GNU AGPL v3</a>.": "{app}, <a>GNU AGPL v3</a> kapsamında özgür bir yazılımdır.",
  "{done} of {total} songs": "{total} şarkıdan {done} tanesi",
  "{done} of 1 song": "1 şarkıdan {done} tanesi",

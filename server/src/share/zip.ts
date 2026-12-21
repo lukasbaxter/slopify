@@ -5,7 +5,8 @@
 import fs from 'node:fs';
 import zlib from 'node:zlib';
 
-export interface ZipFile { name: string; path: string }
+/** A file to put in the zip: one on disk, or bytes already in memory. */
+export type ZipFile = { name: string; path: string } | { name: string; data: Buffer };
 
 const u16 = (n: number) => {
   const b = Buffer.alloc(2);
@@ -23,10 +24,10 @@ const FLAGS = 0x0808;
 const DOS_TIME = u16(0);
 const DOS_DATE = u16(0x21);
 
-export async function* zipStored(files: ZipFile[]): AsyncGenerator<Buffer> {
+export async function* zipStored(files: Iterable<ZipFile> | AsyncIterable<ZipFile>): AsyncGenerator<Buffer> {
   const central: Buffer[] = [];
   let offset = 0;
-  for (const file of files) {
+  for await (const file of files) {
     const name = Buffer.from(file.name, 'utf8');
     const start = offset;
     const header = Buffer.concat([u32(0x04034b50), u16(20), u16(FLAGS), u16(0), DOS_TIME, DOS_DATE, u32(0), u32(0), u32(0), u16(name.length), u16(0), name]);
@@ -34,7 +35,7 @@ export async function* zipStored(files: ZipFile[]): AsyncGenerator<Buffer> {
     offset += header.length;
     let crc = 0;
     let size = 0;
-    for await (const chunk of fs.createReadStream(file.path, { highWaterMark: 1024 * 1024 })) {
+    for await (const chunk of 'path' in file ? fs.createReadStream(file.path, { highWaterMark: 1024 * 1024 }) : [file.data]) {
       crc = zlib.crc32(chunk as Buffer, crc);
       size += (chunk as Buffer).length;
       yield chunk as Buffer;
@@ -50,5 +51,5 @@ export async function* zipStored(files: ZipFile[]): AsyncGenerator<Buffer> {
   }
   const directory = Buffer.concat(central);
   yield directory;
-  yield Buffer.concat([u32(0x06054b50), u16(0), u16(0), u16(files.length), u16(files.length), u32(directory.length), u32(offset), u16(0)]);
+  yield Buffer.concat([u32(0x06054b50), u16(0), u16(0), u16(central.length), u16(central.length), u32(directory.length), u32(offset), u16(0)]);
 }

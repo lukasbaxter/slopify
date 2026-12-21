@@ -1,6 +1,7 @@
 // The tasks the server ships with. Each feature adds its own here.
 import type { Config } from '../core/config.ts';
 import type { Scanner } from '../library/scanner.ts';
+import type { History } from '../user/history.ts';
 import type { Lyrics } from '../lyrics/lyrics.ts';
 import type { Loudness } from '../playback/loudness.ts';
 import type { Transcoder } from '../playback/transcoder.ts';
@@ -8,7 +9,7 @@ import type { Scheduler } from './scheduler.ts';
 
 const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
-export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder; loudness: Loudness; lyrics: Lyrics }) {
+export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder; loudness: Loudness; lyrics: Lyrics; history: History }) {
   scheduler.add({
     id: 'scan',
     name: 'Scan library',
@@ -20,6 +21,9 @@ export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scann
       try {
         const r = await o.scanner.scan();
         const parts = [`${r.files} files`, `${r.added} new`, `${r.changed} changed`, `${r.moved} moved`, `${r.removed} gone`];
+        // Imported listens that were waiting for a song that has now arrived become plays.
+        const matched = r.added || r.changed ? o.history.reconcile() : 0;
+        if (matched) parts.push(`${matched} imported listens matched`);
         return r.note ? `${parts.join(', ')}. ${r.note}` : parts.join(', ');
       } finally {
         clearInterval(timer);

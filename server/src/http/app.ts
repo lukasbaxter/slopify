@@ -1,5 +1,9 @@
 // Builds the HTTP server. Routes are not written here: each one is defined
 // in the contract and given a handler with `implement` (see ./routes).
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import fsp from 'node:fs/promises';
+import path from 'node:path';
 import swagger from '@fastify/swagger';
 import { API_PREFIX, ApiError, routes as contractRoutes, type Route } from '@slopify/contract';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
@@ -48,6 +52,8 @@ import { registerRecoRoutes } from './routes/reco.ts';
 import { registerScrobblingRoutes } from './routes/scrobbling.ts';
 import { registerSessionRoutes } from './routes/session.ts';
 import { registerShareRoutes } from './routes/shares.ts';
+import { registerHistoryRoutes } from './routes/history.ts';
+import type { History } from '../user/history.ts';
 import { registerTaskRoutes } from './routes/tasks.ts';
 import { registerUserDataRoutes } from './routes/userdata.ts';
 import { registerSessionSocket } from './socket.ts';
@@ -78,6 +84,7 @@ export interface Services {
   scheduler: Scheduler;
   sessions: Sessions;
   shares: Shares;
+  history: History;
   mixer: Mixer;
   hidden: Hidden;
   scrobbling: Scrobbling;
@@ -107,12 +114,17 @@ export type Implement = <R extends Route>(
   handler: (call: Call<R>) => Promise<z.input<R['response']>> | z.input<R['response']>,
 ) => void;
 
+/** The largest file a route takes. */
+const UPLOAD_LIMIT = 1024 ** 3;
+
 declare module 'fastify' {
   interface FastifyRequest {
     account: Account | null;
     tokenId: string | null;
     /** The stream ticket in the address, if any. Kept because validation drops unknown query fields. */
     ticket: string | null;
+    /** Where an uploaded file was written, for a route that takes one. Removed when the request is over. */
+    uploadFile?: string;
   }
 }
 
@@ -172,6 +184,43 @@ export async function buildApp(services: Services) {
   // Uploaded pictures are handed to the route as bytes, up to 12 MB.
   app.addContentTypeParser(/^image\//, { parseAs: 'buffer', bodyLimit: 12 * 1024 * 1024 }, (_req, body, done) => done(null, body));
 
+  // A history file (route.consumes 'file') can be large: it is written to a
+  // file in the cache folder as it arrives, and the route is given where.
+  // Only for a route that takes a file, and only after the caller is known.
+  const spool = (req: FastifyRequest, payload: NodeJS.ReadableStream, done: (err: Error | null, body?: unknown) => void) => {
+    if ((req.routeOptions.config as { consumes?: string }).consumes !== 'file') {
+      return done(new HttpError(415, 'unsupported_media_type', 'This route does not take a file'));
+    }
+    const dir = path.join(services.config.cacheDir, 'uploads');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, `${crypto.randomUUID()}.part`);
+    req.uploadFile = file;
+    let size = 0;
+    const out = fs.createWriteStream(file);
+    payload.on('data', (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > UPLOAD_LIMIT) {
+        payload.unpipe(out);
+        out.destroy();
+        done(new HttpError(413, 'too_large', 'The file is larger than 1 GB'));
+      }
+    });
+    payload.on('error', (err) => out.destroy(err));
+    out.on('error', (err) => done(err));
+    out.on('finish', () => done(null, Buffer.alloc(0)));
+    payload.pipe(out);
+  };
+  for (const type of ['application/zip', 'application/x-ndjson', 'application/vnd.koito+json', 'application/octet-stream']) {
+    app.addContentTypeParser(type, { bodyLimit: UPLOAD_LIMIT + 1 }, spool);
+  }
+  // Removed before the answer goes out, and again after in case the request was cut off.
+  const discard = async (req: FastifyRequest) => {
+    if (req.uploadFile) await fsp.rm(req.uploadFile, { force: true });
+  };
+  app.addHook('onSend', discard);
+  app.addHook('onResponse', discard);
+  app.addHook('onRequestAbort', discard);
+
   const implemented = new Set<string>();
   const errors = { 400: ApiError, 401: ApiError, 403: ApiError, 404: ApiError };
 
@@ -181,6 +230,7 @@ export async function buildApp(services: Services) {
     app.route({
       method: route.method,
       url: API_PREFIX + route.path,
+      config: { consumes: route.consumes },
       schema: {
         operationId: route.id,
         summary: route.summary,
@@ -214,8 +264,11 @@ export async function buildApp(services: Services) {
         if (route.access === 'admin' && req.account.role !== 'admin') {
           throw forbidden('admin_only', 'Only an admin can do that');
         }
-        if (route.consumes && !/^image\//.test(req.headers['content-type'] ?? '')) {
-          throw new HttpError(415, 'unsupported_media_type', 'Send the picture itself, with its image/... content type');
+        const type = req.headers['content-type'] ?? '';
+        if (route.consumes === 'file' ? /^(image\/|application\/json|text\/)/.test(type) || !type : route.consumes && !/^image\//.test(type)) {
+          throw new HttpError(415, 'unsupported_media_type', route.consumes === 'file'
+            ? 'Send the file itself, with content type application/octet-stream'
+            : 'Send the picture itself, with its image/... content type');
         }
       },
       handler: async (req, reply) => {
@@ -254,6 +307,7 @@ export async function buildApp(services: Services) {
   registerScrobblingRoutes(implement, services);
   registerRecoRoutes(implement, services);
   registerShareRoutes(implement, services);
+  registerHistoryRoutes(implement, services);
   await registerSessionSocket(app, services);
 
   // The server must do everything the contract promises.

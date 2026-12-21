@@ -40,6 +40,10 @@ version is on `main`.
 - Public links to a song, an album or a playlist, for people without an
   account: play in the browser, optionally download (a zip for albums),
   optional password, an end date always, an optional number of plays.
+- Listening history in and out: import a ListenBrainz export (zip or
+  `.jsonl`) or a Koito export, export in the same formats. Listens of songs
+  the library does not have are kept and become plays when the song arrives,
+  or when you say which song they are.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.

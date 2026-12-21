@@ -911,7 +911,9 @@ input[type="range"]:disabled { opacity: .4; }
 .settings-section h2 { font-size: 20px; font-weight: 700; margin: 0 0 14px; }
 .settings-row { display: flex; align-items: center; gap: 20px; }
 .settings-avatar { position: relative; width: 128px; height: 128px; border-radius: 50%; overflow: hidden; background: var(--sheet); cursor: pointer; display: block; box-shadow: 0 0 32px rgba(0,0,0,.5); flex: none; }
-.settings-avatar img { width: 100%; height: 100%; object-fit: cover; }
+/* The letter is always there, under the photo: it shows when there is none, or when it does not load. */
+.settings-avatar-letter { position: absolute; inset: 0; display: grid; place-items: center; font-size: 56px; font-weight: 700; color: var(--fg); }
+.settings-avatar img { position: relative; width: 100%; height: 100%; object-fit: cover; }
 .settings-avatar span { position: absolute; inset: 0; display: grid; place-items: center; background: rgba(0,0,0,.65); color: #fff; font-weight: 700; font-size: 14px; opacity: 0; transition: opacity .15s; }
 .settings-avatar:hover span { opacity: 1; }
 .settings-name { font-size: 24px; font-weight: 700; }

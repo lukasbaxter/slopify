@@ -22,6 +22,7 @@ export function ProfileSection() {
     <Section id="account" title={t('Profile')}>
       <div className="settings-row">
         <label className="settings-avatar" title={t('Choose photo')}>
+          <b className="settings-avatar-letter" aria-hidden="true">{(user?.name || '?').slice(0, 1).toUpperCase()}</b>
           {picture && <img key={picture} src={picture} alt="" onError={(e) => { e.currentTarget.style.visibility = 'hidden'; }} />}
           <span>{t('Choose photo')}</span>
           <AvatarInput />

@@ -26,6 +26,9 @@ import type { Transcoder } from '../playback/transcoder.ts';
 import { registerLibraryRoutes } from './routes/library.ts';
 import type { Likes } from '../user/likes.ts';
 import type { Playlists } from '../user/playlists.ts';
+import type { Plays } from '../user/plays.ts';
+import type { Prefs } from '../user/prefs.ts';
+import { registerListeningRoutes } from './routes/listening.ts';
 import { registerPlaybackRoutes } from './routes/playback.ts';
 import { registerUserDataRoutes } from './routes/userdata.ts';
 import { registerSystemRoutes } from './routes/system.ts';
@@ -46,6 +49,8 @@ export interface Services {
   pool: FfmpegPool;
   likes: Likes;
   playlists: Playlists;
+  plays: Plays;
+  prefs: Prefs;
   /** For things that happen outside a request, e.g. a scan. */
   log: (message: string) => void;
 }
@@ -200,6 +205,7 @@ export async function buildApp(services: Services) {
   registerLibraryRoutes(implement, services);
   registerPlaybackRoutes(implement, services);
   registerUserDataRoutes(implement, services);
+  registerListeningRoutes(implement, services);
 
   // The server must do everything the contract promises.
   const missing = Object.values(contractRoutes).filter((r) => !implemented.has(r.id));

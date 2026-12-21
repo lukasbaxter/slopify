@@ -2,6 +2,7 @@
 // wire. The server and all clients use this one definition.
 import { authRoutes } from './auth.ts';
 import { libraryRoutes } from './library.ts';
+import { listeningRoutes } from './listening.ts';
 import { playbackRoutes } from './playback.ts';
 import { userDataRoutes } from './userdata.ts';
 import { systemRoutes } from './system.ts';
@@ -10,9 +11,10 @@ export * from './route.ts';
 export * from './common.ts';
 export * from './auth.ts';
 export * from './library.ts';
+export * from './listening.ts';
 export * from './playback.ts';
 export * from './system.ts';
 export * from './userdata.ts';
 
 /** Every route the server has. */
-export const routes = { ...systemRoutes, ...authRoutes, ...libraryRoutes, ...playbackRoutes, ...userDataRoutes };
+export const routes = { ...systemRoutes, ...authRoutes, ...libraryRoutes, ...playbackRoutes, ...userDataRoutes, ...listeningRoutes };

@@ -21,6 +21,9 @@ version is on `main`.
 - Streaming: the original file with byte ranges, adaptive HLS (AAC 96/160/320
   and lossless ALAC), a live MP3 encode for speakers, one-file AAC for
   offline, and downloads. Transcodes are kept in a cache with one size limit.
+- Per account: liked songs, saved albums, followed artists, playlists, the
+  play log with Home, top songs of each year and listening statistics, and
+  settings shared between devices.
 - `slopify reset-password [name]` gives an account a new temporary password
   without the UI (run it inside the container).
 

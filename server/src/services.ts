@@ -15,6 +15,8 @@ import { Tickets } from './playback/tickets.ts';
 import { Transcoder } from './playback/transcoder.ts';
 import { Likes } from './user/likes.ts';
 import { Playlists } from './user/playlists.ts';
+import { Plays } from './user/plays.ts';
+import { Prefs } from './user/prefs.ts';
 
 export interface ServiceOptions {
   dbFile?: string;
@@ -54,6 +56,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     fileOf: async (id) => (await sources.find(id))?.path ?? null,
   });
   const library = new Library(db);
+  const playlists = new Playlists(db, library, artwork, now);
   return {
     config,
     db,
@@ -61,7 +64,9 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     accounts,
     library,
     likes: new Likes(db, library, now),
-    playlists: new Playlists(db, library, artwork, now),
+    playlists,
+    plays: new Plays(db, library, playlists, now),
+    prefs: new Prefs(db, now),
     artwork,
     scanner,
     sources,

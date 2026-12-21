@@ -159,6 +159,18 @@ test('pause, resume, seek, next, previous', async () => {
   assert.equal(s.show(session), '[a] b c d e');
 });
 
+test('skipping from a pause plays the song it lands on', async () => {
+  const s = await setup();
+  await s.here(phone);
+  await s.playAlbum();
+  await s.ok('POST', '/session/pause', undefined, phone);
+  let session = await s.ok('POST', '/session/next', undefined, phone);
+  assert.deepEqual([session.current.track.title, session.playing], ['b', true]);
+  await s.ok('POST', '/session/pause', undefined, phone);
+  session = await s.ok('POST', '/session/previous', undefined, phone);
+  assert.deepEqual([session.current.track.title, session.playing], ['a', true]);
+});
+
 test('the playing device reports, and the session follows it', async () => {
   const s = await setup();
   await s.here(phone);

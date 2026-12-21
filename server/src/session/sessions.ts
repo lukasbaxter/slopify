@@ -539,7 +539,8 @@ export class Sessions {
     const s = this.of(userId);
     const next = Q.advance(s.queue, true);
     s.positionMs = 0;
-    if (next) s.queue = next;
+    // Skipping plays the song it lands on, also when the music was paused.
+    if (next) { s.queue = next; s.playing = true; }
     // Past the last song: it stops there.
     else s.playing = false;
     return this.steered(userId, s);
@@ -549,6 +550,8 @@ export class Sessions {
     const s = this.of(userId);
     if (this.position(s) <= RESTART_AFTER_MS) s.queue = Q.back(s.queue);
     s.positionMs = 0;
+    // Like next: going back plays, also from a pause.
+    if (this.current(s)) s.playing = true;
     return this.steered(userId, s);
   }
 

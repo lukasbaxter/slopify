@@ -1,5 +1,8 @@
 // The tasks the server ships with. Each feature adds its own here.
 import type { Config } from '../core/config.ts';
+import path from 'node:path';
+import { backupDatabase, listBackups } from '../core/backup.ts';
+import type { Db } from '../core/db.ts';
 import type { Scanner } from '../library/scanner.ts';
 import type { History } from '../user/history.ts';
 import type { Genres } from '../library/genres.ts';
@@ -10,7 +13,7 @@ import type { Scheduler } from './scheduler.ts';
 
 const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
-export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder; loudness: Loudness; lyrics: Lyrics; history: History; genres: Genres }) {
+export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder; loudness: Loudness; lyrics: Lyrics; history: History; genres: Genres; db: Db; now: () => number }) {
   scheduler.add({
     id: 'scan',
     name: 'Scan library',
@@ -76,6 +79,25 @@ export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scann
       };
       await Promise.all(Array.from({ length: ctx.setting<number>('workers') }, worker));
       return `${done} measured${failed ? `, ${failed} could not be measured` : ''}`;
+    },
+  });
+
+  scheduler.add({
+    id: 'backup',
+    name: 'Back up the database',
+    description:
+      `Copies the database (accounts, playlists, likes, history) to ${o.config.backupDir} while the server runs, checks the copy, and keeps the newest few. ` +
+      'The music and its pictures are not part of it.',
+    schedule: { mode: 'daily', at: '02:30' },
+    settings: [{ key: 'keep', label: 'Backups to keep', type: 'number', min: 1, max: 90, default: 10 }],
+    info: () => {
+      const all = listBackups(o.config.backupDir);
+      return all.length ? `${all.length} kept, the newest from ${all[0]!.slice(8, 18)}` : 'No backups yet';
+    },
+    async run(ctx) {
+      ctx.step('Copying the database');
+      const r = await backupDatabase(o.db, o.config.backupDir, { keep: ctx.setting<number>('keep'), now: o.now() });
+      return `${path.basename(r.file)} (${(r.bytes / 1048576).toFixed(1)} MB), ${r.kept} kept${r.removed ? `, ${r.removed} old removed` : ''}`;
     },
   });
 

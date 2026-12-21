@@ -11,6 +11,8 @@ export interface Config {
   dataDir: string;
   /** Things that can be made again: transcoded streams. Put it on a fast disk. */
   cacheDir: string;
+  /** Where copies of the database are kept. */
+  backupDir: string;
   /** The cache never grows past this. The least recently used goes first. */
   cacheMaxBytes: number;
   /** Songs being prepared at once for someone waiting to hear them. */
@@ -105,6 +107,7 @@ export function loadConfig(from: Record<string, string | undefined> = process.en
     host: env.HOST ?? '0.0.0.0',
     dataDir: path.resolve(env.DATA_DIR ?? './data'),
     cacheDir: path.resolve(env.CACHE_DIR ?? path.join(env.DATA_DIR ?? './data', 'cache')),
+    backupDir: path.resolve(env.BACKUP_DIR ?? path.join(env.DATA_DIR ?? './data', 'backups')),
     cacheMaxBytes: int(env.CACHE_MAX_GB, 60) * 1024 ** 3,
     transcodeConcurrency: int(env.TRANSCODE_CONCURRENCY, 2),
     musicDir: path.resolve(env.MUSIC_DIR ?? './music'),

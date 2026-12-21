@@ -96,7 +96,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const scheduler = new Scheduler(db, now, log);
   const history = new History(db, now);
   const genres = new Genres(db);
-  addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics, history, genres });
+  addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics, history, genres, db, now });
   const prefs = new Prefs(db, now);
   const mixer = new Mixer({ db, now, ...(options.random && { random: options.random }) });
   const mixes = new Mixes({ db, mixer, genres, now, ...(options.random && { random: options.random }) });

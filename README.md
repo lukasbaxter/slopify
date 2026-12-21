@@ -62,6 +62,8 @@ version is on `main`.
 - Guessing passwords gets an address blocked until an admin lifts it
   (`slopify unblock`); callers who are not signed in may ask only so often.
 - Problem reports from the apps, for the admin to read.
+- The database is backed up every night while the server runs; the newest
+  ten copies are kept (see `server/src/core/backup.ts` for how to restore).
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.
@@ -113,6 +115,7 @@ password is printed in the log once.
 | `LOGIN_BLOCK_AFTER` | `20` | Failed sign-ins from one address that get it blocked. `0`: never. Addresses of private networks are never blocked. |
 | `LOGIN_BLOCK_MINUTES` | `10` | ... within this many minutes. |
 | `PUBLIC_REQUESTS_PER_MINUTE` | `240` | Requests one address may make without being signed in. `0`: no limit. |
+| `BACKUP_DIR` | `<data>/backups` | Where the nightly copies of the database go. Best on another disk than the data. |
 | `SHARING` | `1` | Public links. `0`: none can be made and none work. |
 | `SHARE_MAX_DAYS` | `365` | The longest a public link may last. |
 | `SHARE_MAX_ZIP_GB` | `2` | The largest album or playlist a visitor may download as one zip. |

@@ -1,0 +1,162 @@
+// Builds the HTTP server. Routes are not written here: each one is defined
+// in the contract and given a handler with `implement` (see ./routes).
+import swagger from '@fastify/swagger';
+import { API_PREFIX, ApiError, routes as contractRoutes, type Route } from '@slopify/contract';
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
+import {
+  hasZodFastifySchemaValidationErrors,
+  jsonSchemaTransform,
+  jsonSchemaTransformObject,
+  serializerCompiler,
+  validatorCompiler,
+} from 'fastify-type-provider-zod';
+import type { z } from 'zod';
+import type { Account, Accounts } from '../auth/accounts.ts';
+import type { Config } from '../core/config.ts';
+import type { Db } from '../core/db.ts';
+import { forbidden, HttpError, unauthorized } from '../core/errors.ts';
+import { registerAuthRoutes } from './routes/auth.ts';
+import { registerSystemRoutes } from './routes/system.ts';
+
+export const VERSION = '0.2.0-dev';
+
+/** The parts of the server a route handler may use. */
+export interface Services {
+  config: Config;
+  db: Db;
+  accounts: Accounts;
+}
+
+type Out<R, K extends string> = R extends { [P in K]: infer S extends z.ZodType } ? z.output<S> : undefined;
+
+export interface Call<R extends Route> {
+  params: Out<R, 'params'>;
+  query: Out<R, 'query'>;
+  body: Out<R, 'body'>;
+  /** The signed-in account. Null only on public routes called without a token. */
+  user: R['access'] extends 'public' ? Account | null : Account;
+  tokenId: R['access'] extends 'public' ? string | null : string;
+  req: FastifyRequest;
+  reply: FastifyReply;
+}
+
+export type Implement = <R extends Route>(
+  route: R,
+  handler: (call: Call<R>) => Promise<z.input<R['response']>> | z.input<R['response']>,
+) => void;
+
+declare module 'fastify' {
+  interface FastifyRequest {
+    account: Account | null;
+    tokenId: string | null;
+  }
+}
+
+export async function buildApp(services: Services) {
+  const app = Fastify({
+    logger: services.config.logLevel === 'silent' ? false : { level: services.config.logLevel },
+  });
+  // Requests are checked against the contract on the way in, answers on the way out.
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+
+  await app.register(swagger, {
+    openapi: {
+      openapi: '3.1.0',
+      info: { title: 'Slopify', version: VERSION },
+      components: { securitySchemes: { token: { type: 'http', scheme: 'bearer' } } },
+    },
+    transform: jsonSchemaTransform,
+    transformObject: jsonSchemaTransformObject,
+  });
+
+  // Who is calling: "Authorization: Bearer <token>".
+  app.decorateRequest('account', null);
+  app.decorateRequest('tokenId', null);
+  app.addHook('onRequest', async (req) => {
+    const header = req.headers.authorization ?? '';
+    if (!header.startsWith('Bearer ')) return;
+    const found = services.accounts.userForToken(header.slice(7));
+    if (found) {
+      req.account = found.user;
+      req.tokenId = found.tokenId;
+    }
+  });
+
+  // Every failure leaves in the same shape: { error, message }.
+  app.setErrorHandler((err, req, reply) => {
+    if (err instanceof HttpError) {
+      return reply.code(err.status).send({ error: err.code, message: err.message });
+    }
+    if (hasZodFastifySchemaValidationErrors(err)) {
+      const first = err.validation[0];
+      const where = first?.instancePath ? `${first.instancePath.slice(1)}: ` : '';
+      return reply.code(400).send({ error: 'bad_request', message: `${where}${first?.message ?? 'Invalid request'}` });
+    }
+    const status = (err as { statusCode?: number }).statusCode;
+    if (status && status >= 400 && status < 500) {
+      return reply.code(status).send({ error: 'bad_request', message: (err as Error).message });
+    }
+    req.log.error(err);
+    return reply.code(500).send({ error: 'internal', message: 'Something went wrong on the server' });
+  });
+  app.setNotFoundHandler((_req, reply) =>
+    reply.code(404).send({ error: 'not_found', message: 'No such route' }),
+  );
+
+  const implemented = new Set<string>();
+  const errors = { 400: ApiError, 401: ApiError, 403: ApiError, 404: ApiError };
+
+  const implement: Implement = (route, handler) => {
+    if (implemented.has(route.id)) throw new Error(`Route ${route.id} is implemented twice`);
+    implemented.add(route.id);
+    app.route({
+      method: route.method,
+      url: API_PREFIX + route.path,
+      schema: {
+        operationId: route.id,
+        summary: route.summary,
+        ...(route.access !== 'public' && { security: [{ token: [] }] }),
+        ...(route.params && { params: route.params }),
+        ...(route.query && { querystring: route.query }),
+        ...(route.body && { body: route.body }),
+        response: { 200: route.response, ...errors },
+      },
+      // The access rule comes from the contract, so a route cannot be left
+      // open by forgetting a check. It runs before the request is validated:
+      // a caller who is not signed in learns nothing about what a route expects.
+      onRequest: async (req) => {
+        if (route.access === 'public') return;
+        if (!req.account) throw unauthorized();
+        if (req.account.mustChangePassword && !route.allowedDuringPasswordChange) {
+          throw forbidden('password_change_required', 'Change your password first');
+        }
+        if (route.access === 'admin' && req.account.role !== 'admin') {
+          throw forbidden('admin_only', 'Only an admin can do that');
+        }
+      },
+      handler: async (req, reply) =>
+        handler({
+          params: req.params,
+          query: req.query,
+          body: req.body,
+          user: req.account,
+          tokenId: req.tokenId,
+          req,
+          reply,
+        } as never),
+    });
+  };
+
+  registerSystemRoutes(implement, services);
+  registerAuthRoutes(implement, services);
+
+  // The server must do everything the contract promises.
+  const missing = Object.values(contractRoutes).filter((r) => !implemented.has(r.id));
+  if (missing.length) throw new Error(`Routes in the contract with no handler: ${missing.map((r) => r.id).join(', ')}`);
+
+  // The contract as an OpenAPI document. Clients are generated from this.
+  app.get(`${API_PREFIX}/openapi.json`, { schema: { hide: true } }, async () => app.swagger());
+
+  return app;
+}

@@ -1,0 +1,26 @@
+import { loadConfig } from './core/config.ts';
+import { buildApp } from './http/app.ts';
+import { createServices } from './services.ts';
+
+const config = loadConfig();
+const services = createServices(config);
+const app = await buildApp(services);
+
+const firstAdmin = await services.accounts.ensureFirstAdmin();
+if (firstAdmin?.generatedPassword) {
+  // Shown once. If it is lost: `slopify reset-password` inside the container.
+  app.log.warn(
+    `First start: created the admin account "${firstAdmin.name}" with the temporary password ` +
+      `${firstAdmin.generatedPassword} (you will be asked to change it).`,
+  );
+}
+
+await app.listen({ port: config.port, host: config.host });
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, async () => {
+    await app.close();
+    services.db.close();
+    process.exit(0);
+  });
+}

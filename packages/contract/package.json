@@ -1,0 +1,8 @@
+{
+  "name": "@slopify/contract",
+  "version": "0.2.0-dev",
+  "private": true,
+  "type": "module",
+  "exports": { ".": "./src/index.ts" },
+  "dependencies": { "zod": "^4.6.0" }
+}

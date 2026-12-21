@@ -1,0 +1,35 @@
+// What one API route is. The server registers its handlers from these and
+// the OpenAPI document is generated from these, so a route cannot exist
+// without being described here.
+import type { z } from 'zod';
+
+/** Who may call a route. */
+export type Access =
+  | 'public' // no sign-in
+  | 'user' // any signed-in account
+  | 'admin'; // admins only
+
+export interface Route {
+  /** Unique name; becomes the function name in generated clients. */
+  id: string;
+  method: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+  /** Path under /api/v1, with :name for parameters. */
+  path: string;
+  access: Access;
+  summary: string;
+  /**
+   * Still allowed while the account must change its password. Everything
+   * else is refused until it has.
+   */
+  allowedDuringPasswordChange?: boolean;
+  params?: z.ZodType;
+  query?: z.ZodType;
+  body?: z.ZodType;
+  /** The 200 answer. */
+  response: z.ZodType;
+}
+
+/** Keeps the literal types of a route while checking its shape. */
+export const route = <const R extends Route>(r: R): R => r;
+
+export const API_PREFIX = '/api/v1';

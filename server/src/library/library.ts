@@ -144,6 +144,18 @@ export class Library {
     };
   }
 
+  /** The albums of one broad genre (see genres.ts), newest first. */
+  albumsOfGenre(genre: string, offset: number, limit: number) {
+    return {
+      items: this.docs<AlbumSummary>(
+        `SELECT ${ALBUM} AS doc FROM albums al WHERE al.genre = ? AND al.track_count > 0
+         ORDER BY al.year DESC NULLS LAST, al.sort_title LIMIT ? OFFSET ?`,
+        genre, limit, offset,
+      ),
+      total: this.count('SELECT COUNT(*) AS n FROM albums WHERE genre = ? AND track_count > 0', genre),
+    };
+  }
+
   album(id: string) {
     const [album] = this.docs<AlbumSummary>(`SELECT ${ALBUM} AS doc FROM albums al WHERE al.id = ?`, id);
     if (!album) throw notFound('album');

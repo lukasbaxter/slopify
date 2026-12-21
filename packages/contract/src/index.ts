@@ -5,6 +5,7 @@ import { historyRoutes } from './history.ts';
 import { libraryRoutes } from './library.ts';
 import { listeningRoutes } from './listening.ts';
 import { lyricsRoutes } from './lyrics.ts';
+import { mixRoutes } from './mixes.ts';
 import { playbackRoutes } from './playback.ts';
 import { recoRoutes } from './reco.ts';
 import { scrobblingRoutes } from './scrobbling.ts';
@@ -22,6 +23,7 @@ export * from './history.ts';
 export * from './library.ts';
 export * from './listening.ts';
 export * from './lyrics.ts';
+export * from './mixes.ts';
 export * from './playback.ts';
 export * from './reco.ts';
 export * from './scrobbling.ts';
@@ -33,4 +35,4 @@ export * from './userdata.ts';
 export * from './yourlibrary.ts';
 
 /** Every route the server has. */
-export const routes = { ...systemRoutes, ...authRoutes, ...libraryRoutes, ...playbackRoutes, ...userDataRoutes, ...listeningRoutes, ...yourLibraryRoutes, ...taskRoutes, ...lyricsRoutes, ...sessionRoutes, ...scrobblingRoutes, ...recoRoutes, ...shareRoutes, ...historyRoutes };
+export const routes = { ...systemRoutes, ...authRoutes, ...libraryRoutes, ...playbackRoutes, ...userDataRoutes, ...listeningRoutes, ...yourLibraryRoutes, ...taskRoutes, ...lyricsRoutes, ...sessionRoutes, ...scrobblingRoutes, ...recoRoutes, ...shareRoutes, ...historyRoutes, ...mixRoutes };

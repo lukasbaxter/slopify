@@ -17,7 +17,10 @@ const KINDS: { mime: string; ext: string; magic: number[] }[] = [
 
 /** Works out what kind of picture the bytes are from how they start. */
 function kindOf(bytes: Uint8Array) {
-  return KINDS.find((k) => k.magic.every((b, i) => bytes[i] === b)) ?? null;
+  const kind = KINDS.find((k) => k.magic.every((b, i) => bytes[i] === b)) ?? null;
+  // "RIFF" also starts sound and video files; a WebP says so eight bytes in.
+  if (kind?.ext === 'webp' && Buffer.from(bytes.subarray(8, 12)).toString('latin1') !== 'WEBP') return null;
+  return kind;
 }
 
 /** The sizes pictures are served in, in pixels, square. A request gets the smallest that is large enough. */
@@ -71,6 +74,8 @@ export class Artwork {
   private readonly dir: string;
   private readonly sizedDir: string;
   private readonly making = new Map<string, Promise<string | null>>();
+  /** Pictures ffmpeg could not read (an animated WebP, say): not tried again until the server restarts. */
+  private readonly unreadable = new Set<string>();
   private waiting: (() => void)[] = [];
   private running = 0;
 
@@ -125,6 +130,7 @@ export class Artwork {
     const size = SIZES.find((s) => s >= wanted) ?? SIZES[SIZES.length - 1]!;
     const file = path.join(this.sizedDir, id.slice(0, 2), `${id}-${size}.jpg`);
     if (fs.existsSync(file)) return { file, mime: 'image/jpeg' };
+    if (this.unreadable.has(id)) return original;
     const key = `${id}-${size}`;
     let job = this.making.get(key);
     if (!job) {
@@ -132,6 +138,7 @@ export class Artwork {
       this.making.set(key, job);
     }
     const made = await job;
+    if (!made) this.unreadable.add(id);
     return made ? { file: made, mime: 'image/jpeg' } : original;
   }
 

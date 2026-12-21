@@ -20,6 +20,8 @@ import { Sources } from './playback/sources.ts';
 import { Tickets } from './playback/tickets.ts';
 import { Transcoder } from './playback/transcoder.ts';
 import { Mixer } from './reco/mixer.ts';
+import { Mixes } from './reco/mixes.ts';
+import { Genres } from './library/genres.ts';
 import { Sessions } from './session/sessions.ts';
 import { Shares } from './share/shares.ts';
 import { History } from './user/history.ts';
@@ -91,9 +93,11 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   });
   const scheduler = new Scheduler(db, now, log);
   const history = new History(db, now);
-  addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics, history });
+  const genres = new Genres(db);
+  addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics, history, genres });
   const prefs = new Prefs(db, now);
   const mixer = new Mixer({ db, now, ...(options.random && { random: options.random }) });
+  const mixes = new Mixes({ db, mixer, genres, now, ...(options.random && { random: options.random }) });
   const sessions = new Sessions({ db, library, likes, playlists, plays, prefs, mixer, now, ...(options.random && { random: options.random }) });
   const scrobbling = new Scrobbling({ db, config, plays, now, log, ...(options.fetch && { fetch: options.fetch }) });
   return {
@@ -113,6 +117,8 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     plays,
     prefs,
     mixer,
+    mixes,
+    genres,
     shares: new Shares({ db, config, library, prefs, now }),
     history,
     hidden: new Hidden(db, now),

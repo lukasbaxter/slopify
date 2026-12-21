@@ -17,9 +17,9 @@ const RADIO_KEPT_MS = 30 * 24 * 3_600_000;
 /** What played this recently is not picked again by autoplay. */
 const RECENT_MS = 3 * 3_600_000;
 /** Versions nobody wants mixed in unless they are what was asked for. */
-const ODD_TAKE = /\b(instrumental|karaoke|a cappella|acapella|sped up|slowed|nightcore|skit|interlude|commentary)\b/i;
+export const ODD_TAKE = /\b(instrumental|karaoke|a cappella|acapella|sped up|slowed|nightcore|skit|interlude|commentary)\b/i;
 
-interface Candidate { id: string; title: string; artistId: string | null; plays: number; liked: number }
+export interface Candidate { id: string; title: string; artistId: string | null; plays: number; liked: number }
 
 const FIRST_ARTIST = '(SELECT ta.artist_id FROM track_artists ta WHERE ta.track_id = t.id ORDER BY ta.position LIMIT 1)';
 
@@ -61,7 +61,7 @@ export class Mixer {
    * The pick is made first and the details looked up for the picked only,
    * so that a large library is not read through for a handful of songs.
    */
-  private candidates(userId: string, where: string, params: (string | number)[], limit: number): Candidate[] {
+  candidates(userId: string, where: string, params: (string | number)[], limit: number): Candidate[] {
     return this.shuffled(
       this.db.all<Candidate>(
         `SELECT t.id, t.title, ${FIRST_ARTIST} AS artistId,
@@ -76,6 +76,28 @@ export class Mixer {
         userId, userId, ...params, userId, limit,
       ),
     );
+  }
+
+  /**
+   * The songs that fit `where` which the listener has played or liked: all
+   * of them, with how often.
+   */
+  known(userId: string, where: string, params: (string | number)[]): Candidate[] {
+    return this.db.all<Candidate>(
+      `SELECT t.id, t.title, ${FIRST_ARTIST} AS artistId,
+              (SELECT COUNT(*) FROM plays p WHERE p.user_id = ? AND p.track_id = t.id) AS plays,
+              EXISTS (SELECT 1 FROM track_likes l WHERE l.user_id = ? AND l.track_id = t.id) AS liked
+       FROM tracks t
+       WHERE t.id IN (SELECT track_id FROM plays WHERE user_id = ? UNION SELECT track_id FROM track_likes WHERE user_id = ?)
+         AND t.missing_since IS NULL AND ${where}
+         AND NOT EXISTS (SELECT 1 FROM track_dislikes d WHERE d.user_id = ? AND d.track_id = t.id)`,
+      userId, userId, userId, userId, ...params, userId,
+    );
+  }
+
+  /** A hundred songs around an artist, as for a station but longer: for the Daily Mix. */
+  artistMix(userId: string, artistId: string, size: number): string[] {
+    return this.buildRadio(userId, { kind: 'artist', id: artistId }, [], size);
   }
 
   private artistsOf(trackIds: string[]): string[] {
@@ -281,7 +303,7 @@ export class Mixer {
       .filter((c) => !ODD_TAKE.test(c.title));
   }
 
-  private buildRadio(userId: string, seed: Seed, setIds: string[]): string[] {
+  private buildRadio(userId: string, seed: Seed, setIds: string[], size = RADIO_SIZE): string[] {
     const hidden = this.hidden(userId);
     const inSet = new Set(setIds);
     let lead: Candidate | null = null;
@@ -297,14 +319,15 @@ export class Mixer {
       // One of the listener's favourites opens; then favourites and the rest take turns.
       lead = all.length ? all[Math.floor(this.random() * Math.min(5, all.length))]! : null;
       const rest = all.filter((c) => c !== lead);
-      const favourites = rest.slice(0, Math.ceil(RADIO_SIZE * 0.3));
+      const favourites = rest.slice(0, Math.ceil(size * 0.3));
       const others = this.shuffled(rest.slice(favourites.length));
       own = [];
       for (let i = 0; i < Math.max(favourites.length, others.length); i++) {
         if (favourites[i]) own.push(favourites[i]!);
         if (others[i]) own.push(others[i]!);
       }
-      every = 4;
+      // The longer Daily Mix has more of the artist: one of theirs, two of others.
+      every = size > RADIO_SIZE ? 3 : 4;
       perRelated = 3;
     } else if (seed.kind === 'track') {
       [lead = null] = this.candidates(userId, 't.id = ?', [seed.id], 1);
@@ -330,18 +353,18 @@ export class Mixer {
     const perArtist = relatedIds.map((id) => favouritesFirst(this.byArtists(userId, [id], 12)).slice(0, perRelated * 2));
     let others: Candidate[] = [];
     for (let round = 0; round < perRelated * 2; round++) for (const list of perArtist) if (list[round]) others.push(list[round]!);
-    if (others.length < RADIO_SIZE * 1.2) {
+    if (others.length < size * 1.2) {
       // Too few artists go with it: songs of the same genres, then anything.
       const genres = mainArtists.length
         ? this.genresOf(`tg.track_id IN (SELECT track_id FROM track_artists WHERE artist_id IN (${marks(mainArtists.length)}))`, mainArtists, 3)
         : this.genresOf('tg.track_id = ?', [lead.id], 3);
       for (const genre of genres) {
-        others.push(...this.candidates(userId, 't.id IN (SELECT track_id FROM track_genres WHERE genre_id = ?)', [genre], RADIO_SIZE * 2).filter((c) => !ODD_TAKE.test(c.title)));
+        others.push(...this.candidates(userId, 't.id IN (SELECT track_id FROM track_genres WHERE genre_id = ?)', [genre], size * 2).filter((c) => !ODD_TAKE.test(c.title)));
       }
-      if (others.length < RADIO_SIZE * 1.2) others.push(...this.candidates(userId, '1', [], RADIO_SIZE * 2).filter((c) => !ODD_TAKE.test(c.title)));
+      if (others.length < size * 1.2) others.push(...this.candidates(userId, '1', [], size * 2).filter((c) => !ODD_TAKE.test(c.title)));
     }
     others = others.filter((c) => !inSet.has(c.id) && !mainArtists.includes(c.artistId ?? ''));
-    return arrangeRadio(lead, own, others, { every, perArtist: 3, size: RADIO_SIZE });
+    return arrangeRadio(lead, own, others, { every, perArtist: 3, size: size });
   }
 }
 

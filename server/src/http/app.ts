@@ -35,6 +35,8 @@ import type { Transcoder } from '../playback/transcoder.ts';
 import { registerLibraryRoutes } from './routes/library.ts';
 import { registerLyricsRoutes } from './routes/lyrics.ts';
 import type { Mixer } from '../reco/mixer.ts';
+import type { Mixes } from '../reco/mixes.ts';
+import type { Genres } from '../library/genres.ts';
 import type { Sessions } from '../session/sessions.ts';
 import type { Shares } from '../share/shares.ts';
 import type { Scheduler } from '../tasks/scheduler.ts';
@@ -86,6 +88,8 @@ export interface Services {
   shares: Shares;
   history: History;
   mixer: Mixer;
+  mixes: Mixes;
+  genres: Genres;
   hidden: Hidden;
   scrobbling: Scrobbling;
   events: Events;

@@ -44,6 +44,10 @@ version is on `main`.
   `.jsonl`) or a Koito export, export in the same formats. Listens of songs
   the library does not have are kept and become plays when the song arrives,
   or when you say which song they are.
+- Mixes on Home, the same for a day: a Daily Mix around each artist you
+  play most, a mix per genre and decade, seasonal mixes in their season,
+  "This Is" for your top artists. Browse by genre: every album gets one of
+  twenty broad genres from its songs' tags.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.

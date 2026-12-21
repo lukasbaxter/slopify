@@ -79,16 +79,21 @@ function NowPlaying({ art }: { art: string | null }) {
       ) : (
         <div className="player-art placeholder" />
       )}
-      <div className="player-meta">
-        <div className="player-title">{track?.title || t('Nothing playing')}</div>
+      <div className={phone ? 'player-meta' : 'player-meta capped'}>
+        {/* Desktop: the text has a fixed room; what is longer scrolls back and forth. */}
+        {phone ? <div className="player-title">{track?.title || t('Nothing playing')}</div> : <Marquee className="player-title" text={track?.title || t('Nothing playing')} />}
         {/* Phone, sound elsewhere: Spotify puts the device line inside the card, in green. */}
         {phone && elsewhere ? (
           <div className="player-artist player-elsewhere"><CastGlyph /><Marquee as="span" className="elsewhere-text" text={t('Playing on {name}', { name: elsewhere })} /></div>
+        ) : !phone ? (
+          <Marquee className="player-artist" text={track?.artists.map((x) => x.name).join(', ') ?? ''}>
+            {track ? <ArtistLinks artists={track.artists} className="linkish" /> : ''}
+          </Marquee>
         ) : (
           <div className="player-artist">
             {/* Phone: plain text, so a tap anywhere on the card opens now
                 playing (Spotify); the artist link lives on that screen. */}
-            {phone ? (track?.artists.map((a) => a.name).join(', ') ?? '') : track ? <ArtistLinks artists={track.artists} className="linkish" /> : ''}
+            {phone ? (track?.artists.map((a) => a.name).join(', ') ?? '') : ''}
           </div>
         )}
         {!phone && <QualityBadge quality={quality} />}

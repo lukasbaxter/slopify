@@ -598,6 +598,8 @@ input, textarea, select { font-family: inherit; }
 .player-art.clickable { cursor: pointer; }
 .player-art.clickable:hover { opacity: .82; }
 .player-meta { min-width: 0; }
+/* Desktop: room for "Flower in a Hurricane" and no more; longer titles and artist lists scroll. */
+.player-meta.capped { width: 150px; flex: none; }
 .player-title, .player-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .player-title { font-size: 14px; font-weight: 400; }
 .player-artist { color: var(--fg-dim); font-size: 12px; }

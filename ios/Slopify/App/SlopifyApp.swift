@@ -22,6 +22,7 @@ struct SlopifyApp: App {
                     .environment(app.likes)
                     .environment(app.hidden)
                     .environment(app.playlists)
+                    .environment(app.library)
                     .environment(app.offline)
                     .environment(app.session)
                     .environment(app.player)

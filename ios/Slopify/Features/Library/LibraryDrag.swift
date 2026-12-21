@@ -1,9 +1,9 @@
 import CoreGraphics
 
-/// Drag to arrange Your Library: the geometry of libraryDrag.js, pure so it can be tested.
+/// Drag to arrange Your Library (and a playlist's songs): the geometry, pure so it can be tested.
 /// Rows are measured once at the lift, in the list's content coordinates.
 enum LibraryDrag {
-    /// libraryDrag.js constants.
+    /// Slop before a hold counts as a move, the hold that lifts a row, the auto-scroll edge and speed.
     static let touchSlop: CGFloat = 8
     static let liftDelay: Double = 0.38
     static let edge: CGFloat = 56
@@ -33,9 +33,10 @@ enum LibraryDrag {
     }
 
     /// The landing place for a finger at `p` (content coordinates). Over a row (where it shows
-    /// now): first half = before it, second half = after it, the middle of a folder = into it.
+    /// now): first half = before it, second half = after it, the middle of a folder that may take it
+    /// (`canEnter`) = into it.
     /// Over the gap the others opened: no change (no flicker). Above all = 0, below all = last.
-    static func target(_ rows: [Row], from: Int, current: Target, at p: CGPoint, canEnter: Bool) -> Target {
+    static func target(_ rows: [Row], from: Int, current: Target, at p: CGPoint, canEnter: (_ folder: String) -> Bool) -> Target {
         guard !rows.isEmpty else { return current }
         var into: String?
         var to = current.to
@@ -49,7 +50,7 @@ enum LibraryDrag {
             over = true
             let f = grid ? (p.x - left) / r.rect.width : (p.y - top) / r.rect.height
             let g = (p.y - top) / r.rect.height
-            if r.folder && g > 0.25 && g < 0.75 && canEnter { into = r.id; break }
+            if r.folder && g > 0.25 && g < 0.75 && canEnter(r.id) { into = r.id; break }
             let k = j < from ? j : j - 1
             to = f < 0.5 ? k : k + 1
             break

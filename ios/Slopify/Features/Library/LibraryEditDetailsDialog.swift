@@ -4,7 +4,8 @@ import PhotosUI
 /// What the Edit details dialog edits.
 struct LibraryEditDetails: Identifiable {
     let id: String
-    var cover: String?
+    /// Its picture now (an art id).
+    var art: String?
     var name: String
 }
 
@@ -44,7 +45,7 @@ struct LibraryEditDetailsDialog: View {
                             if let preview {
                                 Image(uiImage: preview).resizable().scaledToFill()
                             } else {
-                                CoverImage(.playlist(id: edit.id, cover: edit.cover), size: 180, placeholder: .cardHover)
+                                CoverImage(.art(edit.art), size: 180, placeholder: .cardHover)
                             }
                         }
                         .frame(width: 180, height: 180)
@@ -80,7 +81,7 @@ struct LibraryEditDetailsDialog: View {
             Task {
                 guard let data = try? await item.loadTransferable(type: Data.self), let img = UIImage(data: data) else { return }
                 preview = img
-                jpeg = img.jpegData(compressionQuality: 0.9)
+                jpeg = LibraryStore.coverJPEG(img)
             }
         }
     }

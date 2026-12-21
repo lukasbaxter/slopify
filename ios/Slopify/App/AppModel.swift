@@ -11,6 +11,8 @@ final class AppModel {
     let likes = Likes()
     let hidden = HiddenTracks()
     let playlists = Playlists()
+    /// Your Library: the arrangement and its folders, liked rows, playlist pages.
+    let library = LibraryStore()
     /// Songs kept on this device ("Download for offline").
     let offline: OfflineStore
     let themeStore: ThemeStore
@@ -66,6 +68,7 @@ final class AppModel {
         playlists.askDuplicate = { song, playlist, showAll in
             await DuplicateDialog.shared.ask(song: song.title, playlist: playlist.name, showAll: showAll)
         }
+        library.attach(api, playlists: playlists, likes: likes)
         account.onBaseChanged = { [weak self] base in self?.session.move(to: base) }
         session.isOwnChange = { [weak api] id in api?.isOwnChange(id) ?? false }
         // The server closed the connection on this sign-in: an ordinary request finds out
@@ -73,7 +76,8 @@ final class AppModel {
         session.onUnauthorized = { [weak self] in Task { await self?.account.refreshAfterSignIn() } }
         follow("likes") { [weak self] in await self?.likes.refresh(); self?.player.updateLockScreen() }
         follow("hidden") { [weak self] in await self?.hidden.refresh() }
-        follow("playlists") { [weak self] in await self?.playlists.refresh() }
+        follow("playlists") { [weak self] in await self?.playlists.refresh(); await self?.library.playlistsChangedElsewhere() }
+        for topic in ["library", "likes", "your-library"] { follow(topic) { [weak self] in await self?.library.refresh() } }
         follow("prefs") { [weak self] in await self?.prefs.load() }
         follow("profile") { [weak self] in await self?.account.refreshAfterSignIn() }
 
@@ -105,6 +109,7 @@ final class AppModel {
         guard account.state == .signedIn, let user = account.user, let main = account.saved?.main,
               let token = account.api.token, let base = account.activeBase else { return }
         prefs.attach(api: account.api, userId: user.id)
+        library.use(userId: user.id)
         let prefs = prefs
         offline.attach(api: account.api, server: OfflineStore.serverKey(main), userId: user.id, prefs: { prefs.values })
         session.connect(base: base, token: token)
@@ -120,7 +125,8 @@ final class AppModel {
             async let c: Void = hidden.refresh()
             async let d: Void = playlists.refresh()
             async let e: Void = player.load()
-            _ = await (a, b, c, d, e)
+            async let f: Void = library.refresh()
+            _ = await (a, b, c, d, e, f)
             // After the first answers, so a launch with no network does not count songs as failed.
             offline.resume()
         }
@@ -136,6 +142,7 @@ final class AppModel {
         likes.reset()
         hidden.reset()
         playlists.reset()
+        library.reset()
         prefs.reset()
         offline.detach()
         connectivity.reset()

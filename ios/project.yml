@@ -30,7 +30,6 @@ targets:
         excludes:
           - "Features/Account/Old/**"
           - "Features/Detail/Old/**"
-          - "Features/Home/Old/**"
           - "Features/Library/Old/**"
           - "Features/NowPlaying/Old/**"
           - "Features/Search/Old/**"
@@ -76,7 +75,6 @@ targets:
         excludes:
           - "Account/**"
           - "Detail/**"
-          - "Home/**"
           - "Library/**"
           - "NowPlaying/**"
           - "Search/**"

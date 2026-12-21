@@ -33,7 +33,6 @@ struct DetailScaffold<Content: View>: View {
     @Environment(\.dismiss) private var dismiss
     @State private var scrollTop: CGFloat = 0
     @State private var heroHeight: CGFloat = 0
-    private let space = "detail-scroll"
 
     init(title: String, heroColor: RGB? = nil, barStyle: BarStyle = .standard, onBack: (() -> Void)? = nil,
          onRefresh: (() async -> Void)? = nil, @ViewBuilder content: @escaping () -> Content) {
@@ -61,16 +60,13 @@ struct DetailScaffold<Content: View>: View {
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, Shell.contentBottom)
-                .background(GeometryReader { g in
-                    Color.clear.preference(key: ScrollTopKey.self, value: -g.frame(in: .named(space)).minY)
-                })
             }
             .scrollIndicators(.hidden)
             .modifier(PullToRefresh(action: onRefresh))
-            .coordinateSpace(name: space)
             .ignoresSafeArea(edges: .top)
             .environment(\.detailTopInset, topInset)
-            .onPreferenceChange(ScrollTopKey.self) { scrollTop = $0 }
+            // Asked of the scroll view itself: a frame read in a named space no longer moves with it.
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentOffset.y + $0.contentInsets.top } action: { _, y in scrollTop = y }
             .onPreferenceChange(HeroHeightKey.self) { heroHeight = $0 }
             .overlay(alignment: .top) {
                 if barStyle != .hidden { topBar(progress: p, topInset: topInset, hasHero: hasHero) }
@@ -136,11 +132,6 @@ struct PullToRefresh: ViewModifier {
 private struct BarIsland: ViewModifier {
     let hero: Bool
     func body(content: Content) -> some View { if hero { content.heroIsland() } else { content } }
-}
-
-private struct ScrollTopKey: PreferenceKey {
-    static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
 struct HeroHeightKey: PreferenceKey {

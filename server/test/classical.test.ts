@@ -35,6 +35,11 @@ test('a classical album is its composer\'s; the performers stay on its songs', a
   assert.deepEqual(mahler.albums.map((a: any) => [a.title, a.artist.name]), [['Symphony No. 9', 'Gustav Mahler']]);
   const album = (await s.me('GET', `/albums/${mahler.albums[0].id}`)).body;
   assert.deepEqual(album.tracks[0].artists.map((a: any) => a.name), ['Leonard Bernstein', 'Berliner Philharmoniker']);
+  // The composer's page lists and counts the works, though the songs are credited to the performers.
+  const works = (await s.me('GET', `/artists/${mahler.id}/tracks`)).body;
+  assert.equal(works.total, album.tracks.length);
+  assert.deepEqual(works.items.map((t: any) => t.id), album.tracks.map((t: any) => t.id));
+  assert.equal(mahler.trackCount, album.tracks.length);
   // The conductor's page still leads to it.
   assert.deepEqual((await s.artist('Leonard Bernstein')).appearsOn.map((a: any) => a.title), ['Symphony No. 9']);
   assert.ok(s.logs.some((l) => /1 classical album\(s\) were filed under their composer/.test(l)));

@@ -397,8 +397,9 @@ export function refreshCounts(db: Db) {
              ORDER BY t.disc_no, t.track_no, t.path LIMIT 1), fetched_art);
     UPDATE artists SET
       album_count = (SELECT COUNT(*) FROM albums al WHERE al.artist_id = artists.id AND al.track_count > 0),
-      track_count = (SELECT COUNT(*) FROM track_artists ta JOIN tracks t ON t.id = ta.track_id
-                     WHERE ta.artist_id = artists.id AND t.missing_since IS NULL);
+      track_count = (SELECT COUNT(*) FROM tracks t WHERE t.missing_since IS NULL AND (
+                       t.id IN (SELECT track_id FROM track_artists WHERE artist_id = artists.id)
+                       OR t.album_id IN (SELECT id FROM albums WHERE artist_id = artists.id)));
   `);
 }
 

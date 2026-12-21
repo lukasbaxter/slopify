@@ -124,14 +124,17 @@ export class Library {
 
   artistTracks(id: string, offset: number, limit: number) {
     if (!this.db.get('SELECT 1 FROM artists WHERE id = ?', id)) throw notFound('artist');
-    const where = `t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?) AND ${PRESENT}`;
+    // Credited songs, and the songs of the artist's own albums: a composer owns the album
+    // of their works while the songs are credited to the performers.
+    const where = `(t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?)
+      OR t.album_id IN (SELECT id FROM albums WHERE artist_id = ?)) AND ${PRESENT}`;
     return {
       items: this.docs<Track>(
         `SELECT ${TRACK} AS doc ${TRACKS_FROM} WHERE ${where}
          ORDER BY al.year DESC NULLS LAST, al.sort_title, t.disc_no, t.track_no, t.path LIMIT ? OFFSET ?`,
-        id, limit, offset,
+        id, id, limit, offset,
       ),
-      total: this.count(`SELECT COUNT(*) AS n FROM tracks t WHERE ${where}`, id),
+      total: this.count(`SELECT COUNT(*) AS n FROM tracks t WHERE ${where}`, id, id),
     };
   }
 

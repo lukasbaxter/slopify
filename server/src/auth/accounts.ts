@@ -5,6 +5,9 @@ import type { DeviceKind, Role } from '@slopify/contract';
 import type { Config } from '../core/config.ts';
 import type { Db } from '../core/db.ts';
 import { badRequest, conflict, forbidden, HttpError, notFound, tooMany, unauthorized } from '../core/errors.ts';
+
+/** A wrong password typed into a form by someone signed in. Not a 401: their sign-in is still good. */
+const wrongPassword = (message: string) => forbidden('wrong_password', message);
 import { newId } from '../core/ids.ts';
 import { hashPassword, temporaryPassword, verifyPassword } from './passwords.ts';
 import { hashRecoveryCode, looksLikeRecoveryCode, newRecoveryCodes, newSecret, setupUri, verifyCode } from './totp.ts';
@@ -289,7 +292,7 @@ export class Accounts {
     const row = this.mustFind(user.id);
     if (!row.must_change_password) {
       if (!current || !(await verifyPassword(row.password_hash, current))) {
-        throw unauthorized('Current password is wrong');
+        throw wrongPassword('Current password is wrong');
       }
     }
     const hash = await hashPassword(password);
@@ -321,7 +324,7 @@ export class Accounts {
     const miss = this.attempt(key);
     if (!(await verifyPassword(row.password_hash, password))) {
       miss();
-      throw unauthorized('The password is wrong');
+      throw wrongPassword('The password is wrong');
     }
     return row;
   }

@@ -50,7 +50,7 @@ test('mail is there when a plugin that sends it is on, and gone when it is off',
 
 test('an account may have an address: confirmed by a mailed code, and then it signs in like the name does', async () => {
   const s = await setup();
-  assert.equal((await s.me('PUT', '/auth/me/email', { email: 'Me@Example.org', password: 'wrong' })).status, 401);
+  assert.equal((await s.me('PUT', '/auth/me/email', { email: 'Me@Example.org', password: 'wrong' })).status, 403);
   const asked = await s.me('PUT', '/auth/me/email', { email: 'Me@Example.org', password: 'first-password' });
   assert.deepEqual(asked.body, { pending: 'me@example.org' });
   assert.deepEqual([s.sent[0]!.message.to, s.sent[0]!.message.senderName], ['me@example.org', 'Slopify']);

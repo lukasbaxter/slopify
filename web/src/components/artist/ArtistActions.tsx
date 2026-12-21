@@ -7,7 +7,7 @@ import { navigate, to } from '../../lib/router.ts';
 import { addToPlaylist, addToQueue, createPlaylistWith, share } from '../../state/actions.ts';
 import { flat, loadYourLibrary, unfollowArtist, yourLibrary } from '../../state/library.ts';
 import { intents, session } from '../../state/session.ts';
-import { isMobile, notify } from '../../state/ui.ts';
+import { isMobile, warn } from '../../state/ui.ts';
 import { PauseGlyph, PlayGlyph, ShuffleGlyph } from '../controls/icons.tsx';
 import { I } from '../track/trackMenu.tsx';
 import { ContextMenu, type MenuEntry } from '../ui/ContextMenu.tsx';
@@ -16,7 +16,7 @@ const Dots = () => (
   <svg viewBox="0 0 16 16" width="24" height="24" fill="currentColor"><path d="M3 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zm6.5 0a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zM16 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z" /></svg>
 );
 
-const told = (err: unknown) => notify(err instanceof Error ? err.message : String(err));
+const told = (err: unknown) => warn(err instanceof Error ? err.message : String(err));
 
 /** Whether the artist is followed, and the switch. It shows at once; Your Library follows. */
 function useFollow(id: string): [followed: boolean, toggle: () => void] {

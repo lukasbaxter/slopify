@@ -9,9 +9,9 @@ import { t } from '../lib/i18n.ts';
 import { navigate, to } from '../lib/router.ts';
 import { genreColor, genres, loadGenres } from '../state/search.ts';
 import { intents } from '../state/session.ts';
-import { isMobile, notify } from '../state/ui.ts';
+import { isMobile, warn } from '../state/ui.ts';
 
-const told = (err: unknown) => notify(err instanceof Error ? err.message : String(err));
+const told = (err: unknown) => warn(err instanceof Error ? err.message : String(err));
 
 function AlbumCard({ album, year = false }: { album: AlbumSummary; year?: boolean }) {
   return (

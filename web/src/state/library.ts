@@ -7,7 +7,7 @@ import { N_, t } from '../lib/i18n.ts';
 import { inFolder, toPlaced, without } from '../lib/libraryTree.ts';
 import { createStore } from '../lib/store.ts';
 import { onChange } from './session.ts';
-import { notify } from './ui.ts';
+import { notify, warn } from './ui.ts';
 
 export type { LibraryEntry };
 export const yourLibrary = createStore<{ items: LibraryEntry[]; loaded: boolean }>({ items: [], loaded: false });
@@ -40,7 +40,7 @@ async function change(next: LibraryEntry[], send: () => Promise<unknown>, failed
   sending++;
   const went = await send().then(() => true, (e: unknown) => {
     if (mine === changes) yourLibrary.set(before);
-    notify(t(failed, { error: errorOf(e) }));
+    warn(t(failed, { error: errorOf(e) }));
     return false;
   });
   sending--;
@@ -77,7 +77,7 @@ export async function createPlaylist(name: string) {
     await call(routes.createPlaylist, { body: { name } });
     await loadYourLibrary();
     notify(t('Created {name}', { name }));
-  } catch (e) { notify(t('Could not create playlist: {error}', { error: errorOf(e) })); }
+  } catch (e) { warn(t('Could not create playlist: {error}', { error: errorOf(e) })); }
 }
 
 export async function deletePlaylist(id: string, name: string): Promise<boolean> {

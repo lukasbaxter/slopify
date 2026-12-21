@@ -11,12 +11,12 @@ import { navigate, to } from '../lib/router.ts';
 import { me } from '../state/auth.ts';
 import { flat, yourLibrary } from '../state/library.ts';
 import { intents } from '../state/session.ts';
-import { isMobile, notify } from '../state/ui.ts';
+import { isMobile, warn } from '../state/ui.ts';
 import { AvatarInput, useLoad } from './settings/parts.tsx';
 
 type Source = Parameters<typeof intents.play>[0]['source'];
 const play = (source: Source, startTrackId?: string) =>
-  void intents.play({ source, ...(startTrackId ? { startTrackId } : {}) }).catch((e: Error) => notify(e.message));
+  void intents.play({ source, ...(startTrackId ? { startTrackId } : {}) }).catch((e: Error) => warn(e.message));
 
 const Dots = () => (
   <svg viewBox="0 0 16 16" width="24" height="24" fill="currentColor"><path d="M3 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zm6.5 0a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0zM16 8a1.5 1.5 0 1 1-3 0 1.5 1.5 0 0 1 3 0z" /></svg>

@@ -4,7 +4,7 @@
 import { useState } from 'react';
 import { type Answer, call, routes } from '../../api/client.ts';
 import { t } from '../../lib/i18n.ts';
-import { notify } from '../../state/ui.ts';
+import { warn } from '../../state/ui.ts';
 import { Hint, Section, SettingField, type SettingValue, Toggle, useLoad, useRun } from '../settings/parts.tsx';
 
 type Plugin = Answer<typeof routes.plugins>[number];
@@ -41,7 +41,7 @@ export function Plugins() {
   const [open, setOpen] = useState<string | null>(null);
   const took = (out: Plugin) => setValue((all) => (all || []).map((p) => (p.id === out.id ? out : p)));
   const save = (plugin: Plugin, body: { enabled?: boolean; values?: Record<string, SettingValue> }, failed: string) =>
-    call(routes.setPlugin, { params: { id: plugin.id }, body }).then(took).catch((e: Error) => { notify(`${failed}: ${e.message}`); void reload(); });
+    call(routes.setPlugin, { params: { id: plugin.id }, body }).then(took).catch((e: Error) => { warn(`${failed}: ${e.message}`); void reload(); });
   // A setting shows at once and the answer reconciles, like a task's.
   const onSetting = (plugin: Plugin, key: string, value: SettingValue) => {
     took({ ...plugin, settings: plugin.settings.map((s) => (s.key !== key ? s : s.type === 'secret' ? { ...s, set: value !== '' } : ({ ...s, value } as typeof s))) });

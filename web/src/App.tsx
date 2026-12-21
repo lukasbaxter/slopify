@@ -23,7 +23,7 @@ import { loadYourLibrary } from './state/library.ts';
 import { loadLikes } from './state/likes.ts';
 import { loadPrefs } from './state/prefs.ts';
 import { connect, disconnect, loadSession } from './state/session.ts';
-import { fullScreen, isMobile, panel, toast } from './state/ui.ts';
+import { fullScreen, isMobile, panel, toast, toastWrong } from './state/ui.ts';
 
 export function App() {
   // A share link (/share/<token>) is for someone who is not signed in: it shows by itself.
@@ -64,6 +64,7 @@ function Shell() {
   const openPanel = panel.use();
   const full = fullScreen.use();
   const message = toast.use();
+  const wrong = toastWrong.use();
   const [appMenu, setAppMenu] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
   const { cols, resizing, collapsed, onRailDown, onPanelDown, onRailDouble } = useColumns({ panelOpen: !!openPanel, mobile });
@@ -168,7 +169,7 @@ function Shell() {
         {openPanel && <RightPanel />}
       </div>
 
-      {message && <div className="toast">{message}</div>}
+      {message && <div className={wrong ? 'toast wrong' : 'toast'} role={wrong ? 'alert' : 'status'}>{message}</div>}
       <Dialogs />
 
       {mobile && (

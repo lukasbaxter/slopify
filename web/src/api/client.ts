@@ -80,7 +80,8 @@ export async function call<R extends Route>(route: R, ...rest: R extends { param
   const res = await fetch(address(route, args), { method: route.method, headers, body, signal: args.signal });
   if (!res.ok) {
     const said = (await res.json().catch(() => null)) as { error?: string; message?: string } | null;
-    if (res.status === 401 && token && route.access !== 'public') onSignedOut();
+    // Only "this sign-in is no longer valid" signs out: a wrong code or password in a form does not.
+    if (res.status === 401 && said?.error === 'unauthorized' && token && route.access !== 'public') onSignedOut();
     throw new ApiError(res.status, said?.error ?? 'error', said?.message ?? `${res.status}`);
   }
   if (route.produces) return (await res.blob()) as Answer<R>;

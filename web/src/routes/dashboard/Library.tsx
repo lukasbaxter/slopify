@@ -4,7 +4,7 @@ import type { Schedule } from '@slopify/contract';
 import { type CSSProperties, type ReactElement, useEffect, useRef, useState } from 'react';
 import { type Answer, call, routes } from '../../api/client.ts';
 import { N_, t } from '../../lib/i18n.ts';
-import { notify } from '../../state/ui.ts';
+import { warn } from '../../state/ui.ts';
 import { Section, SettingField, type SettingValue, ago, fmtN, useLoad, useRun } from '../settings/parts.tsx';
 
 type Task = Answer<typeof routes.tasks>[number];
@@ -143,7 +143,7 @@ function Tasks() {
   // it) reconciles; an error rolls back to the server's list.
   const change = (task: Task, shown: Task, save: () => Promise<Task>, failed: string) => {
     took(shown);
-    save().then(took).catch((e: Error) => { notify(t(failed, { error: e.message })); seq.current += 1; void load(); });
+    save().then(took).catch((e: Error) => { warn(t(failed, { error: e.message })); seq.current += 1; void load(); });
   };
   const onSchedule = (task: Task, schedule: Schedule) =>
     change(task, { ...task, schedule }, () => call(routes.setTaskSchedule, { params: { id: task.id }, body: { schedule } }), N_('Could not change the schedule: {error}'));

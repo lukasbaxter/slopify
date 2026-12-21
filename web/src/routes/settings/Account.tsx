@@ -3,7 +3,7 @@ import { type FormEvent, useState } from 'react';
 import { artUrl, call, routes } from '../../api/client.ts';
 import { t } from '../../lib/i18n.ts';
 import { me } from '../../state/auth.ts';
-import { notify } from '../../state/ui.ts';
+import { warn } from '../../state/ui.ts';
 import { AvatarInput, Field, Hint, Section, useRun } from './parts.tsx';
 
 export function ProfileSection() {
@@ -119,8 +119,8 @@ export function PasswordSection() {
   const [again, setAgain] = useState('');
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    if (pw.length < 8) return notify(t('Use 8 characters or more.'));
-    if (pw !== again) return notify(t('The two passwords differ.'));
+    if (pw.length < 8) return warn(t('Use 8 characters or more.'));
+    if (pw !== again) return warn(t('The two passwords differ.'));
     void run(t('Could not change the password'), async () => {
       await call(routes.changePassword, { body: { current, password: pw } });
       setCurrent(''); setPw(''); setAgain('');

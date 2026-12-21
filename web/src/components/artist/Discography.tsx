@@ -4,7 +4,7 @@ import { artUrl } from '../../api/client.ts';
 import { t } from '../../lib/i18n.ts';
 import { navigate, to } from '../../lib/router.ts';
 import { intents } from '../../state/session.ts';
-import { isMobile, notify } from '../../state/ui.ts';
+import { isMobile, warn } from '../../state/ui.ts';
 import { Card } from '../ui/Card.tsx';
 import { type ReleaseType, releaseType } from './releaseType.ts';
 
@@ -12,7 +12,7 @@ type Filter = 'all' | 'album' | 'single' | 'ep' | 'compilation';
 const FILTER_OF: Record<ReleaseType, Filter> = { Album: 'album', Single: 'single', EP: 'ep', Compilation: 'compilation' };
 
 const open = (album: AlbumSummary) => navigate(to.album(album.id));
-const play = (album: AlbumSummary) => void intents.play({ source: { kind: 'album', id: album.id } }).catch((e: unknown) => notify(e instanceof Error ? e.message : String(e)));
+const play = (album: AlbumSummary) => void intents.play({ source: { kind: 'album', id: album.id } }).catch((e: unknown) => warn(e instanceof Error ? e.message : String(e)));
 
 /** An artist's own releases, newest first, with a filter per kind of release. */
 export function Discography({ albums }: { albums: AlbumSummary[] }) {

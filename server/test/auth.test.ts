@@ -82,7 +82,9 @@ test('changing the password needs the current one and ends other sign-ins', asyn
   const elsewhere = await s.login('admin', 'first-password');
 
   const wrong = await s.call('POST', '/auth/password', { token: here, body: { current: 'nope', password: 'new-password-1' } });
-  assert.equal(wrong.status, 401);
+  assert.equal(wrong.status, 403);
+  assert.equal(wrong.body.error, 'wrong_password');
+  assert.equal((await s.call('GET', '/auth/me', { token: here })).status, 200);
   const ok = await s.call('POST', '/auth/password', { token: here, body: { current: 'first-password', password: 'new-password-1' } });
   assert.equal(ok.status, 200);
 

@@ -775,6 +775,7 @@ input[type="range"]:disabled { opacity: .4; }
 
 /* Spotify-style bottom toast ("Added to Liked Songs") */
 .toast.lifted { bottom: 150px; }
+.toast.wrong { background: #e22134; color: #fff; font-weight: 700; }
 .lyrics-syncing { display: flex; align-items: center; gap: 10px; margin: 0 0 14px; font-size: 14px; color: var(--fg-dim); }
 .lyrics-syncing b { color: var(--fg); }
 .lyrics-findsync { margin-top: 12px; padding: 8px 16px; border-radius: 999px; border: 1px solid rgba(var(--fg-rgb),.3); color: var(--fg); font-weight: 700; font-size: 14px; background: none; cursor: pointer; }

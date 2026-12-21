@@ -39,7 +39,7 @@ async function setup() {
 test('two-step sign-in is turned on with a code from the app, and then asked for', async () => {
   const s = await setup();
   assert.deepEqual((await s.me('GET', '/auth/two-step')).body, { enabled: false, recoveryCodesLeft: 0 });
-  assert.equal((await s.me('POST', '/auth/two-step/setup', { password: 'wrong' })).status, 401);
+  assert.equal((await s.me('POST', '/auth/two-step/setup', { password: 'wrong' })).status, 403);
   const start = (await s.me('POST', '/auth/two-step/setup', { password: 'first-password' })).body;
   assert.match(start.uri, /^otpauth:\/\/totp\/Slopify:admin\?secret=[A-Z2-7]{32}&/);
   // Not on until a code proves the app has the secret.
@@ -77,7 +77,7 @@ test('a recovery code works once in place of a code; new ones replace the old', 
   assert.equal((await s.me('GET', '/auth/two-step')).body.recoveryCodesLeft, 9);
   assert.equal((await s.signIn('abcde-fghjk')).body.error, 'code_wrong');
 
-  assert.equal((await s.me('POST', '/auth/two-step/recovery-codes', { password: 'nope' })).status, 401);
+  assert.equal((await s.me('POST', '/auth/two-step/recovery-codes', { password: 'nope' })).status, 403);
   const again = (await s.me('POST', '/auth/two-step/recovery-codes', { password: 'first-password' })).body.recoveryCodes;
   assert.equal(again.length, 10);
   assert.equal((await s.signIn(recoveryCodes[1])).body.error, 'code_wrong');
@@ -87,7 +87,7 @@ test('a recovery code works once in place of a code; new ones replace the old', 
 test('turning it off takes password and code; an admin or the command line can do it for someone locked out', async () => {
   const s = await setup();
   const { secret, recoveryCodes } = await s.turnOn();
-  assert.equal((await s.me('POST', '/auth/two-step/disable', { password: 'wrong', code: s.code(secret) })).status, 401);
+  assert.equal((await s.me('POST', '/auth/two-step/disable', { password: 'wrong', code: s.code(secret) })).status, 403);
   assert.equal((await s.me('POST', '/auth/two-step/disable', { password: 'first-password', code: '123456' })).body.error, 'code_wrong');
   assert.equal((await s.me('POST', '/auth/two-step/disable', { password: 'first-password', code: recoveryCodes[3] })).status, 200);
   assert.deepEqual((await s.me('GET', '/auth/two-step')).body, { enabled: false, recoveryCodesLeft: 0 });

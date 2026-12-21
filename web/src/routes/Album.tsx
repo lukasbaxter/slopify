@@ -10,7 +10,7 @@ import { N_, t } from '../lib/i18n.ts';
 import { navigate, to, useLocation } from '../lib/router.ts';
 import { share } from '../state/actions.ts';
 import { flat, loadYourLibrary, removeSavedAlbum, yourLibrary } from '../state/library.ts';
-import { isMobile, notify } from '../state/ui.ts';
+import { isMobile, notify, warn } from '../state/ui.ts';
 
 // Spotify's rule of thumb for a release with no declared type: up to three
 // tracks (under 30 min) is a single, up to six an EP, otherwise an album.
@@ -39,7 +39,7 @@ function useSaved(id: string) {
         notify(t('Added to Your Library'));
         await loadYourLibrary();
       }
-    } catch (e) { notify(`Could not update: ${said(e)}`); }
+    } catch (e) { warn(`Could not update: ${said(e)}`); }
     setAhead(null);
   };
   return { on, toggle: () => void toggle() };

@@ -2,7 +2,7 @@ import { type FormEvent, useEffect, useState } from 'react';
 import { artUrl, call, routes } from '../../api/client.ts';
 import { t } from '../../lib/i18n.ts';
 import { loadYourLibrary } from '../../state/library.ts';
-import { notify } from '../../state/ui.ts';
+import { notify, warn } from '../../state/ui.ts';
 import { said } from './useCollection.ts';
 
 export interface EditPlaylistProps {
@@ -30,7 +30,7 @@ export function EditPlaylist({ playlist, onClose, onSaved }: EditPlaylistProps) 
       await loadYourLibrary();
       onSaved();
       notify(t('Playlist updated'));
-    } catch (err) { notify(t('Could not update playlist: {error}', { error: said(err) })); }
+    } catch (err) { warn(t('Could not update playlist: {error}', { error: said(err) })); }
   };
 
   const shown = preview || artUrl(playlist.art, 640);

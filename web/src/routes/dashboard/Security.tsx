@@ -4,7 +4,7 @@
 import { type FormEvent, useState } from 'react';
 import { type Answer, call, routes } from '../../api/client.ts';
 import { t } from '../../lib/i18n.ts';
-import { notify } from '../../state/ui.ts';
+import { notify, warn } from '../../state/ui.ts';
 import { Field, Hint, Section, Toggle, ago, dateTime, useLoad, useRun } from '../settings/parts.tsx';
 
 type Blocking = Answer<typeof routes.blocking>;
@@ -33,7 +33,7 @@ function AutomaticBlocking() {
     setValue((now) => (now ? { ...now, ...patch } : now));
     call(routes.setBlocking, { body: patch })
       .then((out) => { setValue(out); notify(t('Saved')); })
-      .catch((e: Error) => { notify(t('Could not save settings: {error}', { error: e.message })); void reload(); });
+      .catch((e: Error) => { warn(t('Could not save settings: {error}', { error: e.message })); void reload(); });
   };
   return (
     <Section id="blocking" title={t('Automatic blocking')} admin>
@@ -86,7 +86,7 @@ function Addresses() {
         ok = true;
         notify(done);
       } catch (e) {
-        notify((e as Error).message);
+        warn((e as Error).message);
       } finally {
         await reload();
       }

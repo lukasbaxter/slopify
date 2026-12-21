@@ -8,7 +8,7 @@ import { call, routes } from '../../api/client.ts';
 import { language, t } from '../../lib/i18n.ts';
 import { me } from '../../state/auth.ts';
 import { type Prefs, updatePrefs } from '../../state/prefs.ts';
-import { notify } from '../../state/ui.ts';
+import { notify, warn } from '../../state/ui.ts';
 import { RankList } from './RankList.tsx';
 
 export type Setting = z.infer<typeof PluginSetting>;
@@ -27,7 +27,7 @@ export const dateTime = (at: number) => new Date(at).toLocaleString(language(), 
 export const day = (at: number) => new Date(at).toLocaleDateString(language(), { dateStyle: 'medium' });
 
 /** Changes account settings; a failure to save is said in a toast. */
-export const savePrefs = (patch: Prefs) => void updatePrefs(patch).catch((e: Error) => notify(t('Could not save settings: {error}', { error: e.message })));
+export const savePrefs = (patch: Prefs) => void updatePrefs(patch).catch((e: Error) => warn(t('Could not save settings: {error}', { error: e.message })));
 
 /** Something read from the server when the section opens, and again every `every` ms while the window is in front. */
 export function useLoad<T>(load: () => Promise<T>, every = 0) {
@@ -65,7 +65,7 @@ export function useRun() {
       await fn();
       if (done) notify(done);
     } catch (e) {
-      notify(`${failed}: ${(e as Error).message}`);
+      warn(`${failed}: ${(e as Error).message}`);
     } finally {
       busyRef.current = false;
       setBusy(false);
@@ -92,7 +92,7 @@ export async function uploadAvatar(file: File) {
     me.set(await call(routes.setAvatar, { body: file }));
     notify(t('Profile picture updated'));
   } catch (e) {
-    notify(t('Could not upload: {error}', { error: (e as Error).message }));
+    warn(t('Could not upload: {error}', { error: (e as Error).message }));
   }
 }
 

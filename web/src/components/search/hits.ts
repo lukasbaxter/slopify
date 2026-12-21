@@ -5,7 +5,7 @@ import { t } from '../../lib/i18n.ts';
 import { navigate, to } from '../../lib/router.ts';
 import { type HitKind, type RecentSearch, rememberSearch } from '../../state/search.ts';
 import { intents } from '../../state/session.ts';
-import { notify } from '../../state/ui.ts';
+import { warn } from '../../state/ui.ts';
 
 export type PlaylistSummary = Answer<typeof routes.playlists>[number];
 export type Hit =
@@ -14,7 +14,7 @@ export type Hit =
   | { kind: 'Song'; item: Track }
   | { kind: 'Playlist'; item: PlaylistSummary };
 
-export const told = (err: unknown) => notify(err instanceof Error ? err.message : String(err));
+export const told = (err: unknown) => warn(err instanceof Error ? err.message : String(err));
 
 export const kindLabel = (kind: HitKind): string => ({ Artist: t('Artist'), Album: t('Album'), Song: t('Song'), Playlist: t('Playlist') })[kind] ?? kind;
 

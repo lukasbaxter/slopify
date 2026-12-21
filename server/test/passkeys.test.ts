@@ -81,7 +81,7 @@ test('a passkey is added with the password, and then signs in with no password a
   const s = await setup();
   assert.deepEqual((await s.call('GET', '/auth/methods')).body, { password: true, passkeys: true, mail: false });
   assert.ok((await s.me('GET', '/capabilities')).body.features.includes('passkeys'));
-  assert.equal((await s.me('POST', '/auth/passkeys/register/options', { password: 'wrong' })).status, 401);
+  assert.equal((await s.me('POST', '/auth/passkeys/register/options', { password: 'wrong' })).status, 403);
 
   const options = (await s.me('POST', '/auth/passkeys/register/options', { password: 'first-password' })).body;
   assert.deepEqual([options.rp, options.user.name, options.attestation, options.excludeCredentials], [{ id: 'music.example.org', name: 'Slopify' }, 'admin', 'none', []]);

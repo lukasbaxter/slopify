@@ -10,7 +10,7 @@ import { navigate, to } from '../lib/router.ts';
 import { artistArt, catalog, home, loadHome, rankTopArtists, type ArtistRef, type HomeData } from '../state/home.ts';
 import { flat, yourLibrary } from '../state/library.ts';
 import { intents } from '../state/session.ts';
-import { isMobile, notify } from '../state/ui.ts';
+import { isMobile, warn } from '../state/ui.ts';
 
 // Shortcut tile labels: Spotify drops "(Radio Edit)", "(feat. …)", "- Remaster"
 // style suffixes on the small tiles. Only the label changes, never the item.
@@ -35,7 +35,7 @@ export const mixSub = (artists: string[] | null | undefined, fallback?: string):
 export const topSongsSub = (year: number): string =>
   year === new Date().getFullYear() ? t('Your most played songs of {year} so far', { year }) : t('The songs you played most in {year}', { year });
 
-const told = (err: unknown) => notify(err instanceof Error ? err.message : String(err));
+const told = (err: unknown) => warn(err instanceof Error ? err.message : String(err));
 type Source = Parameters<typeof intents.play>[0]['source'];
 const play = (source: Source) => void intents.play({ source }).catch(told);
 const tzOffset = () => new Date().getTimezoneOffset();

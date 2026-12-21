@@ -14,7 +14,7 @@ import { navigate, to, useLocation } from '../lib/router.ts';
 import { addToPlaylist } from '../state/actions.ts';
 import { deletePlaylist, flat, yourLibrary } from '../state/library.ts';
 import { intents, mediaTicket, onChange } from '../state/session.ts';
-import { isMobile, notify } from '../state/ui.ts';
+import { isMobile, notify, warn } from '../state/ui.ts';
 
 async function downloadZip(id: string, name: string) {
   try {
@@ -116,7 +116,7 @@ export function Playlist({ id }: { id: string }) {
       return { ...p, items };
     });
     call(routes.movePlaylistItem, { params: { id, itemId: item.id }, body: { to: toIndex } }).catch((e: unknown) => {
-      notify(t('Could not reorder: {error}', { error: said(e) }));
+      warn(t('Could not reorder: {error}', { error: said(e) }));
       void reload();
     });
   };

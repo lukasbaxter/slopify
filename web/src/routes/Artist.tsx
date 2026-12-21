@@ -11,12 +11,12 @@ import { t } from '../lib/i18n.ts';
 import { navigate, to } from '../lib/router.ts';
 import { home } from '../state/home.ts';
 import { intents } from '../state/session.ts';
-import { isMobile, notify } from '../state/ui.ts';
+import { isMobile, warn } from '../state/ui.ts';
 
 type ArtistAnswer = Answer<typeof routes.artist>;
 interface ArtistPage { artist: ArtistAnswer; tracks: Track[]; total: number }
 
-const told = (err: unknown) => notify(err instanceof Error ? err.message : String(err));
+const told = (err: unknown) => warn(err instanceof Error ? err.message : String(err));
 
 // Painted from the copy kept the last time it was open, then asked for again.
 const seen = new Map<string, ArtistPage>();

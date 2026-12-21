@@ -11,7 +11,7 @@ import { me } from './auth.ts';
 import { flat, yourLibrary } from './library.ts';
 import { liked, setLiked } from './likes.ts';
 import { intents, onChange } from './session.ts';
-import { notify } from './ui.ts';
+import { notify, warn } from './ui.ts';
 
 type Song = Pick<Track, 'id' | 'title'>;
 const said = (e: unknown) => (e instanceof Error ? e.message : String(e));
@@ -23,7 +23,7 @@ export async function toggleLike(track: Pick<Track, 'id'>) {
   try {
     await setLiked(track.id, on);
   } catch (e) {
-    notify(t('Not saved: {error}', { error: said(e).slice(0, 60) }));
+    warn(t('Not saved: {error}', { error: said(e).slice(0, 60) }));
     return;
   }
   notify(on ? t('Added to Liked Songs') : t('Removed from Liked Songs'));
@@ -36,7 +36,7 @@ const queue = (where: 'next' | 'end') => async (tracks: readonly Pick<Track, 'id
   try {
     await intents.queueAdd(tracks.map((x) => x.id), where);
   } catch (e) {
-    notify(t('Could not add: {error}', { error: said(e) }));
+    warn(t('Could not add: {error}', { error: said(e) }));
   }
 };
 /** Right after what is playing, behind anything already put there. */
@@ -91,7 +91,7 @@ export async function addToPlaylist(playlistId: string, tracks: readonly Song[])
     notify(addedToast(name, keep.length, ids.length - keep.length));
     return keep.length;
   } catch (e) {
-    notify(t('Could not add: {error}', { error: said(e) }));
+    warn(t('Could not add: {error}', { error: said(e) }));
     return 0;
   }
 }
@@ -105,7 +105,7 @@ export async function createPlaylistWith(tracks: readonly (Song & { album?: { ti
     notify(tracks.length ? t('Added to {name}', { name }) : t('Created {name}', { name }));
     return made.id;
   } catch (e) {
-    notify(t('Could not create playlist: {error}', { error: said(e) }));
+    warn(t('Could not create playlist: {error}', { error: said(e) }));
     return null;
   }
 }
@@ -117,7 +117,7 @@ export async function removeFromPlaylist(playlistId: string, itemId: string): Pr
     notify(t('Removed from playlist'));
     return true;
   } catch (e) {
-    notify(t('Could not remove: {error}', { error: said(e) }));
+    warn(t('Could not remove: {error}', { error: said(e) }));
     return false;
   }
 }
@@ -157,7 +157,7 @@ export async function hideTrack(track: Pick<Track, 'id'>, on = true) {
     notify(on ? t('Excluded from your taste profile') : t('Included in your taste profile'));
   } catch (e) {
     hidden.set(before);
-    notify(`Could not update: ${said(e)}`);
+    warn(`Could not update: ${said(e)}`);
   }
 }
 
@@ -177,6 +177,6 @@ export async function share({ path, title, by }: { path: string; title: string; 
     await navigator.clipboard.writeText(url);
     notify(t('Link copied'));
   } catch (e) {
-    if ((e as Error | null)?.name !== 'AbortError') notify(t('Could not copy the link')); // AbortError: the share sheet was dismissed
+    if ((e as Error | null)?.name !== 'AbortError') warn(t('Could not copy the link')); // AbortError: the share sheet was dismissed
   }
 }

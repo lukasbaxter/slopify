@@ -9,9 +9,9 @@ import { t } from '../lib/i18n.ts';
 import { navigate, to } from '../lib/router.ts';
 import { artistArt, catalog, home, loadCatalog, loadHome, rankTopArtists, type ArtistRef } from '../state/home.ts';
 import { intents } from '../state/session.ts';
-import { notify } from '../state/ui.ts';
+import { warn } from '../state/ui.ts';
 
-const told = (err: unknown) => notify(err instanceof Error ? err.message : String(err));
+const told = (err: unknown) => warn(err instanceof Error ? err.message : String(err));
 
 function Grid({ where, title, children }: { where: 'albums' | 'artists' | 'topArtists'; title: string; children: ReactNode }) {
   return (

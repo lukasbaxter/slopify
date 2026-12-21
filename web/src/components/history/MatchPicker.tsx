@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { type Answer, artUrl, call, routes } from '../../api/client.ts';
 import { N_, t } from '../../lib/i18n.ts';
 import { matchCollection, matchSong, type UnmatchedSong } from '../../state/history.ts';
-import { notify } from '../../state/ui.ts';
+import { notify, warn } from '../../state/ui.ts';
 import { fmtN } from './format.ts';
 
 type Kind = 'track' | 'album' | 'artist';
@@ -55,7 +55,7 @@ export function MatchPicker({ song, onDone }: { song: UnmatchedSong; onDone: () 
       }
       onDone();
     } catch (e) {
-      notify(t('Could not match: {error}', { error: e instanceof Error ? e.message : String(e) }));
+      warn(t('Could not match: {error}', { error: e instanceof Error ? e.message : String(e) }));
       setBusy(false);
     }
   };

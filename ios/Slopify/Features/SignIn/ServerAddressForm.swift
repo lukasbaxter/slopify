@@ -1,11 +1,8 @@
 import SwiftUI
 
-/// "Your Slopify server" (UI.md 2.12, mobile/App.js ServerForm): main + home address, probed
-/// before any password goes anywhere. Plus servers found on this network (API.md 4.6).
+/// "Your Slopify server": main + home address, probed before any password goes anywhere.
 struct ServerAddressForm: View {
     @Bindable var model: SignInModel
-    @State private var browser = ServerBrowser()
-    @State private var resolving: String?
     @FocusState private var focus: Field?
     @Environment(\.theme) private var theme
 
@@ -20,7 +17,6 @@ struct ServerAddressForm: View {
                     label(L("Server address"))
                     field($model.main, placeholder: "music.example.com", focus: .main)
                     hint(L("With or without https:// in front. Slopify works it out."))
-                    ForEach(browser.found) { f in found(f) }
                     label(L("Home network address"))
                     field($model.home, placeholder: L("Filled in for you after you sign in"), focus: .home)
                     hint(L("At home, Slopify streams straight over your Wi-Fi from this address, and switches by itself when you leave. Leave it empty to always use the server address."))
@@ -38,11 +34,7 @@ struct ServerAddressForm: View {
             .scrollDismissesKeyboard(.interactively)
             .scrollBounceBehavior(.basedOnSize)
         }
-        .onAppear {
-            browser.start()
-            if model.main.isEmpty { focus = .main }
-        }
-        .onDisappear { browser.stop() }
+        .onAppear { if model.main.isEmpty { focus = .main } }
     }
 
     private func label(_ s: String) -> some View {
@@ -68,28 +60,6 @@ struct ServerAddressForm: View {
             .background(theme.field, in: RoundedRectangle(cornerRadius: Radius.row))
             .overlay(RoundedRectangle(cornerRadius: Radius.row).strokeBorder(Theme.Fixed.fieldBorder, lineWidth: 1))
             .padding(.bottom, 20)
-    }
-
-    /// Same look as the shell's "Away from home ... Use it" suggestion.
-    private func found(_ f: ServerBrowser.Found) -> some View {
-        Button {
-            guard resolving == nil else { return }
-            resolving = f.id
-            Task {
-                if let url = await ServerBrowser.resolve(f.endpoint) { model.use(url) }
-                resolving = nil
-            }
-        } label: {
-            (Text(L("{name} is on this network. ", ["name": f.name])).foregroundStyle(theme.fgDim)
-             + Text(L("Use it")).bold().foregroundStyle(theme.green))
-                .font(.system(size: 13)).lineSpacing(5)
-                .multilineTextAlignment(.leading)
-                .fixedSize(horizontal: false, vertical: true)
-                .opacity(resolving == f.id ? 0.6 : 1)
-        }
-        .buttonStyle(.pressFade)
-        .disabled(model.probing)
-        .padding(.top, -8).padding(.bottom, 20)
     }
 
     private var buttons: some View {

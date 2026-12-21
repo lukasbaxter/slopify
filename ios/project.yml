@@ -30,7 +30,6 @@ targets:
         excludes:
           - "Features/Account/Old/**"
           - "Features/Library/Old/**"
-          - "Features/SignIn/Old/**"
       - path: Shared
       - path: Generated
     resources: []
@@ -72,7 +71,6 @@ targets:
         excludes:
           - "Account/**"
           - "Library/**"
-          - "SignIn/**"
     dependencies: [{ target: Slopify }]
     settings:
       base:

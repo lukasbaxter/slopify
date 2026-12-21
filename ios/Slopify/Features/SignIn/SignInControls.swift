@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// `.login input` on the phone (app.css:1400): `--page` fill, 1 pt #727272 border (white focused),
+/// `.login input` on the phone: `--page` fill, 1 pt #727272 border (white focused),
 /// radius 4, padding 14, 16 pt.
 struct LoginFieldStyle: TextFieldStyle {
     var focused: Bool
@@ -50,6 +50,33 @@ struct LoginButton: View {
     }
 }
 
+/// `.login-hint`: 12 pt `--fg-dim` under a field or above the button.
+struct LoginHint: View {
+    let text: String
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Text(text).font(.system(size: 12)).foregroundStyle(theme.fgDim)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A quiet text button under the main one (Server address, Back, another way in).
+struct LoginLink: View {
+    let title: String
+    var enabled = true
+    var action: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button(title, action: action)
+            .font(.system(size: 14, weight: .semibold)).foregroundStyle(theme.fgDim)
+            .buttonStyle(.pressFade)
+            .frame(maxWidth: .infinity)
+            .disabled(!enabled)
+    }
+}
+
 /// `.login h1` + `.login-sub` on the phone: 28/800 -0.5 centred, then 15 `--fg-sub`, margin-bottom 16.
 struct LoginHeading: View {
     let title: String
@@ -80,5 +107,20 @@ struct LoginPage<Content: View>: View {
         }
         .scrollDismissesKeyboard(.interactively)
         .scrollBounceBehavior(.basedOnSize)
+    }
+}
+
+extension View {
+    /// Gives a page's first field the keyboard when the page arrives. `afterKeyboard`: the page
+    /// it replaces had the keyboard up. That keyboard leaves with its field, and a field focused
+    /// in the same moment is left looking focused with no keyboard, which a tap on it does not
+    /// bring back either; so such a page takes the keyboard once the old one has gone.
+    func focusOnArrival(afterKeyboard: Bool, _ focus: @escaping () -> Void) -> some View {
+        onAppear { if !afterKeyboard { focus() } }
+            .task {
+                guard afterKeyboard else { return }
+                try? await Task.sleep(for: .milliseconds(400))
+                if !Task.isCancelled { focus() }
+            }
     }
 }

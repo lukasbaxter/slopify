@@ -296,7 +296,7 @@
  "Downloaded, but not found in your library": "Downloadet, men ikke fundet i dit bibliotek",
  "Downloading": "Downloader",
  "Downloading {have} of {total}": "Downloader {have} af {total}",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "Downloader {n} sange. Hold Slopify åben, indtil det er færdigt.",
+ "Downloading {n} songs": "Downloader {n} sange",
  "Downloading {name}": "Downloader {name}",
  "Downloading {version}": "Downloader {version}",
  "Downloading the rest": "Downloader resten",

@@ -296,7 +296,7 @@
  "Downloaded, but not found in your library": "Gedownload, maar niet gevonden in je bibliotheek",
  "Downloading": "Bezig met downloaden",
  "Downloading {have} of {total}": "{have} van {total} wordt gedownload",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "{n} nummers worden gedownload. Laat Slopify open tot het klaar is.",
+ "Downloading {n} songs": "{n} nummers worden gedownload",
  "Downloading {name}": "{name} wordt gedownload",
  "Downloading {version}": "{version} wordt gedownload",
  "Downloading the rest": "De rest wordt gedownload",

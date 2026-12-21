@@ -19,6 +19,7 @@ struct RouteDestination: View {
         case .downloads: DownloadsView()
         case .settings: SettingsView()
         case .scrobbling: ScrobblingView()
+        case let .settingsPage(page): AccountSettingsPageView(page: page)
         }
     }
 }

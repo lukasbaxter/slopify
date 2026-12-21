@@ -296,7 +296,7 @@
  "Downloaded, but not found in your library": "Nedladdat, men hittades inte i ditt bibliotek",
  "Downloading": "Laddar ned",
  "Downloading {have} of {total}": "Laddar ned {have} av {total}",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "Laddar ned {n} låtar. Låt Slopify vara öppet tills det är klart.",
+ "Downloading {n} songs": "Laddar ned {n} låtar",
  "Downloading {name}": "Laddar ned {name}",
  "Downloading {version}": "Laddar ned {version}",
  "Downloading the rest": "Laddar ned resten",

@@ -24,11 +24,6 @@ targets:
     platform: iOS
     sources:
       - path: Slopify
-        # The feature folders are not ported to the new server yet. Each has a placeholder
-        # file with the types the shell uses; its old files wait in Old/. A line comes off
-        # this list when that folder compiles against the new core.
-        excludes:
-          - "Features/Account/Old/**"
       - path: Shared
       - path: Generated
     resources: []
@@ -66,9 +61,6 @@ targets:
     platform: iOS
     sources:
       - path: SlopifyTests
-        # Tests of folders that are still excluded from the app target.
-        excludes:
-          - "Account/**"
     dependencies: [{ target: Slopify }]
     settings:
       base:

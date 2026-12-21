@@ -5,30 +5,11 @@ final class AccountHistoryTests: XCTestCase {
     private let utc: Calendar = { var c = Calendar(identifier: .gregorian); c.timeZone = TimeZone(identifier: "UTC")!; return c }()
     private let en = Locale(identifier: "en_US")
 
-    // Shape from docs/API.md §15.2 / server social.ts (all-time: prev null).
-    func testDecodesStats() throws {
-        let json = #"""
-        {"connected":true,"total":15234,"sources":{},"streams":120,"minutes":410,"daysStreamed":6,"uniqueTracks":88,"uniqueArtists":40,"uniqueAlbums":52,
-         "topTracks":[{"id":"t","name":"Song","artist":"A","artistId":null,"albumId":"al","count":3,"seconds":383.5}],
-         "topArtists":[{"artistId":"a","name":"A","count":3,"seconds":900}],
-         "topAlbums":[{"albumId":"al","name":"Al","artist":"A","count":2,"seconds":10}],
-         "topGenres":[{"id":"Rock","name":"Rock"}],"prev":null,
-         "byHour":[0,0,0,0,0,0,0,0,0,0,0,0,1,0,0,0,0,0,0,0,0,0,0,2],"byHourSeconds":[0,0,0,0,0,0,0,0,0,0,0,0,200,0,0,0,0,0,0,0,0,0,0,400],
-         "perDay":[{"day":"2026-11-01","count":12,"minutes":40}]}
-        """#
-        let s = try JSONDecoder().decode(HistoryStats.self, from: Data(json.utf8))
-        XCTAssertTrue(s.connected)
-        XCTAssertEqual(s.total, 15234)
-        XCTAssertEqual(s.numbers.minutes, 410)
-        XCTAssertNil(s.prev)
-        XCTAssertEqual(s.topTracks.first?.seconds, 383.5)
-        XCTAssertNil(s.topTracks.first?.artistId)
-        XCTAssertEqual(s.perDay.first?.count, 12)
-        XCTAssertEqual(s.byHourSeconds?[23], 400)
-        let spotify = try JSONDecoder().decode(HistoryStats.self, from: Data(#"{"connected":false,"sources":{"spotify":7}}"#.utf8))
-        XCTAssertEqual(spotify.spotify, 7)
-        XCTAssertEqual(spotify.byHour.count, 24)
-        XCTAssertTrue(spotify.topTracks.isEmpty)
+    private func stats(streams: Int = 0, minutes: Int = 0, days: Int = 0, previous: ListeningStats.Previous? = nil,
+                       perDay: [ListeningStats.PerDayItem] = []) -> ListeningStats {
+        ListeningStats(streams: streams, minutes: minutes, daysStreamed: days, uniqueTracks: 0, uniqueArtists: 0, uniqueAlbums: 0, total: streams,
+                       previous: previous, topTracks: [], topArtists: [], topAlbums: [], topGenres: [], perDay: perDay,
+                       byHour: Array(repeating: 0, count: 24), byHourSeconds: Array(repeating: 0, count: 24))
     }
 
     func testDelta() {
@@ -41,21 +22,22 @@ final class AccountHistoryTests: XCTestCase {
     }
 
     func testCardsAndAverages() {
-        let s = HistoryStats(connected: true, numbers: .init(streams: 10, minutes: 150, daysStreamed: 2),
-                                    prev: .init(streams: 5, minutes: 30),
-                                    perDay: [.init(day: "2026-11-01", count: 6, minutes: 100), .init(day: "2026-11-02", count: 0, minutes: 0),
-                                             .init(day: "2026-11-03", count: 4, minutes: 50)])
+        let s = stats(streams: 10, minutes: 150, days: 2,
+                      previous: .init(streams: 5, minutes: 30, daysStreamed: 1, uniqueTracks: 0, uniqueArtists: 0, uniqueAlbums: 0),
+                      perDay: [.init(day: "2026-11-01", count: 6, minutes: 100), .init(day: "2026-11-02", count: 0, minutes: 0),
+                               .init(day: "2026-11-03", count: 4, minutes: 50)])
         let cards = AccountHistoryLogic.cards(s)
         XCTAssertEqual(cards.map(\.label), ["streams", "minutes streamed", "hours streamed", "days streamed", "different tracks", "different artists", "different albums"])
         XCTAssertEqual(cards[2].value, 3)   // round(150 / 60)
-        XCTAssertEqual(cards[2].before, 1)  // round(30 / 60) = round(.5) = 1, as Math.round
+        XCTAssertEqual(cards[2].before, 1)  // round(30 / 60): half rounds up
+        XCTAssertEqual(cards[3].before, 1)
+        XCTAssertNil(AccountHistoryLogic.cards(stats(streams: 3)).first?.before, "lifetime has no window before it")
         let avg = AccountHistoryLogic.averages(s)
         XCTAssertEqual(avg.streams, 5)
         XCTAssertEqual(avg.minutes, 75)
     }
 
-    func testTicksMatchJS() {
-        // Values computed with History.jsx ticksFor.
+    func testTicks() {
         XCTAssertEqual(AccountHistoryLogic.ticks(max: 0), [0, 1])
         XCTAssertEqual(AccountHistoryLogic.ticks(max: 1), [0, 0.5, 1])
         XCTAssertEqual(AccountHistoryLogic.ticks(max: 7), [0, 2.5, 5, 7.5])
@@ -75,7 +57,7 @@ final class AccountHistoryTests: XCTestCase {
     }
 
     func testBucketsByDayWeekMonth() {
-        func days(_ n: Int) -> [HistoryStats.Day] {
+        func days(_ n: Int) -> [ListeningStats.PerDayItem] {
             (0..<n).map { i in
                 let d = utc.date(byAdding: .day, value: i, to: utc.date(from: DateComponents(year: 2026, month: 1, day: 5))!)! // a Monday
                 let c = utc.dateComponents([.year, .month, .day], from: d)
@@ -114,7 +96,9 @@ final class AccountHistoryTests: XCTestCase {
         XCTAssertEqual(AccountHistoryLogic.number(15234, locale: en), "15,234")
         XCTAssertEqual(AccountHistoryLogic.streams(1, locale: en), "1 stream")
         XCTAssertEqual(AccountHistoryLogic.streams(1200, locale: en), "1,200 streams")
-        XCTAssertEqual(AccountHistoryLogic.minutes(seconds: 119, locale: en), "1 minutes")
+        XCTAssertEqual(AccountHistoryLogic.minutes(seconds: 119, locale: en), "1 minute")
+        XCTAssertEqual(AccountHistoryLogic.minutes(seconds: 59, locale: en), "0 minutes")
+        XCTAssertEqual(AccountHistoryLogic.minutes(seconds: 72_000, locale: en), "1,200 minutes")
         XCTAssertEqual(AccountHistoryLogic.hm(3900), "1h 5m")
         XCTAssertEqual(AccountHistoryLogic.hm(1500), "25m")
         XCTAssertEqual(AccountHistoryLogic.hourLabel(23), "23:00 - 00:00")
@@ -122,6 +106,7 @@ final class AccountHistoryTests: XCTestCase {
         XCTAssertEqual(AccountHistoryLogic.clockFractions([0, 0]), [0, 0])
         XCTAssertEqual(AccountHistoryLogic.Range.year.label(now: utc.date(from: DateComponents(year: 2026, month: 3))!, calendar: utc), "2026")
         XCTAssertEqual(AccountHistoryLogic.Range.allCases.map(\.rawValue), ["today", "week", "4w", "6m", "year", "all"])
+        XCTAssertEqual(AccountHistoryLogic.Range.allCases.map(\.query), [.today, .week, ._4w, ._6m, .year, .all])
         XCTAssertEqual(AccountHistoryLogic.description("Your top tracks {range}", bare: "Your top tracks", range: .fourWeeks), "Your top tracks from the past 4 weeks")
         XCTAssertEqual(AccountHistoryLogic.description("Your top tracks {range}", bare: "Your top tracks", range: .all), "Your top tracks")
     }
@@ -132,5 +117,19 @@ final class AccountHistoryTests: XCTestCase {
         let g = AccountHistoryLogic.groupByDay(ts, at: { Date(timeIntervalSince1970: $0) }, locale: en, calendar: utc)
         XCTAssertEqual(g.map(\.day), ["November 9, 2026", "November 8, 2026"])
         XCTAssertEqual(g.map(\.rows.count), [2, 1])
+    }
+
+    func testRecentSubtitleAndArtistLinks() {
+        XCTAssertEqual(AccountHistoryLogic.recentSubtitle(.preview("Airbag", artist: "Radiohead")), "Radiohead • OK Computer")
+        let link = try? XCTUnwrap(AccountHistoryLogic.artistLink("a b/c?d"))
+        XCTAssertEqual(link.flatMap(AccountHistoryLogic.artistId), "a b/c?d")
+        XCTAssertNil(AccountHistoryLogic.artistId(URL(string: "https://example.com/?id=x")!))
+    }
+
+    func testTimeZoneOffsetIsMinutesBehindUTC() {
+        let winter = Date(timeIntervalSince1970: 1_797_800_000)
+        XCTAssertEqual(AccountProfileLogic.tzOffset(TimeZone(identifier: "America/Denver")!, at: winter), 420)
+        XCTAssertEqual(AccountProfileLogic.tzOffset(TimeZone(identifier: "Europe/Berlin")!, at: winter), -60)
+        XCTAssertEqual(AccountProfileLogic.tzOffset(TimeZone(identifier: "UTC")!, at: winter), 0)
     }
 }

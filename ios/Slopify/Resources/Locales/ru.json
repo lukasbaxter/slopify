@@ -296,7 +296,7 @@
  "Downloaded, but not found in your library": "Скачано, но не найдено в медиатеке",
  "Downloading": "Скачивается",
  "Downloading {have} of {total}": "Скачивается {have} из {total}",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "Скачивается треков: {n}. Не закрывайте Slopify до завершения.",
+ "Downloading {n} songs": "Скачивается треков: {n}",
  "Downloading {name}": "Скачивается {name}",
  "Downloading {version}": "Скачивается {version}",
  "Downloading the rest": "Скачиваем остальное",

@@ -296,7 +296,7 @@
  "Downloaded, but not found in your library": "다운로드했지만 라이브러리에서 찾을 수 없음",
  "Downloading": "다운로드 중",
  "Downloading {have} of {total}": "{total}개 중 {have}개 다운로드 중",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "곡 {n}개를 다운로드하는 중입니다. 완료될 때까지 Slopify를 열어 두세요.",
+ "Downloading {n} songs": "곡 {n}개를 다운로드하는 중입니다",
  "Downloading {name}": "{name} 다운로드 중",
  "Downloading {version}": "{version} 다운로드 중",
  "Downloading the rest": "나머지 다운로드 중",

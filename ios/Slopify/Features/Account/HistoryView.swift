@@ -1,16 +1,16 @@
 import SwiftUI
 
-/// Listening history / stats (UI.md 7.5; web components/History.jsx, phone layout).
+/// Listening history (UI.md 7.5): the server's own count of the account's plays, per range.
 struct HistoryView: View {
     @Environment(Account.self) private var account
     @Environment(Navigator.self) private var nav
     @Environment(\.theme) private var theme
 
-    enum StatsState: Equatable { case loading, loaded(HistoryStats), failed(String) }
+    enum StatsState: Equatable { case loading, loaded(ListeningStats), failed(String) }
 
     @State private var range: AccountHistoryLogic.Range = HistoryView.storedRange()
     @State private var stats: [AccountHistoryLogic.Range: StatsState] = [:]
-    @State private var recent: [HistoryPage.Entry]?
+    @State private var recent: [ListHistoryResponseItem]?
     @State private var showAll = false
     @State private var loadingMore = false
     @State private var done = false
@@ -19,14 +19,14 @@ struct HistoryView: View {
     private var name: String { account.user?.name.isEmpty == false ? account.user!.name : L("You") }
 
     var body: some View {
-        // No `.hero` on this page: the bar is `color-mix(--hero 55%, --page)` with the default
-        // --hero on dark themes, plain `--page` on light ones (app.css:61).
+        // No hero colour of its own: the bar is `color-mix(--hero 55%, --page)` with the default
+        // --hero on dark themes, plain `--page` on light ones.
         DetailScaffold(title: L("Listening history"), heroColor: theme.isLight ? theme.rgb.page : Theme.Fixed.defaultHero) {
             hero
             VStack(alignment: .leading, spacing: 0) {
                 rangeChips
                 statsBlock.padding(.horizontal, Spacing.gutter)
-                if case .loaded(let s)? = stats[range], s.connected { sections(s) }
+                if case .loaded(let s)? = stats[range] { sections(s) }
             }
         }
         .background(theme.page.ignoresSafeArea())
@@ -37,21 +37,17 @@ struct HistoryView: View {
     // MARK: hero (7.5.2)
 
     private var hero: some View {
-        let st: HistoryStats? = { if case .loaded(let s)? = stats[range] { return s } else { return nil } }()
+        let st: ListeningStats? = { if case .loaded(let s)? = stats[range] { return s } else { return nil } }()
         return VStack(spacing: 16) {
-            AccountAvatar(userId: account.user?.id, name: name, size: 128, background: theme.chip,
+            AccountAvatar(art: account.user?.avatar, name: name, size: 128, background: theme.chip,
                           initialSize: 56, initialWeight: .heavy, initialColor: theme.fg)
             VStack(spacing: 0) {
                 Text(name).font(.system(size: 24, weight: .heavy)).foregroundStyle(theme.fg)
                     .multilineTextAlignment(.center).accessibilityAddTraits(.isHeader)
                 Text("@" + (account.user?.name ?? "").lowercased()).font(.system(size: 16)).foregroundStyle(theme.fgSub)
-                if let st, st.connected {
+                if let st {
                     HStack(spacing: 0) {
                         Text(L("{n} streams", ["n": AccountHistoryLogic.number(st.total, locale: locale)]))
-                        if st.spotify > 0 {
-                            dot
-                            Text(L("{n} from Spotify", ["n": AccountHistoryLogic.number(st.spotify, locale: locale)]))
-                        }
                         dot
                         Button(L("Edit profile")) { nav.push(.settings) }
                             .font(.system(size: 14, weight: .bold)).foregroundStyle(theme.green)
@@ -119,26 +115,6 @@ struct HistoryView: View {
             .accessibilityHidden(true)
         case .failed(let e):
             Text(L("Could not load history: {error}", ["error": e])).font(.system(size: 14)).foregroundStyle(theme.fgFaint)
-        case .loaded(let s) where !s.connected:
-            ZStack {
-                grid {
-                    ForEach(["minutes streamed", "hours streamed", "streams"], id: \.self) { l in
-                        statCard(value: "?", label: L(l), delta: nil)
-                    }
-                }
-                .blur(radius: 4)
-                .accessibilityHidden(true)
-                VStack(spacing: 0) {
-                    Text(L("Connect ListenBrainz under Settings › Scrobbling to see your streaming history"))
-                        .font(.system(size: 14, weight: .medium)).foregroundStyle(theme.fgFaint).multilineTextAlignment(.center)
-                    Button { nav.push(.settings) } label: {
-                        Text(L("Open settings")).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.onFg)
-                            .padding(.horizontal, 16).frame(minHeight: 32).background(theme.fg, in: Capsule())
-                    }
-                    .buttonStyle(.pressFade)
-                    .padding(.top, 8)
-                }
-            }
         case .loaded(let s):
             grid {
                 ForEach(AccountHistoryLogic.cards(s), id: \.label) { c in
@@ -168,12 +144,12 @@ struct HistoryView: View {
     // MARK: sections (7.5.5)
 
     @ViewBuilder
-    private func sections(_ s: HistoryStats) -> some View {
+    private func sections(_ s: ListeningStats) -> some View {
         AccountHistorySectionHead(title: L("Top genres"), description: AccountHistoryLogic.description("Your top genres {range}", bare: "Your top genres", range: range))
         if s.topGenres.isEmpty { AccountHistoryEmpty() } else {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
-                    ForEach(s.topGenres, id: \.id) { g in
+                    ForEach(s.topGenres, id: \.name) { g in
                         Text(g.name.lowercased()).font(.system(size: 14, weight: .medium)).foregroundStyle(theme.fg)
                             .padding(.vertical, 8).padding(.horizontal, 16)
                             .background(theme.card, in: Capsule())
@@ -185,19 +161,19 @@ struct HistoryView: View {
 
         AccountHistorySectionHead(title: L("Top tracks"), description: AccountHistoryLogic.description("Your top tracks {range}", bare: "Your top tracks", range: range))
         carousel(s.topTracks, height: 276) { i, t in
-            AccountHistoryTrackCard(index: i, track: t, locale: locale,
-                             onOpen: { if let a = t.albumId { nav.push(.album(id: a)) } },
-                             onArtist: { if let a = t.artistId { nav.push(.artist(id: a)) } })
+            AccountHistoryTrackCard(index: i, top: t, locale: locale,
+                             onOpen: { nav.push(.album(id: t.track.album.id)) },
+                             onArtist: { nav.push(.artist(id: $0)) })
         }
 
         AccountHistorySectionHead(title: L("Top artists"), description: AccountHistoryLogic.description("Your top artists {range}", bare: "Your top artists", range: range))
         carousel(s.topArtists, height: 262) { i, a in
-            AccountHistoryArtistCard(index: i, artist: a, locale: locale) { if let id = a.artistId { nav.push(.artist(id: id)) } }
+            AccountHistoryArtistCard(index: i, top: a, locale: locale) { nav.push(.artist(id: a.artist.id)) }
         }
 
         AccountHistorySectionHead(title: L("Top albums"), description: AccountHistoryLogic.description("Your top albums {range}", bare: "Your top albums", range: range))
         carousel(s.topAlbums, height: 255) { i, a in
-            AccountHistoryAlbumCard(index: i, album: a, locale: locale) { if let id = a.albumId { nav.push(.album(id: id)) } }
+            AccountHistoryAlbumCard(index: i, top: a, locale: locale) { nav.push(.album(id: a.album.id)) }
         }
 
         AccountHistorySectionHead(title: L("Streams and minutes streamed per day"),
@@ -207,11 +183,9 @@ struct HistoryView: View {
         AccountHistorySectionHead(title: L("Listening clocks"),
                            description: AccountHistoryLogic.description("Your listening habits throughout the day {range}", bare: "Your listening habits throughout the day", range: range))
         VStack(spacing: 8) {
-            AccountHistoryClock(values: s.byHour) { AccountHistoryLogic.streams(Int($0), locale: locale) }
+            AccountHistoryClock(values: s.byHour.map(Double.init)) { AccountHistoryLogic.streams(Int($0), locale: locale) }
             Text(L("streams")).font(.system(size: 14, weight: .medium)).foregroundStyle(theme.fgSub)
-            AccountHistoryClock(values: s.byHourSeconds ?? s.byHour) { v in
-                s.byHourSeconds != nil ? AccountHistoryLogic.hm(v) : AccountHistoryLogic.streams(Int(v), locale: locale)
-            }
+            AccountHistoryClock(values: s.byHourSeconds.map(Double.init)) { AccountHistoryLogic.hm($0) }
             Text(L("minutes streamed")).font(.system(size: 14, weight: .medium)).foregroundStyle(theme.fgSub)
         }
         .padding(.horizontal, Spacing.gutter)
@@ -235,7 +209,7 @@ struct HistoryView: View {
         }
     }
 
-    private func perDay(_ s: HistoryStats) -> some View {
+    private func perDay(_ s: ListeningStats) -> some View {
         let pts = AccountHistoryLogic.buckets(s.perDay, locale: locale)
         let avg = AccountHistoryLogic.averages(s)
         return VStack(spacing: 16) {
@@ -276,8 +250,10 @@ struct HistoryView: View {
                 LazyVStack(alignment: .leading, spacing: 0) {
                     ForEach(groups.indices, id: \.self) { g in
                         Text(groups[g].day).font(.system(size: 14, weight: .medium)).foregroundStyle(theme.fgSub).padding(.vertical, 8)
-                        ForEach(Array(groups[g].rows.enumerated()), id: \.offset) { _, e in
-                            AccountHistoryRecentRow(entry: e) { nav.push(.album(id: e.track.albumId)) }
+                        // Ids differ across the days: the rows share one lazy stack.
+                        ForEach(Array(groups[g].rows.enumerated()), id: \.offset) { i, e in
+                            AccountHistoryRecentRow(entry: e) { nav.push(.album(id: e.track.album.id)) }
+                                .id("\(g)-\(i)")
                         }
                     }
                     if !showAll && recent.count > 8 {
@@ -321,26 +297,26 @@ struct HistoryView: View {
         if let cur = stats[r], cur != .loading { return }
         stats[r] = .loading
         do {
-            let s = try await account.api.historyStats(range: r.rawValue)
-            stats[r] = .loaded(s)
+            stats[r] = .loaded(try await account.api.call(Routes.historyStats, query: .init(range: r.query, tzOffset: AccountProfileLogic.tzOffset())))
         } catch is CancellationError {
             stats[r] = nil
         } catch {
-            stats[r] = .failed(error.localizedDescription)
+            // Left for another range while this one was on its way: ask again when it is back.
+            if Task.isCancelled { stats[r] = nil } else { stats[r] = .failed(error.localizedDescription) }
         }
     }
 
     private func loadRecent() async {
         guard recent == nil else { return }
-        recent = (try? await account.api.history(limit: 100))?.items ?? []
+        recent = (try? await account.api.call(Routes.history, query: .init(before: nil, limit: nil))) ?? []
     }
 
     private func loadMore() async {
         guard let last = recent?.last, !loadingMore, !done else { return }
         loadingMore = true
         defer { loadingMore = false }
-        guard let page = try? await account.api.history(limit: 100, before: last.at) else { return }
-        if page.items.isEmpty { done = true } else { recent?.append(contentsOf: page.items) }
+        guard let page = try? await account.api.call(Routes.history, query: .init(before: Int(last.at), limit: nil)) else { return }
+        if page.isEmpty { done = true } else { recent?.append(contentsOf: page) }
     }
 }
 

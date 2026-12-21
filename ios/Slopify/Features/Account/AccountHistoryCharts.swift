@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// "Daily" / "Cumulative" line chart (History.jsx `LineChart`, UI.md 7.5.5 #5). Drawn in real
-/// points with 11 pt labels (DECISIONS: readable labels); touch and drag scrubs (DECISIONS fix).
+/// "Daily" / "Cumulative" line chart (UI.md 7.5.5 #5). Drawn in real points with 11 pt labels
+/// (owner: readable labels); touch and drag scrubs.
 struct AccountHistoryLineChart: View {
     let title: String
     let points: [AccountHistoryLogic.Point]
@@ -132,9 +132,9 @@ struct AccountHistoryLineChart: View {
     }
 }
 
-/// Listening clock (History.jsx `Clock`): 24 equal wedges from 12 o'clock clockwise, radius by
-/// value, spokes, hour labels 0/6/12/18. Drawn in a 320 box scaled to the width (max 360).
-/// Tapping a wedge shows its hour and value (the web's native SVG tooltip).
+/// Listening clock: 24 equal wedges from 12 o'clock clockwise, radius by value, spokes, hour
+/// labels 0/6/12/18. Drawn in a 320 box scaled to the width (max 360). Tapping a wedge shows
+/// its hour and value.
 struct AccountHistoryClock: View {
     let values: [Double]
     let format: (Double) -> String

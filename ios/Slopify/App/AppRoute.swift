@@ -24,6 +24,9 @@ enum AppRoute: Hashable {
     case downloads
     case settings
     case scrobbling
+    /// A page behind a Settings row, and Quick Connect (also a row of the account drawer).
+    case settingsPage(SettingsPage)
 
     enum SeeAll: String, Hashable { case albums, artists, topArtists }
+    enum SettingsPage: String, Hashable { case account, security, shares, server, logs, quickConnect }
 }

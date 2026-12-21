@@ -1,9 +1,9 @@
 import SwiftUI
 
-/// Settings and its Scrobbling sub-page: an always-opaque `--bg-base` bar with the title always on
-/// (mobile-library.css:214-217), over a `--bg-base` page. `DetailScaffold` paints `--page` behind
-/// its scroll view, which differs from `--bg-base` on Midnight/Ember/Orchid, hence this one.
-/// `chevron`: 18 pt (top bar) or 22 pt in a 48 hit box (`.settings-nav`).
+/// Settings and its sub-pages: an always-opaque `--bg-base` bar with the title always on, over
+/// a `--bg-base` page. `DetailScaffold` paints `--page` behind its scroll view, which differs
+/// from `--bg-base` on Midnight/Ember/Orchid, hence this one.
+/// `chevron`: 18 pt (the Settings list) or 22 pt in a 48 hit box (a sub-page).
 struct AccountSettingsScaffold<Content: View>: View {
     var title: String
     var chevron: CGFloat = 18
@@ -54,7 +54,7 @@ struct AccountSettingsScaffold<Content: View>: View {
     }
 }
 
-/// `h2` on the phone Settings page: 16/700, 24 above, 4 below.
+/// A section heading of the Settings page: 16/700, 24 above, 4 below.
 struct AccountSettingsHeading: View {
     let title: String
     @Environment(\.theme) private var theme
@@ -66,13 +66,15 @@ struct AccountSettingsHeading: View {
     }
 }
 
-/// `.setrow`: full-width button, min height 56, padding 8/0, gap 12; title 16/400, subtitle 13
-/// `--fg-sub` one line; optional 16 pt chevron; disabled at 40 %. No press style (as the web).
+/// A settings row: full-width button, min height 56, padding 8/0, gap 12; title 16/400,
+/// subtitle 13 `--fg-sub` one line; optional 16 pt chevron; disabled at 40 %. No press style.
+/// `mono`: the subtitle is a value to read (a colour's hex), in `--fg` monospace.
 struct AccountSettingsRow<Leading: View>: View {
     var title: String
     var subtitle: String?
     var chevron = true
     var bold = false
+    var mono = false
     var verticalPadding: (top: CGFloat, bottom: CGFloat) = (8, 8)
     var action: () -> Void
     @ViewBuilder var leading: () -> Leading
@@ -88,7 +90,8 @@ struct AccountSettingsRow<Leading: View>: View {
                     Text(title).font(.system(size: 16, weight: bold ? .bold : .regular)).foregroundStyle(theme.fg)
                         .multilineTextAlignment(.leading)
                     if let subtitle, !subtitle.isEmpty {
-                        Text(subtitle).font(.system(size: 13)).foregroundStyle(theme.fgSub).lineLimit(1)
+                        Text(subtitle).font(.system(size: 13, design: mono ? .monospaced : .default))
+                            .foregroundStyle(mono ? theme.fg : theme.fgSub).lineLimit(1)
                     }
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -110,7 +113,7 @@ extension AccountSettingsRow where Leading == EmptyView {
     }
 }
 
-/// `.settings-caption`: 13 pt `--fg-sub`, line-height 1.45, margin 4 top / 16 bottom.
+/// A caption: 13 pt `--fg-sub`, line-height 1.45, margin 4 top / 16 bottom.
 struct AccountSettingsCaption: View {
     let text: String
     @Environment(\.theme) private var theme
@@ -131,13 +134,12 @@ struct AccountSettingsOption: Identifiable {
     var action: () -> Void
 }
 
-/// A settings option sheet (`settingsMenu`, UI.md 7.2.4): header with a 16 pt glyph in a 56 box,
-/// title and subtitle, then rows. Tapping a row closes the sheet, then saves.
+/// A settings option sheet: header with a 16 pt glyph in a 56 box and the title, then rows.
+/// Tapping a row closes the sheet, then saves.
 struct AccountSettingsSheet: Identifiable {
     let id = UUID()
     var icon: Icon
     var title: String
-    var subtitle: String
     var options: [AccountSettingsOption]
 }
 
@@ -151,10 +153,7 @@ struct AccountSettingsSheetView: View {
             VStack(alignment: .leading, spacing: 0) {
                 HStack(spacing: 12) {
                     IconView(sheet.icon, size: 16).foregroundStyle(theme.fg).frame(width: 56, height: 56)
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(sheet.title).textStyle(.barTitle).foregroundStyle(theme.fg).lineLimit(1)
-                        Text(sheet.subtitle).font(.system(size: 13)).foregroundStyle(theme.fgSub).lineLimit(1)
-                    }
+                    Text(sheet.title).textStyle(.barTitle).foregroundStyle(theme.fg).lineLimit(1)
                     Spacer(minLength: 0)
                 }
                 .padding(.top, 14).padding(.horizontal, 12).padding(.bottom, 12)
@@ -179,6 +178,7 @@ struct AccountSettingsSheetView: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(AccountSettingsOptionStyle())
+                    .accessibilityLabel(o.label)
                     .accessibilityAddTraits(o.isChecked ? .isSelected : [])
                 }
             }
@@ -203,4 +203,116 @@ extension View {
             SheetHost(dismiss: dismiss) { AccountSettingsSheetView(sheet: s) }
         }
     }
+}
+
+// MARK: - Forms on the sub-pages (the Scrobbling page's field, button and link)
+
+/// A labelled input: 13/700 label, then a 48 pt `--chip` box, radius 4, a `--fg-dim` border
+/// while focused.
+struct AccountField<Input: View>: View {
+    var label: String
+    var focused: Bool
+    @ViewBuilder var input: () -> Input
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(label).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.fg)
+            input()
+                .font(.system(size: 16))
+                .foregroundStyle(theme.fg)
+                .padding(.horizontal, 12)
+                .frame(height: 48)
+                .background(theme.chip, in: RoundedRectangle(cornerRadius: 4))
+                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(focused ? theme.fgDim : .clear, lineWidth: 1))
+        }
+        .padding(.bottom, 16)
+    }
+}
+
+/// The page's main button: an `--accent` pill, 16/700, 48 high, centred; 30 % while disabled.
+struct AccountSaveButton: View {
+    var title: String
+    var enabled = true
+    var action: () -> Void
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 16, weight: .bold)).foregroundStyle(theme.onAccent)
+                .padding(.horizontal, 40).frame(minHeight: 48)
+                .background(theme.accent, in: Capsule())
+        }
+        .buttonStyle(.pressFade)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.3)
+        .frame(maxWidth: .infinity)
+        .padding(.top, 8).padding(.bottom, 16)
+    }
+}
+
+/// A quiet centred text button under the main one ("Disconnect", "Cancel"): 14/700.
+struct AccountTextButton: View {
+    var title: String
+    var danger = false
+    var action: () -> Void
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 14, weight: .bold)).foregroundStyle(danger ? theme.danger : theme.fg)
+                .padding(.vertical, 12).padding(.horizontal, 16)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressFade)
+        .opacity(enabled ? 1 : 0.4)
+        .frame(maxWidth: .infinity)
+    }
+}
+
+/// An outlined pill ("Edit", "See all", "Sign out"): 13/700, 32 high, 1 pt `--fg-faint` border.
+struct AccountPill: View {
+    var title: String
+    var action: () -> Void
+    @Environment(\.theme) private var theme
+    @Environment(\.isEnabled) private var enabled
+
+    init(_ title: String, action: @escaping () -> Void) { self.title = title; self.action = action }
+
+    var body: some View {
+        Button(action: action) {
+            Text(title).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.fg)
+                .padding(.horizontal, 16).frame(minHeight: 32)
+                .overlay(Capsule().strokeBorder(theme.fgFaint, lineWidth: 1))
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.pressFade)
+        .opacity(enabled ? 1 : 0.4)
+    }
+}
+
+/// One thing at a time on a form: `run` ignores a second tap while the first is under way,
+/// says what went wrong in a toast ("Could not ...: why"), and `done` when it worked.
+@MainActor @Observable
+final class AccountRunner {
+    private(set) var busy = false
+
+    func run(_ failed: String, done: String? = nil, _ work: @escaping () async throws -> Void) {
+        guard !busy else { return }
+        busy = true
+        Task {
+            defer { busy = false }
+            do {
+                try await work()
+                if let done { ToastCenter.shared.show(done) }
+            } catch {
+                ToastCenter.shared.show("\(failed): \(AccountRunner.reason(error))", seconds: 4)
+            }
+        }
+    }
+
+    /// The server's own sentence when it sent one.
+    static func reason(_ error: Error) -> String { error.localizedDescription }
 }

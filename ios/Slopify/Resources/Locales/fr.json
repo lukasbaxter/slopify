@@ -296,7 +296,7 @@
  "Downloaded, but not found in your library": "Téléchargé, mais introuvable dans ta bibliothèque",
  "Downloading": "Téléchargement",
  "Downloading {have} of {total}": "Téléchargement {have} sur {total}",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "Téléchargement de {n} titres. Garde Slopify ouvert jusqu'à la fin.",
+ "Downloading {n} songs": "Téléchargement de {n} titres",
  "Downloading {name}": "Téléchargement de {name}",
  "Downloading {version}": "Téléchargement de {version}",
  "Downloading the rest": "Téléchargement du reste",

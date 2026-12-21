@@ -296,7 +296,7 @@
  "Downloaded, but not found in your library": "Đã tải xuống nhưng không tìm thấy trong thư viện của bạn",
  "Downloading": "Đang tải xuống",
  "Downloading {have} of {total}": "Đang tải xuống {have}/{total}",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "Đang tải xuống {n} bài hát. Hãy để Slopify mở cho đến khi xong.",
+ "Downloading {n} songs": "Đang tải xuống {n} bài hát",
  "Downloading {name}": "Đang tải xuống {name}",
  "Downloading {version}": "Đang tải xuống {version}",
  "Downloading the rest": "Đang tải phần còn lại",

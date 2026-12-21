@@ -1,10 +1,10 @@
 import SwiftUI
 
-/// The phone account drawer (UI.md 2.7, 7.1; web App.jsx:1594-1640, app.css:1205-1223).
+/// The account drawer (UI.md 2.7, 7.1): an overlay over the whole shell while
+/// `Navigator.drawerOpen` (the avatar of a root page, or a swipe right on one, sets it).
 /// Scrim `rgba(0,0,0,.55)` fading in, a `--page` panel `min(82 %, 340)` wide sliding in from the
 /// left over 0.25 s. Tap the scrim or swipe left (anywhere, follows the finger) to close.
-// TODO(lead): MainShell wraps this in `.transition(.move(edge: .leading))`; the drawer animates
-// itself (scrim fade + slide), so `.transition(.identity)` there is what matches the web.
+/// The drawer animates itself, so the shell shows it with `.transition(.identity)`.
 struct AccountDrawer: View {
     @Environment(Navigator.self) private var nav
     @Environment(Account.self) private var account
@@ -23,6 +23,7 @@ struct AccountDrawer: View {
                     .onTapGesture { close() }
                     .accessibilityLabel(L("Close"))
                     .accessibilityAddTraits(.isButton)
+                    .accessibilityIdentifier("drawer.scrim")
                 panel(height: g.size.height)
                     .frame(width: width)
                     .frame(maxHeight: .infinity)
@@ -42,6 +43,7 @@ struct AccountDrawer: View {
                 header
                 row(.drawerHistory, L("Listening history")) { nav.open(.history) }
                 row(.drawerDownloads, L("Downloads")) { nav.open(.downloads) }
+                row(.connect, L("Quick Connect")) { nav.open(.settingsPage(.quickConnect)) }
                 row(.drawerSettings, L("Settings")) { nav.open(.settings) }
                 Spacer(minLength: 0)
                 row(.drawerLogOut, L("Log out")) { logOut() }
@@ -56,7 +58,7 @@ struct AccountDrawer: View {
     private var header: some View {
         Button { nav.open(.profile) } label: {
             HStack(spacing: 12) {
-                AccountAvatar(userId: account.user?.id, name: account.user?.name, size: 56,
+                AccountAvatar(art: account.user?.avatar, name: account.user?.name, size: 56,
                               background: Theme.Fixed.drawerAvatarFallback, initialSize: 22, initialColor: .white)
                 VStack(alignment: .leading, spacing: 2) {
                     Text(account.user?.name.isEmpty == false ? account.user!.name : L("Signed in"))
@@ -96,10 +98,4 @@ struct AccountDrawer: View {
         close()
         Task { await account.signOut() }
     }
-}
-
-#Preview {
-    let app = AppModel()
-    return Color.gray.overlay { AccountDrawer() }
-        .environment(app.nav).environment(app.account)
 }

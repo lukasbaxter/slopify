@@ -22,6 +22,8 @@ final class AppModel {
     let session: SessionClient
     let player: Player
     let nav = Navigator()
+    /// What the app noted on this device (Settings › Logs, problem reports).
+    let log = AppLog()
     /// Feeds the home screen widgets (Home hands it the recent shortcuts).
     @ObservationIgnored private(set) var widgets: WidgetFeed!
 
@@ -50,13 +52,18 @@ final class AppModel {
         lockScreen = NowPlayingCenter(handlers: player.remoteCommandHandlers(), artwork: { await ImageLoader.shared.data($0) })
         player.likes = likes
         player.lockScreen = lockScreen
-        player.onNotice = { ToastCenter.shared.show($0) }
+        let log = log
+        player.onNotice = { log.add("player: " + $0); ToastCenter.shared.show($0) }
 
         // Offline: the pill, the downloads, the plays made without a connection.
         offline.isOffline = { [weak connectivity] in connectivity?.offline == true }
         offline.noteUnreachable = { [weak connectivity] in connectivity?.note(reachable: false) }
-        offline.onFinished = { ToastCenter.shared.show(OfflineRules.finishedText($0), seconds: 5) }
+        offline.onFinished = {
+            log.add("download finished: \($0.done) of \($0.total), \($0.failed) failed")
+            ToastCenter.shared.show(OfflineRules.finishedText($0), seconds: 5)
+        }
         connectivity.onChange = { [weak self] off in
+            log.add(off ? "offline" : "online")
             ToastCenter.shared.offline = off
             if !off { self?.backOnline() }
         }
@@ -75,7 +82,10 @@ final class AppModel {
         session.isOwnChange = { [weak api] id in api?.isOwnChange(id) ?? false }
         // The server closed the connection on this sign-in: an ordinary request finds out
         // whether it is dead (the account then signs out) or the password has to be changed.
-        session.onUnauthorized = { [weak self] in Task { await self?.account.refreshAfterSignIn() } }
+        session.onUnauthorized = { [weak self] in
+            log.add("the session connection was refused")
+            Task { await self?.account.refreshAfterSignIn() }
+        }
         follow("likes") { [weak self] in await self?.likes.refresh(); self?.player.updateLockScreen() }
         follow("hidden") { [weak self] in await self?.hidden.refresh() }
         follow("playlists") { [weak self] in await self?.playlists.refresh(); await self?.library.playlistsChangedElsewhere() }
@@ -119,6 +129,7 @@ final class AppModel {
         await account.refreshAfterSignIn()
         guard account.state == .signedIn, account.api.token == token else { return }
         if loadedFor != token {
+            log.add("started: app \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"), \(account.onHome ? "home" : "main") address")
             // Once per sign-in. Later changes arrive over the live connection, which also has
             // everything read again after it was down.
             loadedFor = token
@@ -137,6 +148,7 @@ final class AppModel {
 
     /// Signed out: nothing of the last account stays in memory.
     func stop() {
+        log.add("signed out")
         loadedFor = nil
         session.disconnect()
         player.reset()

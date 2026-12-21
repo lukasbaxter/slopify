@@ -296,7 +296,7 @@
  "Downloaded, but not found in your library": "Завантажено, але не знайдено в бібліотеці",
  "Downloading": "Завантаження",
  "Downloading {have} of {total}": "Завантаження {have} з {total}",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "Завантаження пісень: {n}. Не закривай Slopify до завершення.",
+ "Downloading {n} songs": "Завантаження пісень: {n}",
  "Downloading {name}": "Завантаження {name}",
  "Downloading {version}": "Завантаження {version}",
  "Downloading the rest": "Завантажуємо решту",

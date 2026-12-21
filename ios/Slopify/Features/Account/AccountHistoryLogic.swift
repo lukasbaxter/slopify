@@ -1,12 +1,15 @@
 import Foundation
 
-/// The pure parts of the Listening history page (web components/History.jsx, UI.md 7.5).
+/// The pure parts of the Listening history page (UI.md 7.5).
 enum AccountHistoryLogic {
-    /// History.jsx `RANGES`: key, chip label key, description suffix key ("" for lifetime).
+    /// The ranges: key, chip label, description suffix (none for lifetime).
     enum Range: String, CaseIterable, Identifiable, Sendable {
         case today, week, fourWeeks = "4w", sixMonths = "6m", year, all
 
         var id: String { rawValue }
+
+        /// The range as the server's statistics route takes it.
+        var query: GetListeningStatsQuery.Range { .init(rawValue: rawValue) }
 
         /// The chip label. The year chip is the current year number, not translated.
         func label(now: Date = Date(), calendar: Calendar = .current) -> String {
@@ -32,17 +35,17 @@ enum AccountHistoryLogic {
             }
         }
 
-        static let storageKey = "conduit.histRange2"
+        static let storageKey = "slopify.histRange"
         static let `default` = Range.fourWeeks
     }
 
-    /// A section description: `t(withRange, {range: t(suffix)})`, or the bare sentence for lifetime.
+    /// A section description: the sentence with the range's words, or the bare one for lifetime.
     static func description(_ withRange: String, bare: String, range: Range) -> String {
         guard let s = range.suffix else { return L(bare) }
         return L(withRange, ["range": L(s)])
     }
 
-    /// Locale number grouping (`toLocaleString(language)`).
+    /// Locale number grouping.
     static func number(_ n: Double, locale: Locale) -> String {
         let f = NumberFormatter()
         f.locale = locale
@@ -55,11 +58,12 @@ enum AccountHistoryLogic {
     static func streams(_ n: Int, locale: Locale) -> String {
         n == 1 ? L("1 stream") : L("{n} streams", ["n": number(n, locale: locale)])
     }
-    /// `t('{n} minutes', {n: floor(secs / 60)})`.
+    /// Whole minutes of `seconds`: "1 minute", "42 minutes".
     static func minutes(seconds: Double, locale: Locale) -> String {
-        L("{n} minutes", ["n": number(Int((seconds / 60).rounded(.down)), locale: locale)])
+        let n = Int((seconds / 60).rounded(.down))
+        return n == 1 ? L("1 minute") : L("{n} minutes", ["n": number(n, locale: locale)])
     }
-    /// History.jsx `hm`: "1h 5m" / "42m".
+    /// "1h 5m" / "42m".
     static func hm(_ secs: Double) -> String {
         let h = Int(secs / 3600)
         let m = Int((secs.truncatingRemainder(dividingBy: 3600) / 60).rounded())
@@ -68,7 +72,7 @@ enum AccountHistoryLogic {
 
     // MARK: stat cards
 
-    /// History.jsx `Delta`: nil = hidden; else the rounded percentage change.
+    /// The change against the window before: nil = hidden; else the rounded percentage.
     static func delta(now: Int?, before: Int?) -> Int? {
         guard let before else { return nil }
         let now = now ?? 0
@@ -83,26 +87,26 @@ enum AccountHistoryLogic {
         var before: Int?
     }
 
-    /// The seven cards, in order (History.jsx:377-394). `label` is the i18n key.
-    static func cards(_ s: HistoryStats) -> [StatCard] {
-        let n = s.numbers, p = s.prev
-        let hours = { (m: Int?) in Int((Double(m ?? 0) / 60).rounded()) }
+    /// The seven cards, in order. `label` is the translation key.
+    static func cards(_ s: ListeningStats) -> [StatCard] {
+        let p = s.previous
+        let hours = { (m: Int) in Int((Double(m) / 60).rounded()) }
         return [
-            StatCard(label: "streams", value: n.streams ?? 0, before: p?.streams),
-            StatCard(label: "minutes streamed", value: n.minutes ?? 0, before: p?.minutes),
-            StatCard(label: "hours streamed", value: hours(n.minutes), before: p.map { hours($0.minutes) }),
-            StatCard(label: "days streamed", value: n.daysStreamed ?? 0, before: p?.daysStreamed),
-            StatCard(label: "different tracks", value: n.uniqueTracks ?? 0, before: p?.uniqueTracks),
-            StatCard(label: "different artists", value: n.uniqueArtists ?? 0, before: p?.uniqueArtists),
-            StatCard(label: "different albums", value: n.uniqueAlbums ?? 0, before: p?.uniqueAlbums),
+            StatCard(label: "streams", value: s.streams, before: p?.streams),
+            StatCard(label: "minutes streamed", value: s.minutes, before: p?.minutes),
+            StatCard(label: "hours streamed", value: hours(s.minutes), before: p.map { hours($0.minutes) }),
+            StatCard(label: "days streamed", value: s.daysStreamed, before: p?.daysStreamed),
+            StatCard(label: "different tracks", value: s.uniqueTracks, before: p?.uniqueTracks),
+            StatCard(label: "different artists", value: s.uniqueArtists, before: p?.uniqueArtists),
+            StatCard(label: "different albums", value: s.uniqueAlbums, before: p?.uniqueAlbums),
         ]
     }
 
     /// Averages per day with any stream (days with a count; at least 1).
-    static func averages(_ s: HistoryStats) -> (streams: Int, minutes: Int) {
+    static func averages(_ s: ListeningStats) -> (streams: Int, minutes: Int) {
         let days = max(1, s.perDay.filter { $0.count > 0 }.count)
-        return (Int((Double(s.numbers.streams ?? 0) / Double(days)).rounded()),
-                Int((Double(s.numbers.minutes ?? 0) / Double(days)).rounded()))
+        return (Int((Double(s.streams) / Double(days)).rounded()),
+                Int((Double(s.minutes) / Double(days)).rounded()))
     }
 
     // MARK: charts
@@ -124,8 +128,8 @@ enum AccountHistoryLogic {
         return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 
-    /// History.jsx `bucket`: per day, per week (Monday, labelled "MMM d") or per month ("MMM yy").
-    static func buckets(_ days: [HistoryStats.Day], locale: Locale, calendar: Calendar = .current) -> [Point] {
+    /// Chart points: per day, per week (from Monday, labelled "MMM d") or per month ("MMM yy").
+    static func buckets(_ days: [ListeningStats.PerDayItem], locale: Locale, calendar: Calendar = .current) -> [Point] {
         let mode = bucketMode(count: days.count)
         let short = DateFormatter(); short.locale = locale; short.calendar = calendar; short.timeZone = calendar.timeZone
         short.setLocalizedDateFormatFromTemplate("MMMd")
@@ -147,7 +151,7 @@ enum AccountHistoryLogic {
                 key = String(format: "%04d-%02d", c.year ?? 0, c.month ?? 0)
                 label = month.string(from: dt)
             } else {
-                // JS: (getDay() + 6) % 7 days back = the Monday of that week.
+                // Days back to the Monday of that week.
                 let weekday = calendar.component(.weekday, from: dt) // 1 = Sunday
                 let back = (weekday - 1 + 6) % 7
                 let monday = calendar.date(byAdding: .day, value: -back, to: dt) ?? dt
@@ -168,7 +172,7 @@ enum AccountHistoryLogic {
         return pts.map { p in a += p.streams; b += p.minutes; return Point(label: p.label, streams: a, minutes: b) }
     }
 
-    /// History.jsx `ticksFor`: 0 to a rounded max in about 3 steps of 1/2/2.5/5/10 x 10^k.
+    /// Axis ticks: 0 to a rounded max in about 3 steps of 1/2/2.5/5/10 x 10^k.
     static func ticks(max: Double) -> [Double] {
         guard max > 0 else { return [0, 1] }
         let raw = max / 3
@@ -213,7 +217,7 @@ enum AccountHistoryLogic {
 
     // MARK: recent streams
 
-    /// History.jsx `fromNow`, seconds ago.
+    /// "a few seconds ago" ... "3 years ago", from seconds ago.
     static func fromNow(seconds s: Double) -> String {
         let s = Swift.max(0, s.rounded(.down))
         if s < 45 { return L("a few seconds ago") }
@@ -247,8 +251,24 @@ enum AccountHistoryLogic {
         return out
     }
 
-    /// Second line of a recent row: artist • album (the server has no Spotify source flag).
+    /// Second line of a recent row: artists • album.
     static func recentSubtitle(_ t: Track) -> String {
-        [t.artist, t.album].filter { !$0.isEmpty }.joined(separator: " • ")
+        [t.artistLine, t.album.title].filter { !$0.isEmpty }.joined(separator: " • ")
+    }
+
+    // MARK: artist links
+
+    /// The address a credited artist's name carries in a card's text, and back to the id.
+    static func artistLink(_ id: String) -> URL? {
+        var c = URLComponents()
+        c.scheme = "slopify-artist"
+        c.host = "open"
+        c.queryItems = [URLQueryItem(name: "id", value: id)]
+        return c.url
+    }
+
+    static func artistId(_ url: URL) -> String? {
+        guard url.scheme == "slopify-artist" else { return nil }
+        return URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "id" }?.value
     }
 }

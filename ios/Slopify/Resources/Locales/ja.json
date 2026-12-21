@@ -296,7 +296,7 @@
  "Downloaded, but not found in your library": "ダウンロードしましたが、ライブラリに見つかりません",
  "Downloading": "ダウンロード中",
  "Downloading {have} of {total}": "ダウンロード中：{total} 曲中 {have} 曲",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "{n} 曲をダウンロード中です。完了するまで Slopify を開いたままにしてください。",
+ "Downloading {n} songs": "{n} 曲をダウンロード中です",
  "Downloading {name}": "{name} をダウンロード中",
  "Downloading {version}": "{version} をダウンロード中",
  "Downloading the rest": "残りをダウンロード中",

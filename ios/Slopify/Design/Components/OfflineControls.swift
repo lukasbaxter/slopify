@@ -34,9 +34,8 @@ struct OfflineCollectionActions {
             let when = try store.save(id: id, name: name, kind: kind, tracks: tracks)
             let text = when == .later ? L("You’re offline. It downloads when you’re back online.")
                 : wasHeld ? L("Downloading the rest")
-                // NEXT: (owner's call) downloads now go on in the background, so "Keep Slopify open
-                // until it finishes" no longer holds; the wording is a translated key and was left.
-                : L("Downloading {n} songs. Keep Slopify open until it finishes.", ["n": tracks.count])
+                // Downloads go on with the app in the background, so nothing asks to keep it open.
+                : tracks.count == 1 ? L("Downloading 1 song") : L("Downloading {n} songs", ["n": tracks.count])
             ToastCenter.shared.show(text, seconds: 4)
         } catch {
             ToastCenter.shared.show((error as? LocalizedError)?.errorDescription ?? error.localizedDescription, seconds: 5)

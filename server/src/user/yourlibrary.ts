@@ -214,6 +214,42 @@ export class YourLibrary {
     return this.folder(userId, id);
   }
 
+  /**
+   * Puts something saved into the folder at a path of names ("Years", "2016"),
+   * first in it. Folders that are missing are made; one of the same name at
+   * the same level is used.
+   */
+  placeIn(userId: string, ref: Ref, names: string[]) {
+    if (names.length > MAX_DEPTH) throw badRequest(`Folders go ${MAX_DEPTH} levels deep, no further`);
+    this.db.transaction(() => {
+      let parent: string | undefined;
+      for (const name of names) {
+        type Entry = ReturnType<YourLibrary['get']>['items'][number];
+        const find = (list: Entry[], inside: string | undefined): Entry[] | null => {
+          if (inside === undefined) return list;
+          for (const e of list) {
+            if (e.kind !== 'folder') continue;
+            const found = e.folder.id === inside ? (e.items as Entry[]) : find(e.items as Entry[], inside);
+            if (found) return found;
+          }
+          return null;
+        };
+        const here: Entry[] = find(this.get(userId).items, parent) ?? [];
+        const existing = here.find((e) => e.kind === 'folder' && e.folder.name.toLowerCase() === name.toLowerCase());
+        parent = existing?.kind === 'folder' ? existing.folder.id : this.createFolder(userId, name, parent).id;
+      }
+      const target = parent;
+      const without = (nodes: Node[]): Node[] =>
+        nodes.flatMap((n): Node[] => {
+          if (n.kind !== 'folder') return n.kind === ref.kind && n.id === ref.id ? [] : [n];
+          const items = without(n.items);
+          return [{ ...n, items: n.id === target ? [ref, ...items] : items }];
+        });
+      const tree = without(this.current(userId));
+      this.arrange(userId, target === undefined ? [ref, ...tree] : tree);
+    });
+  }
+
   renameFolder(userId: string, id: string, name: string) {
     this.folder(userId, id);
     this.db.run('UPDATE library_folders SET name = ?, updated_at = ? WHERE id = ?', name, this.now(), id);

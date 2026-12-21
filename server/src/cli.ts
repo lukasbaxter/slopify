@@ -3,12 +3,17 @@
 //   slopify reset-password [name]   new temporary password for an account
 //   slopify users                   list the accounts
 //   slopify import-old <file>       bring accounts, likes, playlists and plays over from an old Slopify database
+//   slopify import-m3u <account> <file.m3u8> [--name N] [--folder "A/B"] [--replace] [--dry-run]
+//                                   a playlist file into that account's playlists
 //   slopify unblock [address]       list the addresses blocked after failed sign-ins, or let one in again
 //   slopify openapi                 print the API contract
+import fs from 'node:fs';
+import path from 'node:path';
 import { loadConfig } from './core/config.ts';
 import { HttpError } from './core/errors.ts';
 import { buildApp } from './http/app.ts';
 import { importOld } from './importold.ts';
+import { importM3u } from './user/m3u.ts';
 import { createServices } from './services.ts';
 
 const [command, ...args] = process.argv.slice(2);
@@ -59,6 +64,35 @@ async function main(): Promise<number> {
       }
       return 0;
     }
+    case 'import-m3u': {
+      const flags = new Map<string, string>();
+      const plain: string[] = [];
+      for (let i = 0; i < args.length; i++) {
+        const arg = args[i]!;
+        if (arg === '--name' || arg === '--folder') flags.set(arg, args[++i] ?? '');
+        else if (arg.startsWith('--')) flags.set(arg, '1');
+        else plain.push(arg);
+      }
+      const [account, file] = plain;
+      if (!account || !file) {
+        console.error('Usage: slopify import-m3u <account> <file.m3u8> [--name N] [--folder "A/B"] [--replace] [--dry-run]');
+        return 2;
+      }
+      const services = createServices(config);
+      try {
+        const r = importM3u({ db: services.db, yourLibrary: services.yourLibrary, now: Date.now }, account, fs.readFileSync(file, 'utf8'), {
+          name: flags.get('--name') || path.basename(file).replace(/\.m3u8?$/i, ''),
+          ...(flags.has('--folder') && { folder: flags.get('--folder')! }),
+          replace: flags.has('--replace'),
+          dryRun: flags.has('--dry-run'),
+        });
+        console.log(`${flags.has('--dry-run') ? 'Would be' : 'Playlist'} ${r.outcome}${r.why ? `: ${r.why}` : ''}. ${r.songs} song(s) found, ${r.notFound.length} not in the library.`);
+        for (const line of r.notFound) console.log(`  not found: ${line}`);
+        return r.outcome === 'refused' ? 1 : 0;
+      } finally {
+        services.db.close();
+      }
+    }
     case 'unblock': {
       const services = createServices(config);
       const lifted = args[0] ? services.blocklist.unblock(args[0]) : false;
@@ -76,7 +110,7 @@ async function main(): Promise<number> {
       return 0;
     }
     default:
-      console.error('Usage: slopify <reset-password [name] | users | import-old <file> | unblock [address] | openapi>');
+      console.error('Usage: slopify <reset-password [name] | users | import-old <file> | import-m3u <account> <file> | unblock [address] | openapi>');
       return command ? 2 : 0;
   }
 }

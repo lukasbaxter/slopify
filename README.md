@@ -65,6 +65,8 @@ version is on `main`.
 - The database is backed up every night while the server runs; the newest
   ten copies are kept (see `server/src/core/backup.ts` for how to restore).
 - Your Library folders can hold folders, five levels deep.
+- A playlist file (.m3u8) into an account's playlists:
+  `slopify import-m3u <account> <file> [--folder "A/B"] [--replace] [--dry-run]`.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.

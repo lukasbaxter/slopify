@@ -204,7 +204,8 @@ test('only admins start a scan; the answer comes at once', async () => {
   assert.equal((await s.call('GET', '/library', { token: sam })).status, 200);
 
   s.music.add('New/song.mp3');
-  const started = await s.call('POST', '/admin/scan', { token: s.token, body: {} });
+  // With no body at all: scan everything.
+  const started = await s.call('POST', '/admin/scan', { token: s.token });
   assert.equal(started.status, 200);
   assert.equal(started.body.running, true);
   await s.services.scanner.scan(); // joins the running scan

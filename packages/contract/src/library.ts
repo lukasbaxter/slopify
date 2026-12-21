@@ -233,7 +233,7 @@ export const libraryRoutes = {
     summary: 'Scan the music folder now. Answers at once; the scan carries on.',
     body: z
       .object({ only: z.array(z.string()).max(100).optional().describe('Folders inside the music folder') })
-      .default({}),
+      .nullish(),
     response: ScanStatus,
   }),
   scanStatus: route({

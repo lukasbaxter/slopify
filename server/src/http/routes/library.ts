@@ -24,7 +24,7 @@ export function registerLibraryRoutes(implement: Implement, { library, artwork, 
 
   implement(routes.startScan, ({ body }) => {
     // Not awaited: the answer goes out now and the scan carries on.
-    scanner.scan({ only: body.only }).catch((err) => log(`scan failed: ${(err as Error).message}`));
+    scanner.scan({ only: body?.only }).catch((err) => log(`scan failed: ${(err as Error).message}`));
     return library.scanStatus(scanner.isRunning, scanner.progress);
   });
   implement(routes.scanStatus, () => library.scanStatus(scanner.isRunning, scanner.progress));

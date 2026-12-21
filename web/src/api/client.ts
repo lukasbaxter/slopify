@@ -38,10 +38,16 @@ export function setToken(next: string | null) {
   kept.write(TOKEN_KEY, next);
 }
 
+/** A random id. Not crypto.randomUUID: that only exists on https pages, and a server at home is often plain http. */
+function randomId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
 /** This browser, made up once and kept: the session knows devices by it. */
 export const deviceId: string = (() => {
   let id = kept.read<string | null>('slopify.device', null);
-  if (!id) kept.write('slopify.device', (id = crypto.randomUUID()));
+  if (!id) kept.write('slopify.device', (id = randomId()));
   return id;
 })();
 

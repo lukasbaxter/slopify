@@ -12,7 +12,7 @@ struct LoginForm: View {
     var body: some View {
         LoginPage {
             LoginHeading(title: "Slopify", subtitle: L("Your library, on any speaker in the house."))
-            LoginLabeled(title: L("Username")) {
+            LoginLabeled(title: L("Username or email")) {
                 TextField("", text: $model.username)
                     .textFieldStyle(LoginFieldStyle(focused: focus == .username))
                     .focused($focus, equals: .username)

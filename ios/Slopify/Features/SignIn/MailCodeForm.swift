@@ -14,7 +14,7 @@ struct MailCodeForm: View {
     var body: some View {
         LoginPage {
             LoginHeading(title: forgot ? L("Choose a new password") : L("Log in with a mailed code"), subtitle: subtitle)
-            LoginLabeled(title: L("Username")) {
+            LoginLabeled(title: L("Username or email")) {
                 TextField("", text: $model.username)
                     .textFieldStyle(LoginFieldStyle(focused: focus == .username))
                     .focused($focus, equals: .username)

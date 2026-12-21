@@ -21,6 +21,8 @@ export async function testServer(overrides: Partial<Config> = {}, options: { rea
     adminPassword: 'first-password',
     dataDir: path.join(root, 'data'),
     musicDir: music.dir,
+    // No web app, whatever has been built in the working copy.
+    webDir: path.join(root, 'web'),
     ...overrides,
   };
   const services = createServices(config, {
@@ -130,6 +132,7 @@ export class FakeMusic {
       discNo: null,
       year: null,
       genres: [],
+      composers: [],
       durationMs: 180_000,
       codec: 'MPEG 1 Layer 3',
       bitrate: 320_000,

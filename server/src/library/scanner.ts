@@ -14,7 +14,11 @@ import path from 'node:path';
 import type { Db } from '../core/db.ts';
 import { newId } from '../core/ids.ts';
 import { nameKey, sortKey } from '../core/match.ts';
+import { composerAlbum, isClassical, settleClassical } from './classical.ts';
 import { creditParts, settleCredits, upsertArtist } from './credits.ts';
+
+/** Goes up when the scanner reads something more from a file's tags: every file is then read again, once. 2: the composer. */
+const TAGS_VERSION = 2;
 import type { Artwork } from './artwork.ts';
 import type { FileTags, TagReader } from './tags.ts';
 
@@ -42,6 +46,7 @@ export interface ScanResult {
 }
 
 interface KnownTrack {
+  tags_version: number;
   id: string;
   path: string;
   mtime: number;
@@ -167,7 +172,7 @@ export class Scanner {
     const known = new Map<string, KnownTrack>();
     const strays = new Map<string, KnownTrack[]>(); // by quick hash
     for (const row of db.all<KnownTrack>(
-      'SELECT id, path, mtime, size, quick_hash, title_key, duration_ms, missing_since FROM tracks',
+      'SELECT id, path, mtime, size, quick_hash, title_key, duration_ms, missing_since, tags_version FROM tracks',
     )) {
       known.set(row.path, row);
       if (!present.has(row.path) && (row.missing_since !== null || inScope(row.path))) {
@@ -228,8 +233,8 @@ export class Scanner {
     }
     if (note) log(`scan: ${note}`);
 
-    // 5. Credits that name several artists go to their primary artist.
-    const settled = settleCredits(db, log);
+    // 5. Credits that name several artists go to their primary artist; classical albums to their composer.
+    const settled = settleCredits(db, log) + settleClassical(db, log);
 
     // 6. Counts, covers and search follow from the tracks.
     if (counts.added || counts.changed || counts.moved || counts.removed || settled) {
@@ -257,7 +262,7 @@ export class Scanner {
     const { db, readTags, log, now } = this.deps;
     const stat = await fs.stat(file);
     const here = known.get(rel);
-    if (here && here.missing_since === null && seconds(here.mtime) === seconds(stat.mtimeMs) && here.size === stat.size) {
+    if (here && here.missing_since === null && seconds(here.mtime) === seconds(stat.mtimeMs) && here.size === stat.size && here.tags_version === TAGS_VERSION) {
       return; // unchanged
     }
 
@@ -279,7 +284,9 @@ export class Scanner {
       // A credit that was settled to be several people (see credits.ts): the
       // album is the first one's, and the others are on its songs too.
       const people = (credit: string) => creditParts(db, credit) ?? [credit];
-      const albumCredit = people(tags.albumArtist);
+      // Classical: a song joins its composer's album when that album is filed by composer (classical.ts).
+      const composer = isClassical(tags) && composerAlbum(db, tags.composers[0]!, tags.album) ? tags.composers[0]! : null;
+      const albumCredit = composer ? [composer, ...people(tags.albumArtist)] : people(tags.albumArtist);
       const names: string[] = [];
       for (const name of [...tags.artists.flatMap(people), ...albumCredit.slice(1)]) {
         if (!names.some((n) => nameKey(n) === nameKey(name))) names.push(name);
@@ -290,21 +297,21 @@ export class Scanner {
       const fields = [
         rel, Math.floor(stat.mtimeMs), stat.size, hash, tags.title, nameKey(tags.title), albumId,
         tags.trackNo, tags.discNo, tags.year, tags.durationMs, tags.codec, tags.bitrate,
-        tags.sampleRate, tags.bitDepth, tags.channels, art, tags.mbid,
+        tags.sampleRate, tags.bitDepth, tags.channels, art, tags.mbid, tags.composers[0] ?? null, TAGS_VERSION,
       ];
       if (here || moved) {
         db.run(
           `UPDATE tracks SET path = ?, mtime = ?, size = ?, quick_hash = ?, title = ?, title_key = ?, album_id = ?,
              track_no = ?, disc_no = ?, year = ?, duration_ms = ?, codec = ?, bitrate = ?, sample_rate = ?,
-             bit_depth = ?, channels = ?, art = ?, mbid = COALESCE(?, mbid), missing_since = NULL
+             bit_depth = ?, channels = ?, art = ?, mbid = COALESCE(?, mbid), composer = ?, tags_version = ?, missing_since = NULL
            WHERE id = ?`,
           ...fields, id,
         );
       } else {
         db.run(
           `INSERT INTO tracks (path, mtime, size, quick_hash, title, title_key, album_id, track_no, disc_no, year,
-             duration_ms, codec, bitrate, sample_rate, bit_depth, channels, art, mbid, id, added_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             duration_ms, codec, bitrate, sample_rate, bit_depth, channels, art, mbid, composer, tags_version, id, added_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           ...fields, id, now(),
         );
       }

@@ -14,6 +14,8 @@ export interface FileTags {
   discNo: number | null;
   year: number | null;
   genres: string[];
+  /** Who wrote it, when the file says. */
+  composers: string[];
   durationMs: number;
   codec: string | null;
   bitrate: number | null;
@@ -99,6 +101,7 @@ export const readTags: TagReader = async (file) => {
     discNo: whole(c.discNumber),
     year: whole(c.year),
     genres: [...new Set((c.genres ?? []).map((g) => g.trim()).filter(Boolean))],
+    composers: [...new Set((c.composers ?? []).flatMap((n) => n.split(/\s*;\s*/)).map((n) => n.trim()).filter(Boolean))],
     durationMs: Math.round(seconds * 1000),
     codec: f.codec ?? null,
     bitrate: whole(f.bitrate),

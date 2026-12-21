@@ -1,4 +1,4 @@
-// One folder per artist. An album filed under a folder named after several
+// One folder per artist; for classical music, per composer. An album filed under a folder named after several
 // people ("Aaron Smith & Indiblu/Give Me More") belongs in its primary
 // artist's folder ("Aaron Smith/Give Me More"). This finds such albums and,
 // when told to, moves them: the album's folder is renamed into place, whole,
@@ -50,16 +50,17 @@ export async function tidyArtistFolders(db: Db, musicDir: string, opts: { move: 
   const existing = new Map<string, string>();
   for (const e of await fsp.readdir(musicDir, { withFileTypes: true })) if (e.isDirectory() && !existing.has(folderKey(e.name))) existing.set(folderKey(e.name), e.name);
 
-  const albums = db.all<{ id: string; artist: string }>(
-    "SELECT al.id, a.name AS artist FROM albums al JOIN artists a ON a.id = al.artist_id WHERE al.track_count > 0 AND a.name_key != 'various artists' ORDER BY a.sort_name, al.sort_title");
+  const albums = db.all<{ id: string; artist: string; by_composer: number }>(
+    "SELECT al.id, a.name AS artist, al.by_composer FROM albums al JOIN artists a ON a.id = al.artist_id WHERE al.track_count > 0 AND a.name_key != 'various artists' ORDER BY a.sort_name, al.sort_title");
   for (const album of albums) {
     const dir = albumFolder(db, album.id);
     if (!dir) continue;
     const [top, name] = dir.split('/') as [string, string];
     const wanted = folderKey(album.artist);
     if (!wanted || folderKey(top) === wanted) continue;
+    // A classical album goes to its composer's folder from wherever it is; any other only out of a folder named after several people, the first of them its artist.
     const named = looseParts(top);
-    if (named.length < 2 || folderKey(named[0]!) !== wanted) continue;
+    if (!album.by_composer && (named.length < 2 || folderKey(named[0]!) !== wanted)) continue;
     const home = existing.get(wanted) ?? folderName(album.artist);
     if (!home || folderKey(home) !== wanted) continue;
     result.moves.push({ artist: album.artist, from: dir, to: `${home}/${name}` });

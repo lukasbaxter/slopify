@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import swagger from '@fastify/swagger';
+import { webApp } from './webapp.ts';
 import { API_PREFIX, ApiError, routes as contractRoutes, type Route } from '@slopify/contract';
 import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import {
@@ -217,9 +218,12 @@ export async function buildApp(services: Services) {
     req.log.error(err);
     return reply.code(500).send({ error: 'internal', message: 'Something went wrong on the server' });
   });
-  app.setNotFoundHandler((_req, reply) =>
-    reply.code(404).send({ error: 'not_found', message: 'No such route' }),
-  );
+  // Not a route: a file or a page of the web app, when it is built; else 404.
+  const web = webApp(services.config.webDir);
+  app.setNotFoundHandler(async (req, reply) => {
+    if (await web(req, reply)) return reply;
+    return reply.code(404).send({ error: 'not_found', message: 'No such route' });
+  });
 
   // Uploaded pictures are handed to the route as bytes, up to 12 MB.
   app.addContentTypeParser(/^image\//, { parseAs: 'buffer', bodyLimit: 12 * 1024 * 1024 }, (_req, body, done) => done(null, body));

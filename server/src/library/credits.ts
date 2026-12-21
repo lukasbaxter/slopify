@@ -86,23 +86,30 @@ export function settleCredits(db: Db, log: (message: string) => void): number {
   return settled;
 }
 
+/** Gives an album to another artist. If they already have one of that title, the two become one. Returns the album's id afterwards. */
+export function moveAlbum(db: Db, albumId: string, toArtistId: string): string {
+  const album = db.get<{ title_key: string }>('SELECT title_key FROM albums WHERE id = ?', albumId)!;
+  const twin = db.get<{ id: string }>('SELECT id FROM albums WHERE artist_id = ? AND title_key = ? AND id != ?', toArtistId, album.title_key, albumId);
+  if (!twin) {
+    db.run('UPDATE albums SET artist_id = ? WHERE id = ?', toArtistId, albumId);
+    return albumId;
+  }
+  db.run('UPDATE tracks SET album_id = ? WHERE album_id = ?', twin.id, albumId);
+  db.run('UPDATE OR IGNORE album_saves SET album_id = ? WHERE album_id = ?', twin.id, albumId);
+  db.run("UPDATE OR IGNORE library_places SET item_id = ? WHERE kind = 'album' AND item_id = ?", twin.id, albumId);
+  db.run("DELETE FROM library_places WHERE kind = 'album' AND item_id = ?", albumId);
+  db.run('DELETE FROM albums WHERE id = ?', albumId);
+  return twin.id;
+}
+
 /** Everything that pointed at the combined "artist" points at the people in it. */
 function repoint(db: Db, combinedId: string, parts: string[]) {
   const ids = parts.map((name) => upsertArtist(db, name));
   const primary = ids[0]!;
 
   // Albums: to the primary artist. If they already have an album of that title, the two are one.
-  for (const album of db.all<{ id: string; title_key: string }>('SELECT id, title_key FROM albums WHERE artist_id = ?', combinedId)) {
-    const twin = db.get<{ id: string }>('SELECT id FROM albums WHERE artist_id = ? AND title_key = ?', primary, album.title_key);
-    if (!twin) {
-      db.run('UPDATE albums SET artist_id = ? WHERE id = ?', primary, album.id);
-      continue;
-    }
-    db.run('UPDATE tracks SET album_id = ? WHERE album_id = ?', twin.id, album.id);
-    db.run('UPDATE OR IGNORE album_saves SET album_id = ? WHERE album_id = ?', twin.id, album.id);
-    db.run("UPDATE OR IGNORE library_places SET item_id = ? WHERE kind = 'album' AND item_id = ?", twin.id, album.id);
-    db.run("DELETE FROM library_places WHERE kind = 'album' AND item_id = ?", album.id);
-    db.run('DELETE FROM albums WHERE id = ?', album.id);
+  for (const album of db.all<{ id: string }>('SELECT id FROM albums WHERE artist_id = ?', combinedId)) {
+    moveAlbum(db, album.id, primary);
   }
 
   // Songs: the combined name gives way to the people, in its place; then the album's other artists.

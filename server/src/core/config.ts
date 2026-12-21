@@ -27,6 +27,8 @@ export interface Config {
   saveToLibrary: boolean;
   /** Where plugins that did not come with the server are. */
   pluginsDir: string;
+  /** The built web app (web/dist). Not there: the server is the API only. */
+  webDir: string;
   /** A Last.fm API account (https://www.last.fm/api/account/create). Both empty: no Last.fm. */
   lastfmApiKey: string;
   lastfmApiSecret: string;
@@ -117,6 +119,7 @@ export function loadConfig(from: Record<string, string | undefined> = process.en
     musicDir: path.resolve(env.MUSIC_DIR ?? './music'),
     saveToLibrary: (env.SAVE_TO_LIBRARY ?? '1') !== '0',
     pluginsDir: path.resolve(env.PLUGINS_DIR ?? path.join(env.DATA_DIR ?? './data', 'plugins')),
+    webDir: path.resolve(env.WEB_DIR ?? path.join(import.meta.dirname, '../../../web/dist')),
     lastfmApiKey: (env.LASTFM_API_KEY ?? '').trim(),
     lastfmApiSecret: (env.LASTFM_API_SECRET ?? '').trim(),
     listenbrainzUrl: address(env.LISTENBRAINZ_URL),

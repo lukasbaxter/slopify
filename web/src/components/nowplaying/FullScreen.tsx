@@ -194,16 +194,14 @@ export function FullScreen() {
         <div className="fs-meta">
           {art && <img className="fs-thumb" src={art} alt="" />}
           <div style={{ minWidth: 0 }}>
-            {phone
-              ? <Marquee className="fs-title" text={track?.title || t('Nothing playing')} />
-              : <div className="fs-title">{track?.title || t('Nothing playing')}</div>}
-            <div className="fs-artist">
+            <Marquee className="fs-title" text={track?.title || t('Nothing playing')} />
+            <Marquee className="fs-artist" text={track ? (names ? track.artists.map((a) => a.name).join(', ') : track.albumArtist.name) : ''}>
               {track && (names
                 ? <ArtistLinks artists={track.artists} onOpen={leaveFullScreen} className="linkish" />
                 : track.albumArtist.id
                   ? <span className="linkish" role="button" tabIndex={0} onClick={() => leaveFullScreenTo(to.artist(track.albumArtist.id))}>{track.albumArtist.name}</span>
                   : track.albumArtist.name)}
-            </div>
+            </Marquee>
             <QualityBadge quality={quality} />
           </div>
           {track && (

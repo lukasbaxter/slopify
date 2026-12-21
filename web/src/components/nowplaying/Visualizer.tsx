@@ -1,18 +1,25 @@
 import type { Options } from 'audiomotion-analyzer';
 import type AudioMotionAnalyzer from 'audiomotion-analyzer';
 import { useEffect, useRef, useState } from 'react';
-import { artUrl, deviceId } from '../../api/client.ts';
+import { address, artUrl, routes } from '../../api/client.ts';
 import { paletteColors } from '../../lib/color.ts';
 import { N_, t } from '../../lib/i18n.ts';
 import { audioTap } from '../../player/output.ts';
-import { intents, isOutput, session } from '../../state/session.ts';
+import { Shadow, shadowContext } from '../../player/shadow.ts';
+import { isOutput, mediaTicket, positionNow, session } from '../../state/session.ts';
 import { DRAWERS, type DrawnState } from './vizDraw.ts';
 
 // The visualizer is a graphic-EQ family (audioMotion-analyzer, the spectrum
 // engine Feishin ships). Settings come from the full-screen tab's ⋯ menu and
 // live in the account's prefs.
 //
-// Audio source: this device's own sound, while it is the one playing.
+// Audio source: this device's own sound while it is the one playing. With the
+// sound on another device of the session, a silent copy of the same song is
+// decoded in step with the session's playhead and analysed instead
+// (player/shadow.ts), so the visualizer works on every device in the session.
+
+// Bars further than this from the sound read as late (or early): the copy is lined up again.
+const DRIFT_MAX = 0.1;
 
 interface Style {
   id: string;
@@ -56,17 +63,69 @@ export function Visualizer({ settings: cfg }: { settings: VizSettings }) {
   const style = EQ_STYLES.find((x) => x.id === cfg.style) ?? EQ_STYLES[0]!;
   // Sound comes out of this client only when it is the session's device.
   const here = session.use((s) => isOutput(s) && !!s?.current);
-  const elsewhere = session.use((s) => (s?.current && s.device && !isOutput(s) ? s.device.name : null));
+  const trackId = session.use((s) => s?.current?.track.id ?? null);
+  const playing = session.use((s) => !!s?.playing);
+  // This device's own sound can be listened to where the browser routes it through
+  // Web Audio (not iOS); everywhere else, and for sound on another device, the copy.
+  const [mode, setMode] = useState<'tap' | 'shadow' | null>(null); // null until the engine has picked
+  const shadowRef = useRef<Shadow | null>(null);
+  useEffect(() => () => { shadowRef.current?.close(); shadowRef.current = null; }, []);
+  const shadow = (): Shadow | null => {
+    if (shadowRef.current) return shadowRef.current;
+    const ctx = shadowContext();
+    if (ctx) shadowRef.current = new Shadow(ctx);
+    return shadowRef.current;
+  };
+
+  // The copy, kept in step with the session's playhead.
+  useEffect(() => {
+    if (mode !== 'shadow' || !trackId) { shadowRef.current?.stop(); return undefined; }
+    const sh = shadow();
+    if (!sh) return undefined;
+    const want = () => positionNow() / 1000;
+    // Every (re)start is a fresh encode that begins exactly where asked; from
+    // there the copy's clock is exact, and drift is another fresh encode.
+    const load = () => {
+      const at = Math.max(0, want() + sh.lead);
+      if (sh.id !== trackId) sh.retried = false;
+      sh.loadedAt = Date.now();
+      sh.id = trackId;
+      void mediaTicket().then((ticket) => {
+        if (sh.id !== trackId || sh.paused) return;
+        sh.load(`${address(routes.streamMp3, { params: { id: trackId } })}?t=${encodeURIComponent(ticket)}&bitrate=192000&startAt=${at.toFixed(3)}`, at, want);
+      });
+      sh.paused = false; sh.loading = true;
+    };
+    sh.onPlaying = () => {
+      // Behind at the start means asking further ahead next time; one retry with what it learned.
+      const drift = sh.position - want();
+      sh.lead = Math.min(3, Math.max(0.2, sh.lead - drift));
+      if (Math.abs(drift) > DRIFT_MAX && !sh.retried) { sh.retried = true; load(); } else sh.retried = false;
+    };
+    const tick = () => {
+      if (!playing) { if (!sh.paused) sh.stop(); return; }
+      if (sh.ctx.state !== 'running') { void sh.ctx.resume().catch(() => {}); return; }
+      if (sh.id !== trackId || sh.paused) { load(); return; }
+      if (sh.loading) return;
+      const drift = sh.position - want();
+      if (Math.abs(drift) > 0.6 || (Math.abs(drift) > DRIFT_MAX && Date.now() - sh.loadedAt > 5000)) load();
+    };
+    tick();
+    const timer = setInterval(tick, 250);
+    return () => { clearInterval(timer); sh.onPlaying = null; };
+  }, [mode, trackId, playing]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Graphic EQ engine.
   useEffect(() => {
-    if (!here) return undefined;
     let alive = true;
     setState('loading');
     void (async () => {
       try {
         const { default: AudioMotion } = await import('audiomotion-analyzer');
-        const tap = audioTap();
+        const own = here ? audioTap() : null;
+        const sh = own ? null : shadow();
+        const tap = own ?? (sh ? { context: sh.ctx, source: sh.source } : null);
+        setMode(own ? 'tap' : 'shadow');
         // A superseded run (the effect re-ran while the module loaded) must
         // just stop -- it used to mark the NEW, working analyser as an error.
         if (!alive) return;
@@ -119,14 +178,7 @@ export function Visualizer({ settings: cfg }: { settings: VizSettings }) {
   return (
     <div className="viz">
       <div ref={stageRef} className="viz-stage" />
-      {here && state === 'error' && <div className="viz-msg">{t('The visualizer could not start here.')}</div>}
-      {/* It draws this device's own sound: with the music on another device there is nothing here to draw. */}
-      {!here && elsewhere && (
-        <div className="viz-msg"><div>
-          <p>{t('The music is playing on {device}. The visualizer shows the sound of the device it is on.', { device: elsewhere })}</p>
-          <button type="button" className="btn-secondary" style={{ marginTop: 12 }} onClick={() => void intents.transfer(deviceId)}>{t('Play it here')}</button>
-        </div></div>
-      )}
+      {state === 'error' && <div className="viz-msg">{t('The visualizer could not start here.')}</div>}
     </div>
   );
 }

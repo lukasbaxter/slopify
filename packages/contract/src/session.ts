@@ -124,7 +124,7 @@ export const sessionRoutes = {
       startTrackId: z.string().optional().describe('The song to start at. Default: the first, or any when shuffling.'),
       startIndex: z.number().int().min(0).optional().describe('The position to start at, when a song is in the source twice'),
       shuffle: z.boolean().optional().describe('Default: as the session is set. True keeps smart shuffle if that was on.'),
-      deviceId: z.string().optional().describe('Where to play. Default: the device asking (x-device-id), else the device already playing.'),
+      deviceId: z.string().optional().describe('Where to play. Default: the device the session is on, if it is connected; else the device asking (x-device-id).'),
     }),
     response: Session,
   }),

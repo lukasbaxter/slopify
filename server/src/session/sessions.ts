@@ -444,7 +444,12 @@ export class Sessions {
 
   // --- commands --------------------------------------------------------------
 
-  /** Where to play: the device named, the device asking, else the one already playing. */
+  /**
+   * Where to play: the device named; else the one the session is on, as long
+   * as it is connected (choosing a song on a laptop changes the song on the
+   * phone that is playing, it does not take the music over); else the device
+   * asking. Only "transfer" moves the music.
+   */
   private target(s: Live, named: string | undefined, asking: string | undefined): DeviceInfo {
     if (named) {
       const d = this.online(s, named);
@@ -452,10 +457,10 @@ export class Sessions {
       if (!d.info.canPlay) throw badRequest('That device cannot play');
       return d.info;
     }
-    const own = this.online(s, asking);
-    if (own?.info.canPlay) return own.info;
     const playing = this.online(s, s.device?.id);
     if (playing) return playing.info;
+    const own = this.online(s, asking);
+    if (own?.info.canPlay) return own.info;
     throw conflict('No device to play on is connected');
   }
 

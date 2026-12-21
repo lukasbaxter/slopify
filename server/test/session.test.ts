@@ -74,6 +74,26 @@ test('playing an album: on the device that asked, from the song picked', async (
   assert.equal((await s.ok('GET', '/session')).positionMs, 22_000);
 });
 
+test('picking a song on another device changes the song where the music is; it does not take the music over', async () => {
+  const s = await setup();
+  await s.here(phone);
+  await s.here(laptop);
+  let session = await s.playAlbum({}, phone);
+  assert.equal(session.device.id, phone.id);
+
+  // The laptop picks another song: the phone plays it.
+  session = await s.playAlbum({ startTrackId: s.track('c') }, laptop);
+  assert.deepEqual([session.current.track.title, session.device.id, session.playing], ['c', phone.id, true]);
+  // Paused on the phone, it is still where the session is.
+  await s.ok('POST', '/session/pause', undefined, laptop);
+  session = await s.playAlbum({ startTrackId: s.track('d') }, laptop);
+  assert.deepEqual([session.current.track.title, session.device.id], ['d', phone.id]);
+
+  // Only naming a device, or a transfer, moves the music.
+  session = await s.playAlbum({ startTrackId: s.track('e'), deviceId: laptop.id }, laptop);
+  assert.deepEqual([session.current.track.title, session.device.id], ['e', laptop.id]);
+});
+
 test('other things to play: a playlist, an artist, liked songs, a list of songs, the whole library', async () => {
   const s = await setup();
   await s.here(phone);

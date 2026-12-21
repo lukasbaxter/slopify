@@ -4890,7 +4890,7 @@ public struct PlayBody: Codable, Sendable, Hashable {
     public var startIndex: Int?
     /// Default: as the session is set. True keeps smart shuffle if that was on.
     public var shuffle: Bool?
-    /// Where to play. Default: the device asking (x-device-id), else the device already playing.
+    /// Where to play. Default: the device the session is on, if it is connected; else the device asking (x-device-id).
     public var deviceId: String?
 
     public init(

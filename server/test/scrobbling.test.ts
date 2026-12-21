@@ -87,7 +87,8 @@ test('Last.fm: linking in two steps, then plays are sent, signed', async () => {
     method: 'track.scrobble', api_key: 'key', sk: 'sk-1', artist: 'Band', track: 'Long', album: 'LP',
     timestamp: String(Math.floor(s.clock.now / 1000)), duration: '300',
   });
-  const signed = Object.keys(fields).sort().map((k) => k + fields[k]).join('') + 'secret';
+  const sent: Record<string, string> = fields;
+  const signed = Object.keys(sent).sort().map((k) => k + sent[k]).join('') + 'secret';
   assert.equal(api_sig, crypto.createHash('md5').update(signed).digest('hex'));
   assert.equal((await s.api('GET', '/scrobbling')).body.waiting, 0);
 

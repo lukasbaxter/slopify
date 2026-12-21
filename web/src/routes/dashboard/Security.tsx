@@ -54,8 +54,9 @@ function AutomaticBlocking() {
   );
 }
 
-// The reverse proxies the server believes about who is calling. Saved with
-// its button, and after that the server says how this very request reached it.
+// The reverse proxy (nginx, Caddy, Traefik...) in front of the server. One
+// field: its address. Opened through the proxy, the page sees it and offers
+// to add it with one button. The rest is under "More options".
 function TrustedProxies() {
   const { value: saved, setValue, error } = useLoad(() => call(routes.trustedProxies));
   const { value: check, reload: recheck } = useLoad(() => call(routes.connectionCheck));
@@ -63,33 +64,46 @@ function TrustedProxies() {
   const [draft, setDraft] = useState<Partial<Proxies>>({});
   const now = saved ? { ...saved, ...draft } : null;
   const unsaved = !!saved && (Object.keys(draft) as (keyof Proxies)[]).some((k) => draft[k] !== saved[k]);
-  const save = (e: FormEvent) => {
-    e.preventDefault();
-    void run(t('Could not save'), async () => {
-      setValue(await call(routes.setTrustedProxies, { body: draft }));
-      setDraft({});
-      await recheck();
-    }, t('Saved'));
-  };
+  const send = (body: Partial<Proxies>) => void run(t('Could not save'), async () => {
+    setValue(await call(routes.setTrustedProxies, { body }));
+    setDraft({});
+    await recheck();
+  }, t('Saved'));
+  // This page came through a proxy the server does not know yet: that is the address to add.
+  const found = check?.warnings.some((w) => w.code === 'proxy_not_trusted') ? check.peer : null;
+  const others = check?.warnings.filter((w) => w.code !== 'proxy_not_trusted') ?? [];
+  const working = !!check && !!saved?.proxies && !check.warnings.length && check.peer !== check.client;
   return (
-    <Section id="proxies" title={t('Trusted proxies')} admin>
+    <Section id="proxies" title={t('Reverse proxy')} admin>
+      <Hint gap>{t('If nginx, Caddy or another proxy stands in front of Slopify, put the address of the machine it runs on here. Without it everyone looks like the proxy, and one wrong password can block all of them.')}</Hint>
       {error && <Hint>{t('Could not reach the server: {error}', { error })}</Hint>}
+      {found && now && (
+        <div className="task-set" style={{ cursor: 'default', marginBottom: 12 }}>
+          <span><b>{t('You are coming through a proxy at {address}', { address: found })}</b><small>{t('The server does not know it yet.')}</small></span>
+          <button type="button" className="primary" style={{ flex: 'none' }} disabled={busy}
+            onClick={() => send({ proxies: [saved?.proxies, found].filter(Boolean).join(', ') })}>{t('Use {address}', { address: found })}</button>
+        </div>
+      )}
+      {working && <div className="settings-hint logs-sent" style={{ marginBottom: 12 }}>{t('Working: you come through {peer} and the server sees you as {client}.', { peer: check.peer ?? '', client: check.client ?? '' })}</div>}
       {now && (
-        <form className="lb-form" onSubmit={save}>
-          <Field label={t('Proxy addresses')} hint={t('Addresses or networks, separated by commas. Empty: no proxy stands in front.')}>
-            <input className="settings-input" value={now.proxies} onChange={(e) => setDraft((d) => ({ ...d, proxies: e.target.value }))} placeholder="172.18.0.0/16, 10.0.0.2" spellCheck="false" autoCapitalize="none" autoComplete="off" />
+        <form className="lb-form" onSubmit={(e: FormEvent) => { e.preventDefault(); send(draft); }}>
+          <Field label={t('Address of the proxy')} hint={t('For example 192.168.1.8. More than one: separate them with commas. Empty: there is no proxy.')}>
+            <input className="settings-input" value={now.proxies} onChange={(e) => setDraft((d) => ({ ...d, proxies: e.target.value }))} placeholder="192.168.1.8" spellCheck="false" autoCapitalize="none" autoComplete="off" inputMode="url" />
           </Field>
-          <Field label={t('Header with the caller\'s address')} style={{ marginTop: 10 }}>
-            <select className="settings-input" value={now.header} onChange={(e) => setDraft((d) => ({ ...d, header: e.target.value as Proxies['header'] }))}>
-              <option value="x-forwarded-for">X-Forwarded-For</option>
-              <option value="x-real-ip">X-Real-IP</option>
-              <option value="cf-connecting-ip">CF-Connecting-IP (Cloudflare)</option>
-            </select>
-          </Field>
-          <Field label={t('Proxies in a row')} style={{ marginTop: 10 }}>
-            <input type="number" className="settings-input dash-number" min={1} max={16} value={now.hops}
-              onChange={(e) => { const n = Math.round(Number(e.target.value)); if (n >= 1 && n <= 16) setDraft((d) => ({ ...d, hops: n })); }} />
-          </Field>
+          <details style={{ marginTop: 10 }}>
+            <summary style={{ cursor: 'pointer', color: 'var(--fg-dim)', fontSize: 13 }}>{t('More options')}</summary>
+            <Field label={t('Header the proxy puts the visitor\'s address in')} hint={t('X-Forwarded-For is what nginx, Caddy and Traefik are usually set up with.')} style={{ marginTop: 10 }}>
+              <select className="settings-input" value={now.header} onChange={(e) => setDraft((d) => ({ ...d, header: e.target.value as Proxies['header'] }))}>
+                <option value="x-forwarded-for">X-Forwarded-For</option>
+                <option value="x-real-ip">X-Real-IP</option>
+                <option value="cf-connecting-ip">CF-Connecting-IP (Cloudflare)</option>
+              </select>
+            </Field>
+            <Field label={t('Proxies in a row')} hint={t('1, unless one proxy passes on to another (Cloudflare in front of nginx is 2).')} style={{ marginTop: 10 }}>
+              <input type="number" className="settings-input dash-number" min={1} max={16} value={now.hops}
+                onChange={(e) => { const n = Math.round(Number(e.target.value)); if (n >= 1 && n <= 16) setDraft((d) => ({ ...d, hops: n })); }} />
+            </Field>
+          </details>
           <div className="settings-actions" style={{ alignItems: 'center' }}>
             <button type="submit" className="primary" disabled={busy || !unsaved}>{busy ? t('Saving…') : unsaved ? t('Save') : t('Saved')}</button>
             {unsaved && <button type="button" className="btn-secondary" disabled={busy} onClick={() => setDraft({})}>{t('Discard changes')}</button>}
@@ -97,12 +111,10 @@ function TrustedProxies() {
           </div>
         </form>
       )}
-      {check && (
-        <Hint>
-          {t('This request came from {peer}, and the server takes you to be {client}.', { peer: check.peer ?? t('unknown'), client: check.client ?? t('unknown') })}
-        </Hint>
+      {check && !found && !working && !others.length && check.peer === check.client && (
+        <Hint>{t('Right now you reach the server directly, from {client}. Open this page through the proxy\'s address and it is found by itself.', { client: check.client ?? t('unknown') })}</Hint>
       )}
-      {check?.warnings.map((w) => <div key={w.code} className="settings-hint logs-error">{w.message}</div>)}
+      {others.map((w) => <div key={w.code} className="settings-hint logs-error">{w.message}</div>)}
     </Section>
   );
 }

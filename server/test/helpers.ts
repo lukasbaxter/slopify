@@ -7,7 +7,7 @@ import { buildApp } from '../src/http/app.ts';
 import { createServices } from '../src/services.ts';
 
 /** A whole server on an in-memory database, with a clock the test controls. */
-export async function testServer(overrides: Partial<Config> = {}) {
+export async function testServer(overrides: Partial<Config> = {}, options: { realTags?: boolean } = {}) {
   const clock = { now: 1_800_000_000_000 };
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'slopify-test-'));
   const music = new FakeMusic(path.join(root, 'music'));
@@ -24,7 +24,8 @@ export async function testServer(overrides: Partial<Config> = {}) {
     dbFile: ':memory:',
     now: () => clock.now,
     log: (m) => logs.push(m),
-    readTags: music.readTags,
+    // Real audio files (made with ffmpeg) are read with the real tag reader.
+    ...(!options.realTags && { readTags: music.readTags }),
   });
   await services.accounts.ensureFirstAdmin();
   const app = await buildApp(services);

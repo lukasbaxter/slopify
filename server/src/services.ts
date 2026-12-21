@@ -9,6 +9,10 @@ import { Artwork } from './library/artwork.ts';
 import { Library } from './library/library.ts';
 import { Scanner } from './library/scanner.ts';
 import { readTags, type TagReader } from './library/tags.ts';
+import { FfmpegPool } from './playback/ffmpeg.ts';
+import { Sources } from './playback/sources.ts';
+import { Tickets } from './playback/tickets.ts';
+import { Transcoder } from './playback/transcoder.ts';
 
 export interface ServiceOptions {
   dbFile?: string;
@@ -23,21 +27,41 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const log = options.log ?? ((message: string) => console.log(message));
   const db = openDb(options.dbFile ?? path.join(config.dataDir, 'slopify.db'));
   const artwork = new Artwork(db, config.dataDir);
+  const accounts = new Accounts(db, config, now);
+  const scanner = new Scanner({
+    db,
+    artwork,
+    musicDir: config.musicDir,
+    readTags: options.readTags ?? readTags,
+    concurrency: config.scanConcurrency,
+    log,
+    now,
+  });
+  const sources = new Sources(
+    db,
+    config.musicDir,
+    (folder) => void scanner.scan({ only: [folder] }).catch((err) => log(`rescan ${folder}: ${err.message}`)),
+    log,
+  );
+  const pool = new FfmpegPool(config.transcodeConcurrency);
+  const transcoder = new Transcoder({
+    cacheDir: config.cacheDir,
+    maxBytes: config.cacheMaxBytes,
+    pool,
+    log,
+    fileOf: async (id) => (await sources.find(id))?.path ?? null,
+  });
   return {
     config,
     db,
     log,
-    accounts: new Accounts(db, config, now),
+    accounts,
     library: new Library(db),
     artwork,
-    scanner: new Scanner({
-      db,
-      artwork,
-      musicDir: config.musicDir,
-      readTags: options.readTags ?? readTags,
-      concurrency: config.scanConcurrency,
-      log,
-      now,
-    }),
+    scanner,
+    sources,
+    pool,
+    transcoder,
+    tickets: new Tickets(db, accounts, now),
   };
 }

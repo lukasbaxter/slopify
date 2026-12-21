@@ -26,6 +26,11 @@ export interface Route {
   query?: z.ZodType;
   body?: z.ZodType;
   /**
+   * A media address: besides the Authorization header it accepts a stream
+   * ticket in the query ("?t=..."), because audio players cannot send headers.
+   */
+  ticket?: boolean;
+  /**
    * Set when the answer is a file, not JSON (e.g. 'image/*'). The handler
    * then sends the bytes itself and `response` is not checked.
    */

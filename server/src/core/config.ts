@@ -8,6 +8,12 @@ export interface Config {
   host: string;
   /** Folder for the database and anything else that must survive. */
   dataDir: string;
+  /** Things that can be made again: transcoded streams. Put it on a fast disk. */
+  cacheDir: string;
+  /** The cache never grows past this. The least recently used goes first. */
+  cacheMaxBytes: number;
+  /** Songs being prepared at once for someone waiting to hear them. */
+  transcodeConcurrency: number;
   /** The music library. Only read, never written. */
   musicDir: string;
   /** Files read at once during a scan. */
@@ -33,6 +39,9 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     port: int(env.PORT, 8096),
     host: env.HOST ?? '0.0.0.0',
     dataDir: path.resolve(env.DATA_DIR ?? './data'),
+    cacheDir: path.resolve(env.CACHE_DIR ?? path.join(env.DATA_DIR ?? './data', 'cache')),
+    cacheMaxBytes: int(env.CACHE_MAX_GB, 60) * 1024 ** 3,
+    transcodeConcurrency: int(env.TRANSCODE_CONCURRENCY, 2),
     musicDir: path.resolve(env.MUSIC_DIR ?? './music'),
     scanConcurrency: int(env.SCAN_CONCURRENCY, 4),
     adminUser: env.ADMIN_USER ?? 'admin',

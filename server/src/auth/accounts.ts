@@ -126,6 +126,15 @@ export class Accounts {
     return { user: toAccount(row), tokenId: row.token_id };
   }
 
+  /** Who a sign-in belongs to, by its id (not its secret token). Used by stream tickets. */
+  userForTokenId(tokenId: string): { user: Account; tokenId: string } | null {
+    const row = this.db.get<UserRow>(
+      `SELECT u.* FROM tokens t JOIN users u ON u.id = t.user_id WHERE t.id = ? AND t.expires_at > ?`,
+      tokenId, this.now(),
+    );
+    return row ? { user: toAccount(row), tokenId } : null;
+  }
+
   logout(tokenId: string) {
     this.db.run('DELETE FROM tokens WHERE id = ?', tokenId);
   }

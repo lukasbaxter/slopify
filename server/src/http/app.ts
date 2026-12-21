@@ -19,7 +19,12 @@ import type { Artwork } from '../library/artwork.ts';
 import type { Library } from '../library/library.ts';
 import type { Scanner } from '../library/scanner.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
+import type { FfmpegPool } from '../playback/ffmpeg.ts';
+import type { Sources } from '../playback/sources.ts';
+import type { Tickets } from '../playback/tickets.ts';
+import type { Transcoder } from '../playback/transcoder.ts';
 import { registerLibraryRoutes } from './routes/library.ts';
+import { registerPlaybackRoutes } from './routes/playback.ts';
 import { registerSystemRoutes } from './routes/system.ts';
 
 export const VERSION = '0.2.0-dev';
@@ -32,6 +37,10 @@ export interface Services {
   library: Library;
   artwork: Artwork;
   scanner: Scanner;
+  sources: Sources;
+  transcoder: Transcoder;
+  tickets: Tickets;
+  pool: FfmpegPool;
   /** For things that happen outside a request, e.g. a scan. */
   log: (message: string) => void;
 }
@@ -58,6 +67,8 @@ declare module 'fastify' {
   interface FastifyRequest {
     account: Account | null;
     tokenId: string | null;
+    /** The stream ticket in the address, if any. Kept because validation drops unknown query fields. */
+    ticket: string | null;
   }
 }
 
@@ -82,6 +93,7 @@ export async function buildApp(services: Services) {
   // Who is calling: "Authorization: Bearer <token>".
   app.decorateRequest('account', null);
   app.decorateRequest('tokenId', null);
+  app.decorateRequest('ticket', null);
   app.addHook('onRequest', async (req) => {
     const header = req.headers.authorization ?? '';
     if (!header.startsWith('Bearer ')) return;
@@ -138,6 +150,16 @@ export async function buildApp(services: Services) {
       // a caller who is not signed in learns nothing about what a route expects.
       onRequest: async (req) => {
         if (route.access === 'public') return;
+        // A media address may carry a stream ticket instead of the header.
+        if (route.ticket && route.method === 'GET') {
+          const t = (req.query as { t?: unknown }).t;
+          if (typeof t === 'string' && t) req.ticket = t;
+          const found = !req.account && req.ticket ? services.tickets.verify(req.ticket) : null;
+          if (found) {
+            req.account = found.user;
+            req.tokenId = found.tokenId;
+          }
+        }
         if (!req.account) throw unauthorized();
         if (req.account.mustChangePassword && !route.allowedDuringPasswordChange) {
           throw forbidden('password_change_required', 'Change your password first');
@@ -162,6 +184,7 @@ export async function buildApp(services: Services) {
   registerSystemRoutes(implement, services);
   registerAuthRoutes(implement, services);
   registerLibraryRoutes(implement, services);
+  registerPlaybackRoutes(implement, services);
 
   // The server must do everything the contract promises.
   const missing = Object.values(contractRoutes).filter((r) => !implemented.has(r.id));

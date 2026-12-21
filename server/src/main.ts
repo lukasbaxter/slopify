@@ -15,6 +15,9 @@ if (firstAdmin?.generatedPassword) {
   );
 }
 
+// Count what is already in the cache, so its size limit holds from the start.
+await services.transcoder.load();
+
 await app.listen({ port: config.port, host: config.host });
 
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {

@@ -18,10 +18,13 @@ version is on `main`.
 - The library: scans the music folder (only ever reads it), keeps artists,
   albums and tracks, serves them with search and cover art. A moved or
   retagged file keeps its id.
+- Streaming: the original file with byte ranges, adaptive HLS (AAC 96/160/320
+  and lossless ALAC), a live MP3 encode for speakers, one-file AAC for
+  offline, and downloads. Transcodes are kept in a cache with one size limit.
 - `slopify reset-password [name]` gives an account a new temporary password
   without the UI (run it inside the container).
 
-Needs Node 26 or newer. There is no build step: Node runs the TypeScript
+Needs Node 26 or newer and ffmpeg. There is no build step: Node runs the TypeScript
 directly, and SQLite and password hashing are built into Node.
 
     npm install
@@ -38,6 +41,9 @@ password is printed in the log once.
 | `DATA_DIR` | `./data` | The database and cover art live here |
 | `MUSIC_DIR` | `./music` | The music folder. Read, never written. |
 | `SCAN_CONCURRENCY` | `4` | Files read at once during a scan |
+| `CACHE_DIR` | `DATA_DIR/cache` | Transcoded streams. Can be deleted at any time. Put it on a fast disk. |
+| `CACHE_MAX_GB` | `60` | The cache never grows past this; the least recently used goes first |
+| `TRANSCODE_CONCURRENCY` | `2` | Songs prepared at once for someone waiting to hear them |
 | `ADMIN_USER` | `admin` | Name of the first admin |
 | `ADMIN_PASSWORD` | | Its password. Empty: one is generated and logged. |
 | `TOKEN_TTL_DAYS` | `90` | A sign-in ends this long after its last use |

@@ -84,7 +84,7 @@ export function Login() {
         <h1>Slopify</h1>
         <p className="login-sub">{t('Your library, on any speaker in the house.')}</p>
         <label>
-          {t('Username')}
+          {invite ? t('Username') : t('Username or email')}
           <input value={username} onChange={(e) => setUsername(e.target.value)} autoFocus spellCheck="false" autoCapitalize="none" autoCorrect="off" autoComplete="username" />
         </label>
         <label>

@@ -31,6 +31,11 @@ export interface Route {
    */
   ticket?: boolean;
   /**
+   * Set when the request body is a file, not JSON (e.g. 'image/*'). The
+   * handler receives the bytes as `body`.
+   */
+  consumes?: string;
+  /**
    * Set when the answer is a file, not JSON (e.g. 'image/*'). The handler
    * then sends the bytes itself and `response` is not checked.
    */

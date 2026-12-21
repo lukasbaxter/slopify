@@ -179,6 +179,24 @@ export class Library {
     return ids.map((id) => found.get(id)).filter((t) => t !== undefined);
   }
 
+  /** Albums by id, in the order asked. */
+  albumsByIds(ids: string[]): AlbumSummary[] {
+    if (!ids.length) return [];
+    const rows = this.docs<AlbumSummary>(
+      `SELECT ${ALBUM} AS doc FROM albums al WHERE al.id IN (${ids.map(() => '?').join(',')})`, ...ids);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return ids.map((id) => byId.get(id)).filter((r) => r !== undefined);
+  }
+
+  /** Artists by id, in the order asked. */
+  artistsByIds(ids: string[]): ArtistSummary[] {
+    if (!ids.length) return [];
+    const rows = this.docs<ArtistSummary>(
+      `SELECT ${ARTIST_SUMMARY} AS doc FROM artists a WHERE a.id IN (${ids.map(() => '?').join(',')})`, ...ids);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+    return ids.map((id) => byId.get(id)).filter((r) => r !== undefined);
+  }
+
   search(q: string, limit: number) {
     const query = searchQuery(q);
     if (!query) return { tracks: [], albums: [], artists: [] };
@@ -190,19 +208,10 @@ export class Library {
           query, kind, limit,
         )
         .map((r) => r.ref);
-    const inOrder = <T extends { id: string }>(ids: string[], rows: T[]) => {
-      const byId = new Map(rows.map((r) => [r.id, r]));
-      return ids.map((id) => byId.get(id)).filter((r) => r !== undefined);
-    };
-    const marks = (ids: string[]) => ids.map(() => '?').join(',');
-    const albumIds = refs('album');
-    const artistIds = refs('artist');
     return {
       tracks: this.tracks(refs('track')),
-      albums: inOrder(albumIds, this.docs<AlbumSummary>(
-        `SELECT ${ALBUM} AS doc FROM albums al WHERE al.id IN (${marks(albumIds)})`, ...albumIds)),
-      artists: inOrder(artistIds, this.docs<ArtistSummary>(
-        `SELECT ${ARTIST_SUMMARY} AS doc FROM artists a WHERE a.id IN (${marks(artistIds)})`, ...artistIds)),
+      albums: this.albumsByIds(refs('album')),
+      artists: this.artistsByIds(refs('artist')),
     };
   }
 

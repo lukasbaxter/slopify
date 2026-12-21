@@ -13,6 +13,8 @@ import { FfmpegPool } from './playback/ffmpeg.ts';
 import { Sources } from './playback/sources.ts';
 import { Tickets } from './playback/tickets.ts';
 import { Transcoder } from './playback/transcoder.ts';
+import { Likes } from './user/likes.ts';
+import { Playlists } from './user/playlists.ts';
 
 export interface ServiceOptions {
   dbFile?: string;
@@ -51,12 +53,15 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     log,
     fileOf: async (id) => (await sources.find(id))?.path ?? null,
   });
+  const library = new Library(db);
   return {
     config,
     db,
     log,
     accounts,
-    library: new Library(db),
+    library,
+    likes: new Likes(db, library, now),
+    playlists: new Playlists(db, library, artwork, now),
     artwork,
     scanner,
     sources,

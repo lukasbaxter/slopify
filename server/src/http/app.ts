@@ -24,7 +24,10 @@ import type { Sources } from '../playback/sources.ts';
 import type { Tickets } from '../playback/tickets.ts';
 import type { Transcoder } from '../playback/transcoder.ts';
 import { registerLibraryRoutes } from './routes/library.ts';
+import type { Likes } from '../user/likes.ts';
+import type { Playlists } from '../user/playlists.ts';
 import { registerPlaybackRoutes } from './routes/playback.ts';
+import { registerUserDataRoutes } from './routes/userdata.ts';
 import { registerSystemRoutes } from './routes/system.ts';
 
 export const VERSION = '0.2.0-dev';
@@ -41,16 +44,21 @@ export interface Services {
   transcoder: Transcoder;
   tickets: Tickets;
   pool: FfmpegPool;
+  likes: Likes;
+  playlists: Playlists;
   /** For things that happen outside a request, e.g. a scan. */
   log: (message: string) => void;
 }
+
+/** An uploaded file arrives as its bytes. */
+type Body<R> = R extends { consumes: string } ? Buffer : Out<R, 'body'>;
 
 type Out<R, K extends string> = R extends { [P in K]: infer S extends z.ZodType } ? z.output<S> : undefined;
 
 export interface Call<R extends Route> {
   params: Out<R, 'params'>;
   query: Out<R, 'query'>;
-  body: Out<R, 'body'>;
+  body: Body<R>;
   /** The signed-in account. Null only on public routes called without a token. */
   user: R['access'] extends 'public' ? Account | null : Account;
   tokenId: R['access'] extends 'public' ? string | null : string;
@@ -125,6 +133,9 @@ export async function buildApp(services: Services) {
     reply.code(404).send({ error: 'not_found', message: 'No such route' }),
   );
 
+  // Uploaded pictures are handed to the route as bytes, up to 12 MB.
+  app.addContentTypeParser(/^image\//, { parseAs: 'buffer', bodyLimit: 12 * 1024 * 1024 }, (_req, body, done) => done(null, body));
+
   const implemented = new Set<string>();
   const errors = { 400: ApiError, 401: ApiError, 403: ApiError, 404: ApiError };
 
@@ -167,6 +178,9 @@ export async function buildApp(services: Services) {
         if (route.access === 'admin' && req.account.role !== 'admin') {
           throw forbidden('admin_only', 'Only an admin can do that');
         }
+        if (route.consumes && !/^image\//.test(req.headers['content-type'] ?? '')) {
+          throw new HttpError(415, 'unsupported_media_type', 'Send the picture itself, with its image/... content type');
+        }
       },
       handler: async (req, reply) =>
         handler({
@@ -185,6 +199,7 @@ export async function buildApp(services: Services) {
   registerAuthRoutes(implement, services);
   registerLibraryRoutes(implement, services);
   registerPlaybackRoutes(implement, services);
+  registerUserDataRoutes(implement, services);
 
   // The server must do everything the contract promises.
   const missing = Object.values(contractRoutes).filter((r) => !implemented.has(r.id));

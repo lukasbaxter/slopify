@@ -3,6 +3,7 @@
 import { authRoutes } from './auth.ts';
 import { libraryRoutes } from './library.ts';
 import { playbackRoutes } from './playback.ts';
+import { userDataRoutes } from './userdata.ts';
 import { systemRoutes } from './system.ts';
 
 export * from './route.ts';
@@ -11,6 +12,7 @@ export * from './auth.ts';
 export * from './library.ts';
 export * from './playback.ts';
 export * from './system.ts';
+export * from './userdata.ts';
 
 /** Every route the server has. */
-export const routes = { ...systemRoutes, ...authRoutes, ...libraryRoutes, ...playbackRoutes };
+export const routes = { ...systemRoutes, ...authRoutes, ...libraryRoutes, ...playbackRoutes, ...userDataRoutes };

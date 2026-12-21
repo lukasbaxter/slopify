@@ -4,7 +4,7 @@
 // order. SQLite remembers how many have been applied in `user_version`.
 import fs from 'node:fs';
 import path from 'node:path';
-import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
+import { DatabaseSync, type SQLInputValue, type StatementSync } from 'node:sqlite';
 
 const MIGRATIONS_DIR = path.join(import.meta.dirname, '../../migrations');
 
@@ -27,20 +27,41 @@ export class Db {
     this.raw.exec('PRAGMA busy_timeout = 5000');
   }
 
+  /**
+   * Compiled statements, kept by their text. Compiling one for every call
+   * was slow, and each left native memory behind until the garbage collector
+   * got to it: a scan of 100,000 files grew the process to a gigabyte.
+   * The oldest is dropped past a limit, because some statements are built
+   * with a varying number of placeholders.
+   */
+  private readonly statements = new Map<string, StatementSync>();
+
+  private statement(sql: string): StatementSync {
+    let found = this.statements.get(sql);
+    if (found) {
+      // Used again: move it to the young end.
+      this.statements.delete(sql);
+    } else {
+      found = this.raw.prepare(sql);
+      if (this.statements.size >= 400) this.statements.delete(this.statements.keys().next().value!);
+    }
+    this.statements.set(sql, found);
+    return found;
+  }
+
   get<T>(sql: string, ...params: SQLInputValue[]): T | undefined {
-    return this.raw.prepare(sql).get(...params) as T | undefined;
+    return this.statement(sql).get(...params) as T | undefined;
   }
 
   all<T>(sql: string, ...params: SQLInputValue[]): T[] {
-    return this.raw.prepare(sql).all(...params) as T[];
+    return this.statement(sql).all(...params) as T[];
   }
 
   /** Returns how many rows changed. */
   run(sql: string, ...params: SQLInputValue[]): number {
-    return Number(this.raw.prepare(sql).run(...params).changes);
+    return Number(this.statement(sql).run(...params).changes);
   }
 
-  /** Everything `fn` does lands together or not at all. */
   /**
    * All of it or none of it. May be used inside another transaction: the
    * inner one is then a savepoint, undone by itself if it throws.

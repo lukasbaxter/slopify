@@ -25,8 +25,8 @@ export interface Config {
    * is already there is ever overwritten. Has no effect on a read-only library.
    */
   saveToLibrary: boolean;
-  /** An LRCLIB server to ask for lyrics. Empty: do not ask one. */
-  lrclibUrl: string;
+  /** Where plugins that did not come with the server are. */
+  pluginsDir: string;
   /** A Last.fm API account (https://www.last.fm/api/account/create). Both empty: no Last.fm. */
   lastfmApiKey: string;
   lastfmApiSecret: string;
@@ -116,7 +116,7 @@ export function loadConfig(from: Record<string, string | undefined> = process.en
     transcodeConcurrency: int(env.TRANSCODE_CONCURRENCY, 2),
     musicDir: path.resolve(env.MUSIC_DIR ?? './music'),
     saveToLibrary: (env.SAVE_TO_LIBRARY ?? '1') !== '0',
-    lrclibUrl: env.LRCLIB_URL ?? 'https://lrclib.net',
+    pluginsDir: path.resolve(env.PLUGINS_DIR ?? path.join(env.DATA_DIR ?? './data', 'plugins')),
     lastfmApiKey: (env.LASTFM_API_KEY ?? '').trim(),
     lastfmApiSecret: (env.LASTFM_API_SECRET ?? '').trim(),
     listenbrainzUrl: address(env.LISTENBRAINZ_URL),

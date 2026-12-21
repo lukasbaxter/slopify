@@ -13,6 +13,7 @@ import { scrobblingRoutes } from './scrobbling.ts';
 import { sessionRoutes } from './session.ts';
 import { shareRoutes } from './shares.ts';
 import { taskRoutes } from './tasks.ts';
+import { pluginRoutes } from './plugins.ts';
 import { userDataRoutes } from './userdata.ts';
 import { yourLibraryRoutes } from './yourlibrary.ts';
 import { serverRoutes, systemRoutes } from './system.ts';
@@ -33,8 +34,9 @@ export * from './session.ts';
 export * from './shares.ts';
 export * from './system.ts';
 export * from './tasks.ts';
+export * from './plugins.ts';
 export * from './userdata.ts';
 export * from './yourlibrary.ts';
 
 /** Every route the server has. */
-export const routes = { ...systemRoutes, ...authRoutes, ...libraryRoutes, ...playbackRoutes, ...userDataRoutes, ...listeningRoutes, ...yourLibraryRoutes, ...taskRoutes, ...lyricsRoutes, ...sessionRoutes, ...scrobblingRoutes, ...recoRoutes, ...shareRoutes, ...historyRoutes, ...mixRoutes, ...offlineRoutes, ...serverRoutes };
+export const routes = { ...systemRoutes, ...authRoutes, ...libraryRoutes, ...playbackRoutes, ...userDataRoutes, ...listeningRoutes, ...yourLibraryRoutes, ...taskRoutes, ...pluginRoutes, ...lyricsRoutes, ...sessionRoutes, ...scrobblingRoutes, ...recoRoutes, ...shareRoutes, ...historyRoutes, ...mixRoutes, ...offlineRoutes, ...serverRoutes };

@@ -15,6 +15,7 @@ RUN npm ci --omit=dev
 
 COPY packages packages
 COPY server server
+COPY plugins plugins
 COPY docker/entrypoint.sh /usr/local/bin/entrypoint.sh
 # `slopify reset-password` and friends, from `docker exec`.
 RUN printf '#!/bin/sh\nexec node /app/server/src/cli.ts "$@"\n' > /usr/local/bin/slopify \

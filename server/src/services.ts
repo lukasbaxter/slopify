@@ -3,6 +3,8 @@
 import path from 'node:path';
 import { Accounts } from './auth/accounts.ts';
 import { Passkeys } from './auth/passkeys.ts';
+import { Plugins, type FetchLike } from './plugins/plugins.ts';
+import { isSynced, parseLrc } from './lyrics/lrc.ts';
 import { Pairing } from './auth/pairing.ts';
 import { Mail } from './mail/mail.ts';
 import { sendMail, type SendMail } from './mail/smtp.ts';
@@ -17,7 +19,6 @@ import { Artwork } from './library/artwork.ts';
 import { Library } from './library/library.ts';
 import { Scanner } from './library/scanner.ts';
 import { readTags, type TagReader } from './library/tags.ts';
-import { Lrclib } from './lyrics/lrclib.ts';
 import { Lyrics, type LyricsProvider } from './lyrics/lyrics.ts';
 import { FfmpegPool } from './playback/ffmpeg.ts';
 import { Loudness } from './playback/loudness.ts';
@@ -42,6 +43,8 @@ import { Scrobbling, type Fetch } from './user/scrobbling.ts';
 import { YourLibrary } from './user/yourlibrary.ts';
 
 export interface ServiceOptions {
+  /** Tests: what plugins reach instead of the internet. */
+  pluginFetch?: FetchLike;
   /** Tests: where mail goes instead of to a mail server. */
   sendMail?: SendMail;
   dbFile?: string;
@@ -63,6 +66,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const db = openDb(options.dbFile ?? path.join(config.dataDir, 'slopify.db'));
   const artwork = new Artwork(db, config.dataDir, config.cacheDir);
   const accounts = new Accounts(db, config, now);
+  const plugins = new Plugins({ db, log, version: VERSION, ...(options.pluginFetch && { fetch: options.pluginFetch }) });
   const scanner = new Scanner({
     db,
     artwork,
@@ -94,7 +98,21 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const lyrics = new Lyrics({
     db,
     musicDir: config.musicDir,
-    providers: options.lyricsProviders ?? (config.lrclibUrl ? [new Lrclib(config.lrclibUrl, `Slopify/${VERSION}`)] : []),
+    // What a plugin answers is text; here it becomes lines.
+    providers: () => [
+      ...(options.lyricsProviders ?? []),
+      ...plugins.providers('lyrics').map(({ plugin, ask }) => ({
+        name: plugin,
+        find: async (song: Parameters<typeof ask>[0]) => {
+          const found = await ask(song);
+          if (!found) return null;
+          if (found.instrumental) return { kind: 'instrumental' as const, lines: [] };
+          const lines = parseLrc(found.synced || found.plain || '').filter((l) => l.text || l.startMs !== null);
+          if (!lines.some((l) => l.text)) return null;
+          return { kind: isSynced(lines) ? ('synced' as const) : ('plain' as const), lines };
+        },
+      })),
+    ],
     saveToLibrary: config.saveToLibrary,
     now,
     log,
@@ -119,6 +137,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     log,
     accounts,
     passkeys: new Passkeys(db, config, accounts, now),
+    plugins,
     pairing: new Pairing(accounts, now),
     mail: new Mail({ db, config, accounts, now, send: options.sendMail ?? sendMail, log }),
     library,

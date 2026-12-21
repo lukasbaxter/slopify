@@ -1,9 +1,13 @@
+import { fileURLToPath } from 'node:url';
 import { loadConfig } from './core/config.ts';
 import { buildApp } from './http/app.ts';
 import { createServices } from './services.ts';
 
 const config = loadConfig();
 const services = createServices(config);
+// The plugins that come with the server, then the ones added to this one.
+await services.plugins.load(fileURLToPath(new URL('../../plugins', import.meta.url)), true);
+await services.plugins.load(config.pluginsDir, false);
 const app = await buildApp(services);
 
 const firstAdmin = await services.accounts.ensureFirstAdmin();

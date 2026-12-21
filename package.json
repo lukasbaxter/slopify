@@ -9,7 +9,7 @@
   "workspaces": ["packages/*", "server"],
   "scripts": {
     "start": "npm start -w server",
-    "check": "tsc --noEmit -p packages/contract && tsc --noEmit -p server",
+    "check": "tsc --noEmit -p packages/contract && tsc --noEmit -p server && tsc --noEmit -p plugins",
     "test": "npm test -w server",
     "openapi": "npm run -s openapi -w server"
   },

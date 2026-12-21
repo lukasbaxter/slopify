@@ -17,6 +17,7 @@ import {
 import type { z } from 'zod';
 import type { Account, Accounts } from '../auth/accounts.ts';
 import type { Passkeys } from '../auth/passkeys.ts';
+import type { Plugins } from '../plugins/plugins.ts';
 import type { Pairing } from '../auth/pairing.ts';
 import type { Mail } from '../mail/mail.ts';
 import type { Config } from '../core/config.ts';
@@ -65,6 +66,7 @@ import { registerHistoryRoutes } from './routes/history.ts';
 import { registerOfflineRoutes } from './routes/offline.ts';
 import type { History } from '../user/history.ts';
 import { registerTaskRoutes } from './routes/tasks.ts';
+import { registerPluginRoutes } from './routes/plugins.ts';
 import { registerUserDataRoutes } from './routes/userdata.ts';
 import { registerSessionSocket } from './socket.ts';
 import { registerSystemRoutes } from './routes/system.ts';
@@ -77,6 +79,7 @@ export interface Services {
   db: Db;
   accounts: Accounts;
   passkeys: Passkeys;
+  plugins: Plugins;
   pairing: Pairing;
   mail: Mail;
   library: Library;
@@ -343,6 +346,7 @@ export async function buildApp(services: Services) {
   registerListeningRoutes(implement, services);
   registerYourLibraryRoutes(implement, services);
   registerTaskRoutes(implement, services);
+  registerPluginRoutes(implement, services);
   registerLyricsRoutes(implement, services);
   registerSessionRoutes(implement, services);
   registerScrobblingRoutes(implement, services);

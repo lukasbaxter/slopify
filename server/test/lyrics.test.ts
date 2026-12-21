@@ -3,7 +3,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { parseLrc, toLrc } from '../src/lyrics/lrc.ts';
-import { Lrclib } from '../src/lyrics/lrclib.ts';
 import type { Found, LyricsProvider, Wanted } from '../src/lyrics/lyrics.ts';
 import { testServer } from './helpers.ts';
 
@@ -161,33 +160,4 @@ test('the lyrics task goes through songs without lyrics', async () => {
   await t.call('POST', '/tasks/lyrics/run', { token: t.token });
   await t.services.scheduler.idle();
   assert.equal(t.asked.length, 0);
-});
-
-test('LRCLIB: the exact recording first, else the nearest in length; an outage is an error', async () => {
-  const calls: string[] = [];
-  const server = (routes: Record<string, { status: number; body?: unknown }>) =>
-    new Lrclib('https://lyrics.example/', 'Test/1', async (url, headers) => {
-      calls.push(url);
-      assert.equal(headers['user-agent'], 'Test/1');
-      const r = routes[new URL(url).pathname] ?? { status: 404 };
-      return { status: r.status, json: async () => r.body };
-    });
-  const wanted = { title: 'Song', artist: 'Band', album: 'LP', durationMs: 200_400 };
-
-  const exact = await server({ '/api/get': { status: 200, body: { duration: 200, instrumental: false, syncedLyrics: '[00:01.00]hi', plainLyrics: 'hi' } } }).find(wanted);
-  assert.deepEqual(exact, { kind: 'synced', lines: [{ startMs: 1000, text: 'hi' }] });
-  assert.equal(calls[0], 'https://lyrics.example/api/get?track_name=Song&artist_name=Band&album_name=LP&duration=200');
-
-  const searched = await server({
-    '/api/search': { status: 200, body: [
-      { duration: 240, instrumental: false, syncedLyrics: '[00:01.00]the live version', plainLyrics: null },
-      { duration: 202, instrumental: false, syncedLyrics: null, plainLyrics: 'plain but right' },
-      { duration: 203, instrumental: false, syncedLyrics: '[00:02.00]synced and right', plainLyrics: null },
-    ] },
-  }).find(wanted);
-  assert.deepEqual(searched, { kind: 'synced', lines: [{ startMs: 2000, text: 'synced and right' }] });
-
-  assert.deepEqual(await server({ '/api/get': { status: 200, body: { duration: 200, instrumental: true, syncedLyrics: null, plainLyrics: null } } }).find(wanted), { kind: 'instrumental', lines: [] });
-  assert.equal(await server({}).find(wanted), null);
-  await assert.rejects(server({ '/api/get': { status: 503 } }).find(wanted), /503/);
 });

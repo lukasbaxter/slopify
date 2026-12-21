@@ -120,7 +120,6 @@ password is printed in the log once.
 | `MUSIC_DIR` | `./music` | The music folder. Read, never written. |
 | `SCAN_CONCURRENCY` | `4` | Files read at once during a scan |
 | `SAVE_TO_LIBRARY` | `1` | Lyrics that were looked up are also saved beside the music as `.lrc`. Never overwrites. `0`: the library is never written. |
-| `LRCLIB_URL` | `https://lrclib.net` | The lyrics server to ask. Empty: none. |
 | `LASTFM_API_KEY`, `LASTFM_API_SECRET` | empty | A Last.fm API account. Both empty: no Last.fm. |
 | `LISTENBRAINZ_URL` | empty | Where listens go in the ListenBrainz format, e.g. `https://api.listenbrainz.org/1` or a Koito server. |
 | `PUBLIC_URL` | empty | The address people outside reach the server at, e.g. `https://music.example.org`. Used to write out links for others. |
@@ -136,6 +135,7 @@ password is printed in the log once.
 | `BACKUP_DIR` | `<data>/backups` | Where the nightly copies of the database go. Best on another disk than the data. |
 | `PASSKEY_ORIGINS` | empty | Besides `PUBLIC_URL`, where an app asking for a passkey may be, comma-separated (an Android app: `android:apk-key-hash:...`). |
 | `APPLE_APP_IDS` | empty | Apple apps that may use this server's passkeys, as `TEAMID.bundle.id`, comma-separated. Served at `/.well-known/apple-app-site-association`. |
+| `PLUGINS_DIR` | `<data>/plugins` | Where plugins of your own go: one folder each, with a `plugin.ts` or `plugin.js`. |
 | `SHARING` | `1` | Public links. `0`: none can be made and none work. |
 | `SHARE_MAX_DAYS` | `365` | The longest a public link may last. |
 | `SHARE_MAX_ZIP_GB` | `2` | The largest album or playlist a visitor may download as one zip. |
@@ -160,3 +160,19 @@ reads the value from that file. Use it for secrets.
 The server refuses to start if a route in the contract has no handler, and
 the access rule comes from the contract, so neither can be forgotten.
 `npm run openapi` prints the contract as an OpenAPI document.
+
+## Plugins
+
+Slopify by itself is the streaming service: your music folder, accounts,
+playback, playlists. It asks no outside service for anything. Everything
+that does (looking up lyrics and pictures, and more to come) is a plugin,
+switched on and set up by an admin in the app.
+
+- The plugins that come with the server are in [`plugins/`](plugins).
+  `open` (lyrics from LRCLIB) is on from the start; switch it off and the
+  server talks to nobody.
+- Your own go in the plugins folder of the data directory: one folder
+  each, holding a `plugin.ts` or `plugin.js`. They are read at start.
+- What a plugin is and can do is one short file:
+  [`server/src/plugins/api.ts`](server/src/plugins/api.ts).
+- A plugin runs inside the server with all its rights. Add only ones you trust.

@@ -1,0 +1,87 @@
+// What a plugin is. This file is the whole agreement between Slopify and a
+// plugin, and it imports nothing, so a plugin author can read it top to
+// bottom (or copy it) and know everything there is.
+//
+// Slopify itself never asks an outside service for anything. It says what
+// it would like to know (the lyrics of a song, a cover for an album, a
+// picture of an artist); plugins that are switched on answer, asked in
+// order until one has it. What they find, Slopify keeps and files.
+//
+// A plugin is a folder with a file `plugin.ts` (or `plugin.js`) whose
+// default export is a `Plugin`:
+//
+//   import type { Plugin } from '<slopify>/server/src/plugins/api.ts';
+//   export default {
+//     id: 'example', name: 'Example', description: '...', version: '1.0.0',
+//     setup: (host) => ({ albumCover: async (album) => null }),
+//   } satisfies Plugin;
+//
+// The ones that come with Slopify are in `plugins/`; your own go in the
+// plugins folder of the data directory (PLUGINS_DIR). A plugin runs inside
+// the server with all its rights: add only ones you trust.
+
+/** A knob an admin sets in the app. A `secret` (a password, an API key) is stored but never shown again. */
+export type Setting = { key: string; label: string; help?: string } & (
+  | { type: 'select'; options: { value: string; label: string }[]; default: string }
+  | { type: 'number'; min: number; max: number; unit?: string; default: number }
+  | { type: 'toggle'; default: boolean }
+  | { type: 'text'; default: string; placeholder?: string; maxLength?: number }
+  | { type: 'secret' }
+);
+
+export interface Answer {
+  status: number;
+  header(name: string): string | null;
+  json(): Promise<unknown>;
+  text(): Promise<string>;
+  bytes(): Promise<Uint8Array>;
+}
+
+/** What Slopify gives a plugin to work with. */
+export interface Host {
+  /** A setting's value now: the admin's, or the default. A secret that was never set is ''. */
+  setting<T extends string | number | boolean = string>(key: string): T;
+  /** An http(s) request with a time limit and Slopify's name as the user agent. Throws when no answer came. */
+  fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<Answer>;
+  log(message: string): void;
+  /** Slopify's version. */
+  version: string;
+}
+
+export interface SongWanted { title: string; artist: string; album: string; durationMs: number }
+/** Lyrics as text. `synced` is in LRC form ("[00:12.34] line", optionally with <00:12.50> word times). */
+export interface LyricsFound { synced?: string | null; plain?: string | null; instrumental?: boolean }
+
+export interface AlbumWanted { title: string; artist: string; year: number | null; mbid: string | null }
+export interface ArtistWanted { name: string; mbid: string | null }
+/** A picture: where it is, or the picture itself (JPEG, PNG or WebP). */
+export type PictureFound = { url: string } | { bytes: Uint8Array };
+
+/**
+ * What a plugin can answer. Every one is optional. Each returns null for
+ * "I do not have that" and throws for "I could not ask" (the service is
+ * down), so that an outage is not remembered as an answer.
+ */
+export interface Provides {
+  lyrics?(song: SongWanted): Promise<LyricsFound | null>;
+  albumCover?(album: AlbumWanted): Promise<PictureFound | null>;
+  /** A portrait of the artist. */
+  artistPicture?(artist: ArtistWanted): Promise<PictureFound | null>;
+  /** A wide picture for the top of the artist's page. */
+  artistBackdrop?(artist: ArtistWanted): Promise<PictureFound | null>;
+}
+export type Capability = keyof Provides;
+
+export interface Plugin {
+  /** Short, lower case, never changes: settings are kept under it. */
+  id: string;
+  name: string;
+  /** One or two sentences for the admin: what it does and what it talks to. */
+  description: string;
+  version: string;
+  /** On for a server that has never been told otherwise. Default: off. */
+  enabledByDefault?: boolean;
+  settings?: Setting[];
+  /** Called when the plugin is switched on, and again whenever its settings change. */
+  setup(host: Host): Provides | Promise<Provides>;
+}

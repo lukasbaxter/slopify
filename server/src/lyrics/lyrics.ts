@@ -1,5 +1,6 @@
 // A song's lyrics. Looked for, in order: a .lrc file beside the song, the
-// lyrics in the file's own tags, then the lyrics providers (other servers).
+// lyrics in the file's own tags, then the lyrics providers (plugins that are
+// switched on).
 // What a provider finds is kept, and saved as a .lrc beside the song when
 // the library is writable, so it is there for any other player too.
 import fsp from 'node:fs/promises';
@@ -29,18 +30,22 @@ const soon = <T>(work: Promise<T>): Promise<T | null> =>
 export class Lyrics {
   private readonly db: Db;
   private readonly musicDir: string;
-  private readonly providers: LyricsProvider[];
+  /** Asked each time: plugins come and go while the server runs. */
+  private readonly providersNow: () => LyricsProvider[];
+  private get providers() {
+    return this.providersNow();
+  }
   private readonly saveToLibrary: boolean;
   private readonly now: () => number;
   private readonly log: (message: string) => void;
   private readonly looking = new Map<string, Promise<LyricsDoc | null>>();
 
   constructor(deps: {
-    db: Db; musicDir: string; providers: LyricsProvider[]; saveToLibrary: boolean; now: () => number; log: (message: string) => void;
+    db: Db; musicDir: string; providers: () => LyricsProvider[]; saveToLibrary: boolean; now: () => number; log: (message: string) => void;
   }) {
     this.db = deps.db;
     this.musicDir = deps.musicDir;
-    this.providers = deps.providers;
+    this.providersNow = deps.providers;
     this.saveToLibrary = deps.saveToLibrary;
     this.now = deps.now;
     this.log = deps.log;
@@ -129,8 +134,9 @@ export class Lyrics {
   /** Asks the providers in order. Remembers a miss: again daily for a week, then weekly. */
   private async fromProviders(id: string, t: ReturnType<Lyrics['track']>): Promise<LyricsDoc | null> {
     const wanted = { title: t.title, artist: t.artist ?? '', album: t.album, durationMs: t.duration_ms };
-    let answered = this.providers.length === 0;
-    for (const provider of this.providers) {
+    const providers = this.providers;
+    let answered = providers.length === 0;
+    for (const provider of providers) {
       try {
         const found = await provider.find(wanted);
         answered = true;

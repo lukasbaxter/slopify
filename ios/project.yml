@@ -11,13 +11,12 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.1.218"
     CURRENT_PROJECT_VERSION: "1218"
-    # The App Group the app and its widgets share (the snapshot and the covers live in its folder).
-    WIDGET_APP_GROUP: group.com.lukasbaxter.slopify.native
-    # The keychain group earlier builds kept them in; the app still has it to clear it out once.
-    WIDGET_KEYCHAIN_GROUP: com.lukasbaxter.slopify.shared
+# The app's identifier and its groups are in Config.xcconfig, which reads the
+# git-ignored Local.xcconfig after them: a team that cannot use these names
+# gives its own there.
 configFiles:
-  Debug: Local.xcconfig
-  Release: Local.xcconfig
+  Debug: Config.xcconfig
+  Release: Config.xcconfig
 targets:
   Slopify:
     type: application
@@ -30,7 +29,7 @@ targets:
     dependencies: [{ target: SlopifyWidgets }]
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.lukasbaxter.slopify.native
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID)
         CODE_SIGN_ENTITLEMENTS: Slopify/Resources/Slopify.entitlements
         PRODUCT_NAME: Slopify
         TARGETED_DEVICE_FAMILY: "1,2"
@@ -48,7 +47,7 @@ targets:
       - path: Shared
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.lukasbaxter.slopify.native.widgets
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_BUNDLE_ID).widgets
         PRODUCT_NAME: SlopifyWidgets
         TARGETED_DEVICE_FAMILY: "1,2"
         GENERATE_INFOPLIST_FILE: YES

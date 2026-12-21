@@ -1,0 +1,10 @@
+// What the app is called to the system. Local.xcconfig (git-ignored) is read
+// last: it holds DEVELOPMENT_TEAM, and may give other names for a team that
+// cannot register these.
+APP_BUNDLE_ID = com.lukasbaxter.slopify.native
+// The App Group the app and its widgets share (the snapshot and the covers live in its folder).
+WIDGET_APP_GROUP = group.com.lukasbaxter.slopify.native
+// The keychain group earlier builds kept them in; the app still has it to clear it out once.
+WIDGET_KEYCHAIN_GROUP = com.lukasbaxter.slopify.shared
+
+#include? "Local.xcconfig"

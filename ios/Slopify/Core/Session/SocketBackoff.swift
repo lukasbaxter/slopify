@@ -1,7 +1,7 @@
 import Foundation
 
-/// Reconnect delay (API.md §20.2): 1 s, doubling per failure, max 20 s; back to 1 s when the
-/// previous connection lived > 5 s.
+/// Reconnect delay: 1 s, doubling per failure, at most 20 s; back to 1 s when the previous
+/// connection lived longer than 5 s.
 struct SocketBackoff: Equatable, Sendable {
     static let initial: TimeInterval = 1
     static let maximum: TimeInterval = 20
@@ -25,23 +25,15 @@ struct SocketBackoff: Equatable, Sendable {
     }
 }
 
-/// What to do when the socket closes (API.md §20.2).
+/// What to do when the socket closes.
 enum SocketCloseAction: Equatable, Sendable {
     /// Normal path: reconnect with backoff.
     case reconnect
-    /// 1009: a frame was too big. Shrink the queue, then reconnect.
-    case shrinkAndReconnect
-    /// 4000: another socket with our clientId took over. Do not fight it.
-    case replaced
-    /// 4003: token is dead. Stop and sign out.
-    case signedOut
+    /// 4401: the server does not take this sign-in (signed out elsewhere, or the password has
+    /// to be changed first). Stop; the app finds out which with an ordinary request.
+    case unauthorized
 
     init(code: Int?) {
-        switch code {
-        case 4000: self = .replaced
-        case 4003: self = .signedOut
-        case 1009: self = .shrinkAndReconnect
-        default: self = .reconnect
-        }
+        self = code == 4401 ? .unauthorized : .reconnect
     }
 }

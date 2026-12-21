@@ -1,11 +1,11 @@
 import Foundation
 
-/// One WebSocket connection. IO and JSON parsing run on URLSession's queue and a background
-/// task; the session client consumes `events` in order on the main actor.
+/// One WebSocket connection. IO and JSON parsing run on URLSession's queue; the session client
+/// consumes `events` in order on the main actor.
 final class SocketConnection: NSObject, URLSessionWebSocketDelegate, @unchecked Sendable {
     enum Event: Sendable {
         case open
-        case message(SocketMessage)
+        case message(SessionServerMessage)
         /// `code` nil = network failure without a close frame.
         case closed(code: Int?)
     }
@@ -17,7 +17,7 @@ final class SocketConnection: NSObject, URLSessionWebSocketDelegate, @unchecked 
     private var task: URLSessionWebSocketTask!
     private var finished = false
 
-    init(url: URL) {
+    init(request: URLRequest) {
         (events, continuation) = AsyncStream.makeStream(of: Event.self)
         super.init()
         let q = OperationQueue()
@@ -26,9 +26,9 @@ final class SocketConnection: NSObject, URLSessionWebSocketDelegate, @unchecked 
         let cfg = URLSessionConfiguration.default
         cfg.waitsForConnectivity = false
         session = URLSession(configuration: cfg, delegate: self, delegateQueue: q)
-        task = session.webSocketTask(with: url)
-        // Before hello the server closes frames > 2 KB; after it, a queue can be up to 4 MiB.
-        task.maximumMessageSize = 8 * 1024 * 1024
+        task = session.webSocketTask(with: request)
+        // A session carries the current song and twenty more with all their fields.
+        task.maximumMessageSize = 4 * 1024 * 1024
     }
 
     func start() { task.resume() }
@@ -60,13 +60,16 @@ final class SocketConnection: NSObject, URLSessionWebSocketDelegate, @unchecked 
             guard let self else { return }
             switch result {
             case let .success(msg):
-                let parsed: SocketMessage?
+                let data: Data?
                 switch msg {
-                case let .string(s): parsed = SocketMessage.parse(s)
-                case let .data(d): parsed = SocketMessage.parse(d)
-                @unknown default: parsed = nil
+                case let .string(s): data = s.data(using: .utf8)
+                case let .data(d): data = d
+                @unknown default: data = nil
                 }
-                if let parsed { self.continuation.yield(.message(parsed)) }
+                // A message this version cannot read is skipped, never fatal.
+                if let data, let parsed = try? JSONDecoder().decode(SessionServerMessage.self, from: data) {
+                    self.continuation.yield(.message(parsed))
+                }
                 self.receiveLoop()
             case .failure:
                 // The close frame (if any) arrives via the delegate; didComplete always follows.

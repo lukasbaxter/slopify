@@ -10,43 +10,44 @@ import SwiftUI
 struct CardMenuBuilder {
     let app: AppModel
 
-    func album(_ id: String, name: String, artist: String?, artistId: String?) -> MenuSheet {
+    func album(_ id: String, name: String, artist: String?, artistId: String?, art: String? = nil) -> MenuSheet {
         let app = app
-        let songs: () async -> [Track] = { (try? await app.account.api.album(id).tracks) ?? [] }
-        var items = playItems(context: id, songs)
+        var items = playItems(.album(id: id)) { try await app.account.api.call(Routes.album, params: .init(id: id)).tracks }
         if let artistId, !artistId.isEmpty { items.append(MenuItem(L("Go to artist")) { app.nav.open(.artist(id: artistId)) }) }
-        items.append(MenuItem(L("Share")) { TrackMenuBuilder.share(.album, id: id, title: name, by: artist, account: app.account) })
-        return MenuSheet(header: MenuHeader(art: .cover(.album(id: id, art: nil)), title: name, subtitle: artist), items: items)
+        items.append(MenuItem(L("Share")) { TrackMenuBuilder.share(.album(id: id), title: name, by: artist, account: app.account) })
+        return MenuSheet(header: MenuHeader(art: .cover(.art(art)), title: name, subtitle: artist), items: items)
     }
 
-    func artist(_ id: String, name: String) -> MenuSheet {
+    func artist(_ id: String, name: String, art: String? = nil) -> MenuSheet {
         let app = app
-        let songs: () async -> [Track] = {
-            let mix = (try? await app.account.api.mix(id, limit: 100, mode: "radio").items) ?? []
-            return StreamPolicy.dropDisliked(mix, prefs: app.account.prefs)
-        }
-        var items = playItems(context: id, songs)
-        items.append(MenuItem(L("Share")) { TrackMenuBuilder.share(.artist, id: id, title: name, by: nil, account: app.account) })
-        return MenuSheet(header: MenuHeader(art: .cover(.artist(id: id, image: nil), round: true), title: name), items: items)
+        var items = playItems(.artist(id: id)) { try await app.account.api.call(Routes.artistTracks, params: .init(id: id), query: .init(limit: 200)).items }
+        items.append(MenuItem(L("Share")) { TrackMenuBuilder.share(.artist(id: id), title: name, by: nil, account: app.account) })
+        return MenuSheet(header: MenuHeader(art: .cover(.art(art), round: true), title: name), items: items)
     }
 
-    func playlist(_ id: String, name: String) -> MenuSheet {
+    func playlist(_ id: String, name: String, art: String? = nil) -> MenuSheet {
         let app = app
-        let songs: () async -> [Track] = { (try? await app.account.api.playlist(id).tracks) ?? [] }
-        return MenuSheet(header: MenuHeader(title: name), items: playItems(context: id, songs))
+        let items = playItems(.playlist(id: id)) { try await app.account.api.call(Routes.playlist, params: .init(id: id)).tracks }
+        return MenuSheet(header: MenuHeader(art: art == nil ? .none : .cover(.art(art)), title: name), items: items)
     }
 
     func likedSongs() -> MenuSheet {
         let app = app
-        let songs: () async -> [Track] = { (try? await app.account.api.likes(full: true).items) ?? [] }
-        return MenuSheet(header: MenuHeader(art: .liked, title: L("Liked Songs")), items: playItems(context: "liked", songs))
+        let items = playItems(.liked) { try await app.account.api.call(Routes.likedTracks, query: .init(limit: 500)).items.map(\.track) }
+        return MenuSheet(header: MenuHeader(art: .liked, title: L("Liked Songs")), items: items)
     }
 
-    private func playItems(context: String, _ songs: @escaping () async -> [Track]) -> [MenuItem] {
+    /// "Play" is the session's own play of the thing; "Add to queue" needs its songs first.
+    private func playItems(_ source: PlayBody.Source, _ songs: @escaping () async throws -> [Track]) -> [MenuItem] {
         let player = app.player
         return [
-            MenuItem(L("Add to queue")) { Task { let t = await songs(); if !t.isEmpty { player.addToQueue(t) } } },
-            MenuItem(L("Play")) { Task { let t = await songs(); if !t.isEmpty { player.play(t, startAt: 0, context: context) } } },
+            MenuItem(L("Add to queue")) {
+                Task {
+                    guard let t = try? await songs(), !t.isEmpty else { return }
+                    player.addToQueue(t)
+                }
+            },
+            MenuItem(L("Play")) { player.play(source) },
             .separator,
         ]
     }

@@ -2,88 +2,92 @@ import XCTest
 @testable import Slopify
 
 final class StreamPolicyTests: XCTestCase {
-    func testQualityMapping() {
-        XCTAssertEqual(StreamPolicy.profile(forQuality: "original"), "alac")
-        XCTAssertEqual(StreamPolicy.profile(forQuality: "high"), "aac-320")
-        XCTAssertEqual(StreamPolicy.profile(forQuality: "normal"), "aac-160")
-        XCTAssertEqual(StreamPolicy.profile(forQuality: "low"), "aac-96")
-        XCTAssertEqual(StreamPolicy.profile(forQuality: nil), "aac-320")
+    private func track(_ id: String, album: String = "al1", ms: Int = 240_000, gain: Double? = nil, albumGain: Double? = nil) -> Track {
+        var t = makeTrack(id, albumId: album)
+        t.durationMs = ms
+        t.gain = .init(track: gain, album: albumGain)
+        return t
+    }
+    private let fromAlbum = PlayContext(kind: .album, id: "al1", name: nil)
+    private let fromPlaylist = PlayContext(kind: .playlist, id: "al1", name: nil)
+
+    func testAlbumGainOnlyWhenPlayedFromThatAlbum() {
+        let t = track("a")
+        XCTAssertEqual(StreamPolicy.normMode(track: t, context: fromAlbum, normalize: true), .album)
+        XCTAssertEqual(StreamPolicy.normMode(track: t, context: fromPlaylist, normalize: true), .track, "a playlist with the album's id is not the album")
+        XCTAssertEqual(StreamPolicy.normMode(track: t, context: nil, normalize: true), .track)
+        XCTAssertNil(StreamPolicy.normMode(track: t, context: fromAlbum, normalize: false))
     }
 
-    func testPhoneVsTabletPref() {
-        XCTAssertEqual(StreamPolicy.quality(prefs: [:], tablet: false), "high")
-        XCTAssertEqual(StreamPolicy.quality(prefs: [:], tablet: true), "original")
-        let p: [String: JSONValue] = ["phoneQuality": .string("low"), "quality": .string("normal")]
-        XCTAssertEqual(StreamPolicy.quality(prefs: p, tablet: false), "low")
-        XCTAssertEqual(StreamPolicy.quality(prefs: p, tablet: true), "normal")
+    func testGainFallsBackFromAlbumToTrackToNothing() {
+        XCTAssertEqual(StreamPolicy.gainDb(track: track("a", gain: -3, albumGain: -5), mode: .album), -5)
+        XCTAssertEqual(StreamPolicy.gainDb(track: track("a", gain: -3), mode: .album), -3)
+        XCTAssertEqual(StreamPolicy.gainDb(track: track("a", gain: -3, albumGain: -5), mode: .track), -3)
+        XCTAssertEqual(StreamPolicy.gainDb(track: track("a"), mode: .track), 0)
+        XCTAssertEqual(StreamPolicy.gainDb(track: track("a", gain: -3), mode: nil), 0)
     }
 
-    func testNormModeAlbumOnlyFromItsAlbum() {
-        let t = makeTrack("a", album: "al1")
-        XCTAssertEqual(StreamPolicy.normMode(track: t, context: "al1", normalize: true), "album")
-        XCTAssertEqual(StreamPolicy.normMode(track: t, context: "pl_x", normalize: true), "track")
-        XCTAssertEqual(StreamPolicy.normMode(track: t, context: nil, normalize: true), "track")
-        XCTAssertNil(StreamPolicy.normMode(track: t, context: "al1", normalize: false))
-        XCTAssertTrue(StreamPolicy.normalize(prefs: [:]))
-        XCTAssertFalse(StreamPolicy.normalize(prefs: ["normalize": .bool(false)]))
+    func testThePhoneAppliesGainOnlyWhereTheServerDidNotAndNeverAmplifies() {
+        let quiet = track("a", gain: -6), loud = track("b", gain: 4)
+        XCTAssertEqual(StreamPolicy.clientGain(track: quiet, context: nil, normalize: true, lossless: false), 1, "the server baked it in")
+        XCTAssertEqual(StreamPolicy.clientGain(track: quiet, context: nil, normalize: true, lossless: true), 0.501, accuracy: 0.001)
+        XCTAssertEqual(StreamPolicy.clientGain(track: loud, context: nil, normalize: true, lossless: true), 1, "AVPlayer cannot go above 1")
+        XCTAssertEqual(StreamPolicy.clientGain(track: quiet, context: nil, normalize: false, lossless: true), 1)
     }
 
-    func testGainRule() {
-        let both = makeTrack("a", gain: Gain(track: -6, album: -4))
-        XCTAssertEqual(StreamPolicy.gainDb(track: both, mode: "album"), -4)
-        XCTAssertEqual(StreamPolicy.gainDb(track: both, mode: "track"), -6)
-        let trackOnly = makeTrack("b", gain: Gain(track: -3, album: nil))
-        XCTAssertEqual(StreamPolicy.gainDb(track: trackOnly, mode: "album"), -3, "album falls back to track")
-        XCTAssertEqual(StreamPolicy.gainDb(track: makeTrack("c"), mode: "track"), 0, "unmeasured plays as is")
-        XCTAssertEqual(StreamPolicy.gainDb(track: both, mode: nil), 0)
+    func testTheStallCapGoesOneRungDown() {
+        XCTAssertEqual(StreamPolicy.capped(.alac), .aac320)
+        XCTAssertEqual(StreamPolicy.capped(.aac320), .aac160)
+        XCTAssertEqual(StreamPolicy.capped(.aac160), .aac96)
+        XCTAssertEqual(StreamPolicy.capped(.aac96), .aac96)
     }
 
-    func testClientGainOnlyForLossless() {
-        let t = makeTrack("a", gain: Gain(track: -6.0206, album: nil))
-        XCTAssertEqual(StreamPolicy.clientGain(track: t, context: nil, normalize: true, profile: "aac-320"), 1)
-        XCTAssertEqual(StreamPolicy.clientGain(track: t, context: nil, normalize: true, profile: "alac"), 0.5, accuracy: 0.001)
-        XCTAssertEqual(StreamPolicy.clientGain(track: t, context: nil, normalize: false, profile: "alac"), 1)
-        let loud = makeTrack("b", gain: Gain(track: 4, album: nil))
-        XCTAssertEqual(StreamPolicy.clientGain(track: loud, context: nil, normalize: true, profile: "alac"), 1, "positive gain capped")
+    func testAnAlbumInOrderIsAlwaysGaplessAndFadesAreAtMostAThirdOfASong() {
+        let a = track("a"), b = track("b"), other = track("c", album: "al2"), short = track("d", album: "al2", ms: 9000)
+        func plan(_ cur: Track, _ next: Track, _ ctx: PlayContext?, fade: Double = 6, gapless: Bool = true, one: Bool = false, sleep: Bool = false) -> AudioTransition {
+            StreamPolicy.transition(current: cur, next: next, context: ctx, crossfade: fade, gapless: gapless, repeatOne: one, sleepAfterCurrent: sleep)
+        }
+        XCTAssertEqual(plan(a, b, fromAlbum), .gapless, "an album played in order never fades")
+        XCTAssertEqual(plan(a, other, fromAlbum), .crossfade(6))
+        XCTAssertEqual(plan(a, b, fromPlaylist), .crossfade(6))
+        XCTAssertEqual(plan(a, short, nil), .crossfade(3))
+        XCTAssertEqual(plan(a, b, nil, fade: 0), .gapless)
+        XCTAssertEqual(plan(a, b, nil, fade: 0, gapless: false), AudioTransition.none)
+        XCTAssertEqual(plan(a, b, nil, one: true), AudioTransition.none)
+        XCTAssertEqual(plan(a, b, nil, sleep: true), AudioTransition.none)
     }
 
-    func testTransitionPlan() {
-        let a = makeTrack("a", album: "al1", ms: 200_000), b = makeTrack("b", album: "al1", ms: 200_000)
-        let c = makeTrack("c", album: "al2", ms: 9_000)
-        XCTAssertEqual(StreamPolicy.transition(current: a, next: b, context: "al1", crossfade: 5, gapless: true, repeatOne: false, sleepEndOfTrack: false), .gapless, "album in order never fades")
-        XCTAssertEqual(StreamPolicy.transition(current: a, next: b, context: "pl", crossfade: 5, gapless: true, repeatOne: false, sleepEndOfTrack: false), .crossfade(5))
-        XCTAssertEqual(StreamPolicy.transition(current: a, next: c, context: nil, crossfade: 5, gapless: true, repeatOne: false, sleepEndOfTrack: false), .crossfade(3), "a third of the shorter song")
-        XCTAssertEqual(StreamPolicy.transition(current: a, next: b, context: nil, crossfade: 0, gapless: false, repeatOne: false, sleepEndOfTrack: false), AudioTransition.none)
-        XCTAssertEqual(StreamPolicy.transition(current: a, next: b, context: nil, crossfade: 5, gapless: true, repeatOne: false, sleepEndOfTrack: true), AudioTransition.none)
-        XCTAssertEqual(StreamPolicy.crossfadeSetting(prefs: ["crossfade": .number(30)]), 12)
+    func testWhatAnAddressSaysAboutTheStream() {
+        XCTAssertEqual(Delivered(AudioItem(id: "e", url: URL(fileURLWithPath: "/files/a.m4a"))), .file)
+        XCTAssertEqual(Delivered(AudioItem(id: "e", url: URL(string: "http://s.test/api/v1/stream/a/hls/master.m3u8?max=alac&t=x")!)), .hls(profile: .alac))
+        XCTAssertEqual(Delivered(AudioItem(id: "e", url: URL(string: "http://s.test/api/v1/stream/a/hls/master.m3u8?t=x")!)), .hls(profile: .aac320))
     }
+}
 
-    func testWarmIds() {
-        let rows = tracks("a", "b", "c", "d", "e").map { QueueEntry(track: $0) }
-        XCTAssertEqual(StreamPolicy.warmIds(entries: rows, index: 0, repeatAll: false), ["b", "c", "d"])
-        XCTAssertEqual(StreamPolicy.warmIds(entries: rows, index: 4, repeatAll: false), [])
-        XCTAssertEqual(StreamPolicy.warmIds(entries: rows, index: 4, repeatAll: true), ["a"])
-    }
+@MainActor
+final class StreamSourceTests: XCTestCase {
+    func testDownloadedFilesFirstElseTheStreamAtThePickedQualityWithATicketNeverTheToken() async throws {
+        StubServer.reset()
+        StubServer.answer = { _ in .json(#"{"ticket":"tick et","expiresAt":\#(SocketClock.localNow() + 86_400_000)}"#) }
+        let api = APIClient(baseURL: URL(string: "http://server.test/music")!, token: "secret-token", deviceId: "me", session: StubServer.session())
+        let prefs = Prefs(defaults: UserDefaults(suiteName: "src-\(UUID().uuidString)")!, tablet: false)
+        let source = StreamSource(api: api, prefs: prefs, localFile: { $0 == "kept" ? URL(fileURLWithPath: "/files/kept.m4a") : nil }, linkWatch: nil)
+        let album = PlayContext(kind: .album, id: "al1", name: nil)
 
-    func testDislikesDropped() {
-        let p: [String: JSONValue] = ["dislikes": .object(["b": .number(1)])]
-        XCTAssertEqual(StreamPolicy.dropDisliked(tracks("a", "b", "c"), prefs: p).map(\.id), ["a", "c"])
-    }
-
-    func testVolumeStepper() {
-        var s = VolumeStepper()
-        XCTAssertEqual(s.step(from: 50, step: 1, now: 1000), 55)
-        XCTAssertNil(s.step(from: 55, step: 1, now: 1100), "one step per 300 ms")
-        XCTAssertEqual(s.step(from: 55, step: 1, now: 1400), 60)
-        XCTAssertEqual(s.step(from: 60, step: 1, now: 1800), 65)
-        XCTAssertEqual(s.step(from: 65, step: 1, now: 2200), 70)
-        XCTAssertNil(s.step(from: 70, step: 1, now: 2600), "a run goes at most 20 up")
-        XCTAssertEqual(s.step(from: 70, step: 1, now: 6000), 75, "after a 3 s rest")
-        XCTAssertEqual(s.step(from: 75, step: -1, now: 6400), 70)
-    }
-
-    func testCappedProfile() {
-        XCTAssertEqual(StreamPolicy.capped("alac"), "aac-320")
-        XCTAssertEqual(StreamPolicy.capped("aac-96"), "aac-96")
+        XCTAssertEqual(source.item(for: entry("kept"), context: album)?.url, URL(fileURLWithPath: "/files/kept.m4a"))
+        XCTAssertNil(source.item(for: entry("a"), context: album), "no ticket yet")
+        let ok = await source.prepare()
+        XCTAssertTrue(ok)
+        let item = try XCTUnwrap(source.item(for: entry("a"), context: album))
+        XCTAssertEqual(item.id, "e-a", "named after the queue entry")
+        XCTAssertEqual(item.url.path, "/music/api/v1/stream/a/hls/master.m3u8")
+        let query = URLComponents(url: item.url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        XCTAssertEqual(query.first { $0.name == "max" }?.value, "aac-320", "a phone's default")
+        XCTAssertEqual(query.first { $0.name == "norm" }?.value, "album")
+        XCTAssertEqual(query.first { $0.name == "t" }?.value, "tick et")
+        XCTAssertFalse(item.url.absoluteString.contains("secret-token"))
+        // The address in use moved: the next item is built on the new one.
+        api.baseURL = URL(string: "http://10.0.0.2:8100")!
+        XCTAssertEqual(source.item(for: entry("a"), context: nil)?.url.host, "10.0.0.2")
     }
 }

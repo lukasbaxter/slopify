@@ -268,6 +268,8 @@ public enum ContractEncoding {
 public enum Routes {
     /// What every path starts with.
     public static let apiPrefix = "/api/v1"
+    /// The live connection (a WebSocket), under `apiPrefix`. Signed in by the Authorization header.
+    public static let sessionSocketPath = "/session/socket"
 }
 
 // MARK: - auth.ts

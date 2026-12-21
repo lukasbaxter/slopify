@@ -46,9 +46,15 @@ extension APIClient {
         let snapped = size.map { want in Self.artSizes.first { $0 >= want } ?? Self.artSizes[Self.artSizes.count - 1] }
         return try? url(Routes.art, params: .init(id: id), query: .init(size: snapped))
     }
-}
 
-// NEXT: (session step) the session socket (`GET /api/v1/session/socket`) is not among the
-// generated `Routes`: the contract describes it in a comment only. Have the generator emit its
-// path before building the address here. A native socket can send the Authorization header,
-// so it needs neither a ticket nor the token in its address.
+    /// The live connection's address on `base`: ws for http, wss for https. A native socket
+    /// sends the Authorization header, so the address carries neither a ticket nor the token.
+    nonisolated static func sessionSocketURL(base: URL) -> URL? {
+        guard var c = URLComponents(url: base, resolvingAgainstBaseURL: false) else { return nil }
+        var prefix = c.percentEncodedPath
+        while prefix.hasSuffix("/") { prefix.removeLast() }
+        c.percentEncodedPath = prefix + Routes.apiPrefix + Routes.sessionSocketPath
+        c.scheme = c.scheme == "https" ? "wss" : "ws"
+        return c.url
+    }
+}

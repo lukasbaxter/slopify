@@ -126,8 +126,4 @@ enum TrackMenu {
 
     /// `by` of a track share: the artist names (no album-artist fallback).
     static func shareBy(_ t: Track) -> String { t.artists.map(\.name).filter { !$0.isEmpty }.joined(separator: ", ") }
-
-    // NEXT: (actions step) "Exclude from your taste profile" is the server's hidden tracks now
-    // (`Routes.hiddenTrackIds`, `hideTrack`, `unhideTrack`), no longer `prefs.dislikes`: a small
-    // store like `Likes` feeds `State.excluded` and `Actions.exclude`.
 }

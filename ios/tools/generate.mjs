@@ -37,8 +37,12 @@ const HOIST = {
   'Session.Device': 'OutputDevice',
 };
 
-/** The socket's two unions, by their export names in session.ts. */
-const SOCKET = { file: 'session.ts', client: 'ClientMessage', server: 'ServerMessage' };
+/**
+ * The socket's two unions, by their export names in session.ts, and its path under the
+ * prefix. The contract names the path in a comment only (a WebSocket is not a route), so
+ * it is written here and checked against that comment.
+ */
+const SOCKET = { file: 'session.ts', client: 'ClientMessage', server: 'ServerMessage', path: '/session/socket' };
 
 /** Names a generated top-level type may not take. */
 const FORBIDDEN_TOP = new Set([
@@ -1156,6 +1160,9 @@ async function generate() {
   }
   // The socket: one union is only sent, the other only received.
   const socketFile = contract.files.find((f) => f.name === SOCKET.file);
+  if (!readFileSync(join(contractDir, SOCKET.file), 'utf8').includes(`GET ${contract.prefix}${SOCKET.path},`)) {
+    fail(SOCKET.file, `the socket is no longer described as "GET ${contract.prefix}${SOCKET.path}": set SOCKET.path to where it lives now`);
+  }
   for (const [dir, exportName] of [['in', SOCKET.client], ['out', SOCKET.server]]) {
     const schema = socketFile?.exports[exportName];
     const id = schema && meta(schema).id;
@@ -1206,6 +1213,8 @@ async function generate() {
     'public enum Routes {',
     '    /// What every path starts with.',
     `    public static let apiPrefix = ${swiftString(contract.prefix)}`,
+    '    /// The live connection (a WebSocket), under `apiPrefix`. Signed in by the Authorization header.',
+    `    public static let sessionSocketPath = ${swiftString(SOCKET.path)}`,
     '}',
   );
 

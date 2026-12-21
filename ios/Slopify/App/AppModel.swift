@@ -1,96 +1,163 @@
 import SwiftUI
 
-/// Owns the long-lived objects and wires them together. Injected into the environment.
+/// The one place the long-lived objects are built and wired together. Everything else gets
+/// them from the environment (see `SlopifyApp`); nothing reaches for a shared instance.
 @MainActor @Observable
 final class AppModel {
-    let account = Account()
-    let session = SessionClient()
-    let player = Player()
+    let connectivity = Connectivity()
+    let account: Account
+    /// The account's settings, likes, hidden songs and playlists, kept whole for every screen.
+    let prefs = Prefs()
     let likes = Likes()
-    let nav = Navigator()
-    /// Your Library's data (playlists, saved albums, followed artists, layout) for every screen.
-    let library: LibraryStore
+    let hidden = HiddenTracks()
+    let playlists = Playlists()
     /// Songs kept on this device ("Download for offline").
-    let offline = OfflineStore()
+    let offline: OfflineStore
     let themeStore: ThemeStore
-    /// Feeds the home screen widgets.
-    private var widgets: WidgetFeed?
+    /// The live connection to the play session.
+    let session: SessionClient
+    let player: Player
+    let nav = Navigator()
+    /// Feeds the home screen widgets (Home hands it the recent shortcuts).
+    @ObservationIgnored private(set) var widgets: WidgetFeed!
 
-    private var started = false
+    @ObservationIgnored private let lockScreen: NowPlayingCenter
+    /// The `start` under way: a second caller waits for it instead of running another.
+    @ObservationIgnored private var starting: Task<Void, Never>?
+    /// The sign-in the first loads were made for.
+    @ObservationIgnored private var loadedFor: String?
 
-    /// The running app's model, for scenes outside SwiftUI (the CarPlay scene delegate).
-    static weak var current: AppModel?
+    init(downloads: OfflineBackgroundTransport) {
+        let connectivity = connectivity
+        account = Account(connectivity: connectivity)
+        let api = account.api
+        offline = OfflineStore(transport: { downloads })
+        themeStore = ThemeStore(prefs: prefs)
+        session = SessionClient(device: DeviceInfo(account.device))
 
-    init() {
-        themeStore = ThemeStore(account: account)
-        library = LibraryStore()
-        LibraryStore.shared = library
-        library.onLibraryChanged = { [weak self] in
-            self?.session.sendPrefs(["_libraryChanged": .number(Date().timeIntervalSince1970 * 1000)])
-        }
-        OfflineStore.shared = offline
-        player.localFile = { [weak offline] id in offline?.localFile(id) }
-        player.onOfflinePlay = { [weak offline] id, at in offline?.recordPlay(id, at: at) }
-        offline.onFinished = { ToastCenter.shared.show(OfflineRules.finishedText($0), seconds: 5) }
-        Connectivity.shared.onChange = { [weak offline] off in
-            ToastCenter.shared.offline = off
-            if !off { offline?.wentOnline() }
-        }
-        ToastCenter.shared.offline = Connectivity.shared.offline
-        ToastCenter.shared.themeStore = themeStore
-        Localizer.shared.follow(account)
-        account.onBaseChanged = { [weak self] base in self?.session.move(to: base) }
-        account.onPrefsPatched = { [weak self] patch in self?.session.sendPrefs(patch) }
-        session.onLike = { [weak self] id, liked in self?.likes.remote(id, liked: liked) }
-        session.onPrefs = { [weak self] patch in
-            self?.account.applyRemotePrefs(patch)
-            // The patch rides along so the library store can skip its own layout rev.
-            if patch["_libraryLayout"] != nil || patch["_libraryChanged"] != nil { NotificationCenter.default.post(name: .libraryChanged, object: patch) }
-        }
-        session.onSignedOut = { [weak self] in self?.account.signedOutBySession() }
-        likes.attach(account.api)
+        // The player: one engine behind the output, the session's intents in front.
+        let offline = offline
+        let source = StreamSource(api: api, prefs: prefs, localFile: { [weak offline] id in offline?.localFile(id) }, linkWatch: LinkWatch())
+        let output = LocalOutput(makeEngine: { AVAudioOutput() }, audioSession: AudioSessionController(), source: source, prefs: prefs)
+        player = Player(api: api, link: session, output: output, offline: .init(
+            isOffline: { [weak connectivity] in connectivity?.offline == true },
+            has: { [weak offline] id in offline?.has(id) == true },
+            recordPlay: { [weak offline] id, at in offline?.recordPlay(id, at: at) }))
+        lockScreen = NowPlayingCenter(handlers: player.remoteCommandHandlers(), artwork: { await ImageLoader.shared.data($0) })
         player.likes = likes
-        player.attach(account: account, session: session)
-        // Follows sign-in itself: resumes this account's unfinished jobs, forgets them on sign-out.
-        LyricJobStore.shared.attach(account)
-        AppModel.current = self
-        widgets = WidgetFeed(player: player, account: account)
+        player.lockScreen = lockScreen
+        player.onNotice = { ToastCenter.shared.show($0) }
+
+        // Offline: the pill, the downloads, the plays made without a connection.
+        offline.isOffline = { [weak connectivity] in connectivity?.offline == true }
+        offline.noteUnreachable = { [weak connectivity] in connectivity?.note(reachable: false) }
+        offline.onFinished = { ToastCenter.shared.show(OfflineRules.finishedText($0), seconds: 5) }
+        connectivity.onChange = { [weak self] off in
+            ToastCenter.shared.offline = off
+            if !off { self?.backOnline() }
+        }
+        ToastCenter.shared.themeStore = themeStore
+        Localizer.shared.follow(prefs)
+
+        // The account's stores and the live connection.
+        likes.attach(api)
+        hidden.attach(api)
+        playlists.attach(api)
+        playlists.askDuplicate = { song, playlist, showAll in
+            await DuplicateDialog.shared.ask(song: song.title, playlist: playlist.name, showAll: showAll)
+        }
+        account.onBaseChanged = { [weak self] base in self?.session.move(to: base) }
+        session.isOwnChange = { [weak api] id in api?.isOwnChange(id) ?? false }
+        // The server closed the connection on this sign-in: an ordinary request finds out
+        // whether it is dead (the account then signs out) or the password has to be changed.
+        session.onUnauthorized = { [weak self] in Task { await self?.account.refreshAfterSignIn() } }
+        follow("likes") { [weak self] in await self?.likes.refresh(); self?.player.updateLockScreen() }
+        follow("hidden") { [weak self] in await self?.hidden.refresh() }
+        follow("playlists") { [weak self] in await self?.playlists.refresh() }
+        follow("prefs") { [weak self] in await self?.prefs.load() }
+        follow("profile") { [weak self] in await self?.account.refreshAfterSignIn() }
+
+        widgets = WidgetFeed(player: player, account: account) { [weak self] in
+            // Started in the background for this tap: sign-in state and the session come first.
+            await self?.start()
+            guard let player = self?.player else { return }
+            if player.current == nil { await player.load() }
+            await player.togglePlay().value
+        }
     }
 
-    /// Call when signed in (launch, after sign-in, foreground).
+    /// Something of the account's changed on another device: read it again.
+    private func follow(_ topic: String, _ reload: @escaping () async -> Void) {
+        session.onChange(topic) { Task { await reload() } }
+    }
+
+    /// Call whenever the app is signed in and active (launch, after sign-in, foreground). Safe
+    /// to call from several places at once: the calls share one run.
     func start() async {
-        guard account.state == .signedIn, let token = account.api.token else { return }
-        library.attach(api: account.api, userId: account.user?.id)
-        if let main = account.saved?.main, let uid = account.user?.id {
-            let account = account
-            offline.attach(api: account.api, server: OfflineStore.serverKey(main), userId: uid, prefs: { account.prefs })
-        }
-        if !started, let base = account.activeBase {
-            started = true
-            session.connect(base: base, token: token)
-        }
+        if let starting { await starting.value; return }
+        let run = Task { await self.run() }
+        starting = run
+        await run.value
+        starting = nil
+    }
+
+    private func run() async {
+        guard account.state == .signedIn, let user = account.user, let main = account.saved?.main,
+              let token = account.api.token, let base = account.activeBase else { return }
+        prefs.attach(api: account.api, userId: user.id)
+        let prefs = prefs
+        offline.attach(api: account.api, server: OfflineStore.serverKey(main), userId: user.id, prefs: { prefs.values })
+        session.connect(base: base, token: token)
+        // Checks the token and picks home or main (the connection follows a move by itself).
         await account.refreshAfterSignIn()
-        await Localizer.shared.refreshServerDefault(api: account.api)
-        await likes.refresh()
-        // After the first answers, so a launch with no network does not count songs as failed.
-        offline.resume()
+        guard account.state == .signedIn, account.api.token == token else { return }
+        if loadedFor != token {
+            // Once per sign-in. Later changes arrive over the live connection, which also has
+            // everything read again after it was down.
+            loadedFor = token
+            async let a: Void = prefs.load()
+            async let b: Void = likes.refresh()
+            async let c: Void = hidden.refresh()
+            async let d: Void = playlists.refresh()
+            async let e: Void = player.load()
+            _ = await (a, b, c, d, e)
+            // After the first answers, so a launch with no network does not count songs as failed.
+            offline.resume()
+        }
         await offline.flushPlays()
     }
 
-    /// Signed out: nothing of the last account stays in memory (App.jsx `signOut`).
+    /// Signed out: nothing of the last account stays in memory.
     func stop() {
-        started = false
+        loadedFor = nil
         session.disconnect()
+        player.reset()
         nav.reset()
         likes.reset()
-        library.attach(api: account.api, userId: nil)
+        hidden.reset()
+        playlists.reset()
+        prefs.reset()
         offline.detach()
-        Connectivity.shared.reset()
+        connectivity.reset()
     }
-}
 
-extension Notification.Name {
-    /// Playlists / layout changed on another device: re-fetch the library. `object` is the
-    /// socket's prefs patch (`[String: JSONValue]`) when it came from there, else nil.
-    static let libraryChanged = Notification.Name("slopify.libraryChanged")
+    private func backOnline() {
+        offline.wentOnline()
+        if account.state == .signedIn, let base = account.activeBase, let token = account.api.token {
+            session.connect(base: base, token: token)
+        }
+        Task { await offline.flushPlays() }
+    }
+
+    #if DEBUG
+    /// For scripted runs of a debug build (a simulator test against a local server): signs in
+    /// with the account named in the environment, when nobody is signed in.
+    ///   SLOPIFY_DEBUG_SERVER, SLOPIFY_DEBUG_USER, SLOPIFY_DEBUG_PASSWORD
+    func debugSignInIfAsked() async {
+        let env = ProcessInfo.processInfo.environment
+        guard account.state == .signedOut, let address = env["SLOPIFY_DEBUG_SERVER"], let base = URL(string: address),
+              let user = env["SLOPIFY_DEBUG_USER"], let password = env["SLOPIFY_DEBUG_PASSWORD"] else { return }
+        try? await account.signIn(base: base, username: user, password: password)
+    }
+    #endif
 }

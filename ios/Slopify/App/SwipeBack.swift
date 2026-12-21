@@ -4,14 +4,14 @@ import UIKit.UIGestureRecognizerSubclass
 
 /// Swipe right goes back (owner 11-12): on every pushed page of every tab, from anywhere on the
 /// page, scrolled or not. On a tab's root page the same swipe opens the account drawer (Spotify
-/// iOS). Interactive like the edge swipe, because UIKit's own interactive pop runs it:
-/// - iOS 26+: UIKit already has a full-width pop (`interactiveContentPopGestureRecognizer`).
+/// iOS). Only public UIKit is used:
+/// - iOS 26+: UIKit has its own full-width interactive pop (`interactiveContentPopGestureRecognizer`).
 ///   It is made to wait for a blocker pan that recognizes whenever the rules say no, so it only
-///   starts where they say yes. A forwarded pan does not work there: the shared handler ignores
-///   recognizers it does not own (checked on iOS 27).
-/// - iOS 18-25: a full-width pan forwards to the edge swipe's own handler (SloppySwiper).
+///   starts where they say yes, and it tracks the finger like the edge swipe.
 /// - Backstop: UIKit's content pop declines some starts (a shelf at its start, the top bar). Where
 ///   the rules say back and no pop ran, letting go past 80 pt (or a flick) pops without the drag.
+/// - iOS 18-25 have no public full-width pop: there the backstop alone goes back (on release),
+///   and the system edge swipe stays interactive.
 /// Left alone: the system edge swipe, track rows (they queue), drags a view claims
 /// (`claimsHorizontalSwipes`, e.g. chart scrubbing) and shelves scrolled away from their start.
 enum SwipeBack {
@@ -57,20 +57,6 @@ enum SwipeBack {
         }
         return false
     }
-
-    /// The edge-swipe recognizer's private target and action (SloppySwiper). Nil when UIKit
-    /// changes its internals; the stack then keeps only the edge swipe.
-    static func popHandler(of pop: UIGestureRecognizer) -> (NSObject, Selector)? {
-        guard let targets = pop.value(forKey: "targets") as? [NSObject], let entry = targets.first,
-              let target = entry.value(forKey: "target") as? NSObject else { return nil }
-        // The entry describes itself as "(action=handleNavigationTransition:, target=<...>)".
-        let d = entry.description
-        var action = Selector(("handleNavigationTransition:"))
-        if let r = d.range(of: "action="), let end = d[r.upperBound...].firstIndex(where: { $0 == "," || $0 == ")" }) {
-            action = Selector(String(d[r.upperBound..<end]))
-        }
-        return target.responds(to: action) ? (target, action) : nil
-    }
 }
 
 /// Touches that landed on something with its own horizontal drag (track rows, chart scrubbing),
@@ -83,12 +69,12 @@ enum HorizontalTouchClaims {
     static func contains(_ t: UITouch) -> Bool { touches.contains(t) }
 }
 
-/// The full-width pan on a tab's navigation view. `.forward` begins where the swipe may pop (and
-/// drives the pop); `.block` begins where it may not, alongside everything else, so the system
-/// content pop that waits for it fails there; `.drawer` begins on the root page and opens the drawer;
-/// `.backstop` begins where it may pop, alongside everything, and pops on release if nothing else did.
+/// The full-width pan on a tab's navigation view. `.block` begins where the swipe may not pop,
+/// alongside everything else, so the system content pop that waits for it fails there; `.drawer`
+/// begins on the root page and opens the drawer; `.backstop` begins where it may pop, alongside
+/// everything, and pops on release if nothing else did.
 final class SwipeBackPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
-    enum Mode { case forward, block, drawer, backstop }
+    enum Mode { case block, drawer, backstop }
     let mode: Mode
     weak var navigation: UINavigationController?
     var isActiveTab: () -> Bool = { false }
@@ -101,13 +87,12 @@ final class SwipeBackPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
     private var startPoint: CGPoint = .zero
     private var downAt: TimeInterval = 0
 
-    init(mode: Mode, target: Any?, action: Selector?) {
+    init(mode: Mode) {
         self.mode = mode
-        super.init(target: target, action: action)
+        super.init(target: nil, action: nil)
         maximumNumberOfTouches = 1
         delegate = self
-        cancelsTouchesInView = mode == .forward || mode == .drawer
-        delaysTouchesEnded = mode == .forward
+        cancelsTouchesInView = mode == .drawer
         if mode == .drawer || mode == .backstop { addTarget(self, action: #selector(fire)) }
     }
 
@@ -140,7 +125,6 @@ final class SwipeBackPan: UIPanGestureRecognizer, UIGestureRecognizerDelegate {
     func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
         let a = decided
         switch mode {
-        case .forward: return a == .back
         case .block: return a != .back
         case .drawer: return a == .drawer
         case .backstop: return a == .back
@@ -187,6 +171,7 @@ struct SwipeBackInstaller: UIViewRepresentable {
 
     final class Probe: UIView {
         var config: SwipeBackInstaller
+        private let edgePop = EdgePopDelegate()
         init(_ config: SwipeBackInstaller) {
             self.config = config
             super.init(frame: .zero)
@@ -200,15 +185,17 @@ struct SwipeBackInstaller: UIViewRepresentable {
             var pans = nav.view.gestureRecognizers?.compactMap { $0 as? SwipeBackPan } ?? []
             if pans.isEmpty {
                 if #available(iOS 26.0, *), let content = nav.interactiveContentPopGestureRecognizer {
-                    let block = SwipeBackPan(mode: .block, target: nil, action: nil)
+                    let block = SwipeBackPan(mode: .block)
                     content.require(toFail: block)
                     pans.append(block)
-                    pans.append(SwipeBackPan(mode: .backstop, target: nil, action: nil))
-                } else if let pop = nav.interactivePopGestureRecognizer, let (target, action) = SwipeBack.popHandler(of: pop) {
-                    pans.append(SwipeBackPan(mode: .forward, target: target, action: action))
                 }
-                pans.append(SwipeBackPan(mode: .drawer, target: nil, action: nil))
+                pans.append(SwipeBackPan(mode: .backstop))
+                pans.append(SwipeBackPan(mode: .drawer))
                 pans.forEach(nav.view.addGestureRecognizer)
+                // The pages hide the navigation bar, which turns the system edge swipe off:
+                // keep it on for every pushed page of this stack (standard iOS push/pop).
+                edgePop.navigation = nav
+                nav.interactivePopGestureRecognizer?.delegate = edgePop
             }
             for p in pans {
                 p.navigation = nav
@@ -228,6 +215,13 @@ struct SwipeBackInstaller: UIViewRepresentable {
             return nil
         }
     }
+}
+
+/// Lets one stack's edge swipe begin on pushed pages only (on the root there is nothing to pop,
+/// and a pop begun there freezes the stack).
+final class EdgePopDelegate: NSObject, UIGestureRecognizerDelegate {
+    weak var navigation: UINavigationController?
+    func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool { (navigation?.viewControllers.count ?? 0) > 1 }
 }
 
 private struct ClaimRecognizer: UIGestureRecognizerRepresentable {

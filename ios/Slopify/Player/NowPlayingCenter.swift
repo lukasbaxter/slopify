@@ -14,8 +14,8 @@ struct LockScreenInfo: Equatable {
     var index: Int
     var count: Int
     var liked: Bool
-    /// Image id for /api/image/:id (track id; the server serves its album cover).
-    var artId: String
+    /// The cover's address, nil when the song has none.
+    var art: URL?
 }
 
 @MainActor
@@ -36,12 +36,13 @@ final class NowPlayingCenter: NowPlayingPublishing {
         var like: (Bool) -> Bool
     }
 
-    private let artwork: (String) async -> Data?
+    private let artwork: (URL) async -> Data?
     private var last: LockScreenInfo?
-    private var art: (id: String, art: MPMediaItemArtwork)?
+    private var art: (url: URL, art: MPMediaItemArtwork)?
     private var artTask: Task<Void, Never>?
 
-    init(handlers: Handlers, artwork: @escaping (String) async -> Data?) {
+    /// `artwork` loads a cover (the app's image loader, so the lock screen shares its cache).
+    init(handlers: Handlers, artwork: @escaping (URL) async -> Data?) {
         self.artwork = artwork
         let c = MPRemoteCommandCenter.shared()
         func bind(_ cmd: MPRemoteCommand, _ f: @escaping () -> Bool) {
@@ -79,7 +80,16 @@ final class NowPlayingCenter: NowPlayingPublishing {
             return
         }
         MPRemoteCommandCenter.shared().likeCommand.isActive = info.liked
-        var d: [String: Any] = [
+        var d = Self.nowPlayingInfo(info)
+        if let a = art, a.url == info.art { d[MPMediaItemPropertyArtwork] = a.art }
+        center.nowPlayingInfo = d
+        if let url = info.art, art?.url != url { loadArt(url) }
+    }
+
+    /// What the system is told, without the picture. The elapsed time and the rate go in on
+    /// every change (seek, pause, buffering), so the lock screen's own clock stays exact.
+    static func nowPlayingInfo(_ info: LockScreenInfo) -> [String: Any] {
+        [
             MPMediaItemPropertyTitle: info.title,
             MPMediaItemPropertyArtist: info.artist,
             MPMediaItemPropertyAlbumTitle: info.album,
@@ -92,19 +102,16 @@ final class NowPlayingCenter: NowPlayingPublishing {
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
             MPNowPlayingInfoPropertyExternalContentIdentifier: info.id,
         ]
-        if let a = art, a.id == info.artId { d[MPMediaItemPropertyArtwork] = a.art }
-        center.nowPlayingInfo = d
-        if art?.id != info.artId { loadArt(info.artId) }
     }
 
-    private func loadArt(_ id: String) {
+    private func loadArt(_ url: URL) {
         artTask?.cancel()
         artTask = Task { [weak self] in
-            guard let self, let data = await self.artwork(id), !Task.isCancelled,
+            guard let self, let data = await self.artwork(url), !Task.isCancelled,
                   let image = UIImage(data: data) else { return }
             let a = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
-            self.art = (id, a)
-            if self.last?.artId == id, var d = MPNowPlayingInfoCenter.default().nowPlayingInfo {
+            self.art = (url, a)
+            if self.last?.art == url, var d = MPNowPlayingInfoCenter.default().nowPlayingInfo {
                 d[MPMediaItemPropertyArtwork] = a
                 MPNowPlayingInfoCenter.default().nowPlayingInfo = d
             }

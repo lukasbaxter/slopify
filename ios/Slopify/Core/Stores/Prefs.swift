@@ -1,9 +1,6 @@
 import Foundation
 import UIKit
 
-// NEXT: (player step) `Player/StreamPolicy.swift` has its own string forms of quality, profile and
-// normalize read from the prefs dictionary: use `StreamQuality` and the typed `Prefs` there.
-
 /// The streaming quality a person picks in Settings.
 enum StreamQuality: String, Sendable, CaseIterable {
     case original, high, normal, low

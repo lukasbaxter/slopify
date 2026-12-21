@@ -2,27 +2,26 @@ import XCTest
 @testable import Slopify
 
 final class SocketBackoffTests: XCTestCase {
-    func testDoublesToTwentySeconds() {
+    func testDoublesFromOneSecondUpToTwenty() {
         var b = SocketBackoff()
-        let seq = (0..<8).map { _ in b.take() }
-        XCTAssertEqual(seq, [1, 2, 4, 8, 16, 20, 20, 20])
+        XCTAssertEqual((0..<7).map { _ in b.take() }, [1, 2, 4, 8, 16, 20, 20])
     }
 
-    func testResetOnlyAfterLongConnection() {
+    func testOnlyAConnectionThatLivedEarnsAQuickRetry() {
         var b = SocketBackoff()
-        _ = b.take(); _ = b.take()                          // next = 4
-        b.connectionEnded(lived: 3); XCTAssertEqual(b.next, 4)
-        b.connectionEnded(lived: nil); XCTAssertEqual(b.next, 4)
-        b.connectionEnded(lived: 5); XCTAssertEqual(b.next, 4)
-        b.connectionEnded(lived: 5.1); XCTAssertEqual(b.next, 1)
+        _ = b.take(); _ = b.take()
+        b.connectionEnded(lived: nil)
+        XCTAssertEqual(b.take(), 4, "never opened: keeps doubling")
+        b.connectionEnded(lived: 2)
+        XCTAssertEqual(b.take(), 8, "died at once: keeps doubling")
+        b.connectionEnded(lived: 6)
+        XCTAssertEqual(b.take(), 1)
     }
 
-    func testCloseActions() {
-        XCTAssertEqual(SocketCloseAction(code: 4000), .replaced)
-        XCTAssertEqual(SocketCloseAction(code: 4001), .reconnect)
-        XCTAssertEqual(SocketCloseAction(code: 4003), .signedOut)
-        XCTAssertEqual(SocketCloseAction(code: 1009), .shrinkAndReconnect)
+    func testOnlyTheServersRefusalStopsTheClient() {
+        XCTAssertEqual(SocketCloseAction(code: 4401), .unauthorized)
         XCTAssertEqual(SocketCloseAction(code: 1006), .reconnect)
+        XCTAssertEqual(SocketCloseAction(code: 1000), .reconnect)
         XCTAssertEqual(SocketCloseAction(code: nil), .reconnect)
     }
 }

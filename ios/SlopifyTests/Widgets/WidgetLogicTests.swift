@@ -40,22 +40,16 @@ final class WidgetLogicTests: XCTestCase {
         XCTAssertNil(WidgetLink(URL(string: "slopify-widget://album/")!))
         XCTAssertNil(WidgetLink(URL(string: "slopify-widget://nope/x")!))
         XCTAssertEqual(WidgetFeed.route(.album("al1")), .album(id: "al1"))
-        XCTAssertEqual(WidgetFeed.route(.radio(seedId: "t1", name: "S")), .radio(seedId: "t1", name: "S"))
+        XCTAssertEqual(WidgetFeed.route(.radio(seedId: "t1", name: "S")), .radio(seed: RadioSeed(kind: .track, id: "t1"), name: "S"))
         XCTAssertNil(WidgetFeed.route(.nowPlaying))
     }
 
-    func testTilesAreTheFourLatestShortcutsWithoutLikedSongsAndArtistsAreCircles() {
-        let album = { (id: String) in Album(id: id, name: "Album " + id, artist: "X", artistId: nil, year: nil, trackCount: nil, durationMs: nil, cover: "h" + id, addedAt: nil, likedAt: nil) }
-        let shortcuts: [HomeLogic.Shortcut] = [
-            .liked, .album(album("a1")), .artist(.init(id: "ar1", name: "Someone", image: "img")),
-            .playlist(Playlist(id: "p1", name: "Mix", userId: nil, created: nil, updated: nil, trackCount: nil, cover: nil, aiPrompt: nil)),
-            .album(album("a2")), .album(album("a3")),
-        ]
-        let tiles = WidgetFeed.tiles(shortcuts)
-        XCTAssertEqual(tiles.map(\.tile.title), ["Album a1", "Someone", "Mix", "Album a2"])
-        XCTAssertEqual(tiles.map(\.tile.round), [false, true, false, false])
-        XCTAssertEqual(tiles.map { WidgetLink(URL(string: $0.tile.link)!) }, [.album("a1"), .artist("ar1"), .playlist("p1"), .album("a2")])
-        XCTAssertEqual(tiles[1].source, .artist(id: "ar1", image: "img"))
+    func testCoverNamesAreStableAndNeverAPath() {
+        let url = URL(string: "http://s.test/api/v1/art/abc?size=240")!
+        XCTAssertEqual(WidgetFeed.coverName(url), WidgetFeed.coverName(url))
+        XCTAssertNotEqual(WidgetFeed.coverName(url), WidgetFeed.coverName(URL(string: "http://s.test/api/v1/art/abd?size=240")!))
+        XCTAssertTrue(WidgetFeed.coverName(url).hasSuffix(".img"))
+        XCTAssertFalse(WidgetFeed.coverName(url).contains("/"))
     }
 
     func testSnapshotSurvivesTheTripThroughTheSharedFile() throws {

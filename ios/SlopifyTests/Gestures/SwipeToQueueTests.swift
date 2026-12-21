@@ -110,11 +110,14 @@ final class SwipeBackTests: XCTestCase {
         XCTAssertFalse(SwipeBack.backstopPops(dx: 20, vx: 900), "a twitch")
     }
 
-    @MainActor func testPopHandlerIsFound() throws {
+    @MainActor func testTheEdgeSwipeBeginsOnlyWhenThereIsAPageToGoBackTo() throws {
         let nav = UINavigationController(rootViewController: UIViewController())
-        let pop = try XCTUnwrap(nav.interactivePopGestureRecognizer)
-        let (target, action) = try XCTUnwrap(SwipeBack.popHandler(of: pop))
-        XCTAssertTrue(target.responds(to: action))
+        let edge = try XCTUnwrap(nav.interactivePopGestureRecognizer)
+        let delegate = EdgePopDelegate()
+        delegate.navigation = nav
+        XCTAssertFalse(delegate.gestureRecognizerShouldBegin(edge), "on a root it would freeze the stack")
+        nav.pushViewController(UIViewController(), animated: false)
+        XCTAssertTrue(delegate.gestureRecognizerShouldBegin(edge))
     }
 }
 

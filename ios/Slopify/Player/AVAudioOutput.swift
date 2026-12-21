@@ -43,7 +43,7 @@ final class AVAudioOutput: NSObject, AudioEngine {
     private var watchdog: Task<Void, Never>?
     private var lastTime: Double = 0
 
-    /// A song stuck with nothing coming for this long is reloaded (web STUCK_NO_DATA_MS).
+    /// A song stuck with nothing coming for this long is reloaded.
     static let stuckAfter: Double = 30
     static let maxRetries = 5
 

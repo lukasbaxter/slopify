@@ -13,48 +13,41 @@ final class WidgetFeed {
     private var tilesTask: Task<Void, Never>?
     private var tileKey: [String] = []
 
-    init(player: Player, account: Account) {
+    /// `toggle`: what the widget's play / pause button does (the app, started for the tap if need be).
+    init(player: Player, account: Account, toggle: @escaping () async -> Void) {
         self.player = player
         self.account = account
         last = WidgetStore.read() ?? WidgetSnapshot()
-        WidgetBridge.toggle = { [weak self] in await self?.toggle() }
+        WidgetBridge.toggle = toggle
+        if !UserDefaults.standard.bool(forKey: Self.purgedKey) {
+            WidgetStore.removeLegacyKeychainItems()
+            UserDefaults.standard.set(true, forKey: Self.purgedKey)
+        }
         watchPlayer()
-        watchHome()
     }
+
+    private static let purgedKey = "slopify.widget.keychainPurged"
 
     // MARK: - Pure
-
-    /// The shortcuts shown as tiles: Liked Songs has no cover of its own and is left out.
-    static func tiles(_ shortcuts: [HomeLogic.Shortcut]) -> [(tile: WidgetSnapshot.Tile, source: CoverSource)] {
-        var out: [(WidgetSnapshot.Tile, CoverSource)] = []
-        for s in shortcuts {
-            switch s {
-            case .liked: continue
-            case .album(let a): out.append((.init(link: WidgetLink.album(a.id).url.absoluteString, title: a.name, cover: nil, round: false), CoverSource(a)))
-            case .playlist(let p): out.append((.init(link: WidgetLink.playlist(p.id).url.absoluteString, title: p.name, cover: nil, round: false), CoverSource(p)))
-            case .artist(let a): out.append((.init(link: WidgetLink.artist(a.id).url.absoluteString, title: a.name, cover: nil, round: true), .artist(id: a.id, image: a.image)))
-            }
-            if out.count == WidgetLogic.tileCount { break }
-        }
-        return out
-    }
 
     static func coverName(_ url: URL) -> String {
         SHA256.hash(data: Data(url.absoluteString.utf8)).prefix(12).map { String(format: "%02x", $0) }.joined() + ".img"
     }
 
-    static func route(_ link: WidgetLink) -> Route? {
+    static func route(_ link: WidgetLink) -> AppRoute? {
         switch link {
         case .nowPlaying: nil
         case .album(let id): .album(id: id)
         case .playlist(let id): .playlist(id: id)
         case .artist(let id): .artist(id: id)
-        case .radio(let id, let name): .radio(seedId: id, name: name)
+        // The song radio widget links to the radio of what was playing.
+        case .radio(let id, let name): .radio(seed: RadioSeed(kind: .track, id: id), name: name)
         }
     }
 
     // MARK: - Now playing
 
+    /// Observation fires once per registration: look, then register again.
     private func watchPlayer() {
         withObservationTracking {
             _ = (player.current?.id, player.isPlaying, player.isLoading, player.duration, player.progressTick, account.state)
@@ -71,7 +64,7 @@ final class WidgetFeed {
         }
         guard let t = player.current else { return } // nothing loaded yet: keep what was last shown
         var now = WidgetSnapshot.Now(
-            id: t.id, title: t.title, artist: t.creditLine, cover: nil, tint: nil,
+            id: t.id, title: t.title, artist: t.artistLine, cover: nil, tint: nil,
             playing: player.isPlaying && !player.isLoading, position: player.positionNow(),
             duration: player.duration > 0 ? player.duration : t.duration, at: Date())
         if let old = last.now, old.id == t.id {
@@ -82,8 +75,7 @@ final class WidgetFeed {
             if now.cover != nil { return }
         }
         // A new song (or its picture never arrived): fetch the cover, then show it all at once.
-        let api = account.api
-        guard let url = CoverSource(t).url(api, size: 300) else { var s = last; s.now = now; commit(s); return }
+        guard let url = CoverSource(t).url(account.api, size: 300) else { var s = last; s.now = now; commit(s); return }
         nowTask?.cancel()
         nowTask = Task { [weak self] in
             let name = await Self.saveCover(url)
@@ -98,35 +90,32 @@ final class WidgetFeed {
         }
     }
 
-    private func toggle() async {
-        // Started in the background for this tap: sign-in state and the saved queue come first.
-        await AppModel.current?.start()
-        guard player.current != nil else { return }
-        player.togglePlay()
-    }
-
     // MARK: - Recents
 
-    private func watchHome() {
-        withObservationTracking { _ = HomeStore.shared.shortcuts } onChange: { [weak self] in
-            Task { @MainActor in self?.homeChanged(); self?.watchHome() }
-        }
-        homeChanged()
+    /// One of the listener's recent shortcuts as the medium widget shows it.
+    struct Recent {
+        var link: WidgetLink
+        var title: String
+        var cover: CoverSource
+        /// Artists are circles, everywhere.
+        var round = false
     }
 
-    private func homeChanged() {
+    /// Home hands in its shortcuts whenever they change (Liked Songs left out: it has no cover
+    /// of its own). The first `WidgetLogic.tileCount` are shown.
+    func showRecents(_ recents: [Recent]) {
         guard account.state == .signedIn else { return }
-        let picked = Self.tiles(HomeStore.shared.shortcuts)
+        let picked = Array(recents.prefix(WidgetLogic.tileCount))
         let api = account.api
-        let urls = picked.map { $0.source.url(api, size: 240) }
-        let key = zip(picked, urls).map { $0.0.tile.link + "|" + ($0.1?.absoluteString ?? "") }
+        let urls = picked.map { $0.cover.url(api, size: 240) }
+        let key = zip(picked, urls).map { $0.0.link.url.absoluteString + "|" + ($0.1?.absoluteString ?? "") }
         guard key != tileKey, !picked.isEmpty else { return }
         tileKey = key
         tilesTask?.cancel()
         tilesTask = Task { [weak self] in
             var tiles: [WidgetSnapshot.Tile] = []
             for (p, url) in zip(picked, urls) {
-                var t = p.tile
+                var t = WidgetSnapshot.Tile(link: p.link.url.absoluteString, title: p.title, cover: nil, round: p.round)
                 if let url { t.cover = await Self.saveCover(url) }
                 tiles.append(t)
             }

@@ -1,234 +1,215 @@
 import XCTest
 @testable import Slopify
 
-final class FakeSocket: SocketTransport, @unchecked Sendable {
-    let url: URL
-    let events: AsyncStream<SocketConnection.Event>
-    private let cont: AsyncStream<SocketConnection.Event>.Continuation
-    var started = false, closed = false
-    var sent: [[String: Any]] = []
-    init(url: URL) { self.url = url; (events, cont) = AsyncStream.makeStream() }
-    func start() { started = true }
-    func send(_ data: Data) { sent.append(try! JSONSerialization.jsonObject(with: data) as! [String: Any]) }
-    func close() { closed = true; cont.finish() }
-    var types: [String] { sent.compactMap { $0["type"] as? String } }
-}
-
 @MainActor
 final class SessionClientTests: XCTestCase {
-    var sockets: [FakeSocket] = []
-    var client: SessionClient!
+    private var sockets: FakeSockets!
+    private var client: SessionClient!
+    private var sessions: [(Session, Bool)] = []
+    private let base = URL(string: "https://music.test/app")!
 
     override func setUp() async throws {
-        sockets = []
-        let d = UserDefaults(suiteName: "SessionClientTests.\(UUID().uuidString)")!
-        client = SessionClient(defaults: d, makeSocket: { [unowned self] url in
-            let s = FakeSocket(url: url); self.sockets.append(s); return s
-        })
+        let sockets = FakeSockets()
+        self.sockets = sockets
+        sessions = []
+        client = SessionClient(device: thisPhone, followsAppLifecycle: false) { sockets.make($0) }
+        client.onSession = { [weak self] s, fresh in self?.sessions.append((s, fresh)) }
     }
 
-    private var sock: FakeSocket { sockets.last! }
-    private func helloOk(_ id: String = "c_server_given") {
-        client.handle(.message(.helloOk(.init(clientId: id, userId: "u", offsets: ["cast:a": 0.1], now: 1_000, sleep: nil))))
-    }
-    private func np(playing: Bool = true) -> NowPlaying {
-        NowPlaying(itemId: "t", title: "T", artist: "A", playing: playing, position: 5)
+    override func tearDown() async throws { client.disconnect() }
+
+    private func open(_ session: Session = makeSession()) async {
+        let s = sockets.last
+        s.emit(.open)
+        s.emit(.session(session))
+        await eventually { self.client.connection == .connected }
     }
 
-    func testHelloFirstAndDropsBeforeHelloOk() throws {
-        client.connect(base: URL(string: "https://music.example.com")!, token: "tok")
-        XCTAssertEqual(sock.url.absoluteString, "wss://music.example.com/api/ws")
-        XCTAssertTrue(sock.started)
+    func testConnectsToTheSocketWithTheSignInHeaderAndSaysHello() async {
+        client.connect(base: base, token: "tok")
         XCTAssertEqual(client.connection, .connecting)
-        client.send(.toggle, to: "c_b")                    // not open yet: dropped
-        client.handle(.open)
-        XCTAssertEqual(sock.types, ["hello"])
-        let h = sock.sent[0]
-        XCTAssertEqual(h["token"] as? String, "tok"); XCTAssertEqual(h["kind"] as? String, "phone")
-        XCTAssertEqual(h["canPlay"] as? Bool, true); XCTAssertTrue(["phone", "tablet"].contains(h["form"] as? String ?? ""))
-        XCTAssertEqual(h["clientId"] as? String, client.clientId)
-        client.sendPrefs(["a": .bool(true)])               // before hello-ok: dropped
-        XCTAssertEqual(sock.types, ["hello"])
-        helloOk()
+        let s = sockets.last
+        XCTAssertTrue(s.started)
+        XCTAssertEqual(s.request.url?.absoluteString, "wss://music.test/app/api/v1/session/socket")
+        XCTAssertEqual(s.request.value(forHTTPHeaderField: "Authorization"), "Bearer tok")
+        XCTAssertNil(s.request.url?.query, "neither the token nor a ticket in the address")
+        s.emit(.open)
+        await eventually { !s.sent.isEmpty }
+        XCTAssertEqual(s.sent, [.hello(device: thisPhone)])
+        XCTAssertEqual(client.connection, .connecting, "not in until the server answers")
+        s.emit(.session(makeSession(rev: 7)))
+        await eventually { self.client.connection == .connected }
+        XCTAssertEqual(sessions.map(\.0.rev), [7])
+        XCTAssertEqual(sessions.map(\.1), [true], "the first session of a connection is marked")
+        s.emit(.session(makeSession(rev: 8)))
+        await eventually { self.sessions.count == 2 }
+        XCTAssertEqual(sessions.map(\.1), [true, false])
+    }
+
+    func testPlainHttpUsesWs() {
+        XCTAssertEqual(APIClient.sessionSocketURL(base: URL(string: "http://10.0.0.2:8100")!)?.absoluteString, "ws://10.0.0.2:8100/api/v1/session/socket")
+    }
+
+    func testTheSameServerAndTokenAgainIsANoOp() async {
+        client.connect(base: base, token: "tok")
+        await open()
+        client.connect(base: base, token: "tok")
+        XCTAssertEqual(sockets.all.count, 1)
+        client.connect(base: base, token: "other")
+        XCTAssertEqual(sockets.all.count, 2, "another sign-in connects anew")
+        XCTAssertTrue(sockets.all[0].closed)
+    }
+
+    func testDevicesAreKept() async {
+        client.connect(base: base, token: "tok")
+        await open()
+        let list = [ConnectedDevice(id: "me", name: "Test Phone", kind: .phone, canPlay: true, active: true),
+                    ConnectedDevice(id: "web1", name: "Browser", kind: .web, canPlay: true, active: false)]
+        sockets.last.emit(.devices(list))
+        await eventually { self.client.devices == list }
+    }
+
+    func testReportsGoOutOnlyOnceTheServerHasAnswered() async {
+        client.connect(base: base, token: "tok")
+        let state = SessionClientMessage.State(entryId: "e-a", positionMs: 1500, playing: true, controlSeq: 3)
+        XCTAssertFalse(client.report(state), "not connected: the caller reports by request")
+        sockets.last.emit(.open)
+        await eventually { !self.sockets.last.sent.isEmpty }
+        XCTAssertFalse(client.report(state), "hello not answered yet")
+        await open()
+        XCTAssertTrue(client.report(state))
+        XCTAssertEqual(sockets.last.reports, [state])
+    }
+
+    func testChangesFanOutByTopicAndOwnEchoesAreIgnored() async {
+        var likes = 0, playlists = 0
+        client.isOwnChange = { $0 == "mine" }
+        client.onChange("likes") { likes += 1 }
+        let stop = client.onChange("playlists") { playlists += 1 }
+        client.connect(base: base, token: "tok")
+        await open()
+        let s = sockets.last
+        s.emit(.change(.init(topic: "likes", changeId: nil)))
+        s.emit(.change(.init(topic: "likes", changeId: "someone-else")))
+        s.emit(.change(.init(topic: "likes", changeId: "mine")))
+        s.emit(.change(.init(topic: "playlists", changeId: nil)))
+        s.emit(.change(.init(topic: "never-heard-of", changeId: nil)))
+        await eventually { likes == 2 && playlists == 1 }
+        stop()
+        s.emit(.change(.init(topic: "playlists", changeId: nil)))
+        s.emit(.change(.init(topic: "likes", changeId: nil)))
+        await eventually { likes == 3 }
+        XCTAssertEqual(playlists, 1, "unsubscribed")
+    }
+
+    func testAfterAReconnectEverythingIsReadAgainButNotOnTheFirstConnect() async {
+        var likes = 0
+        client.onChange("likes") { likes += 1 }
+        client.connect(base: base, token: "tok")
+        await open()
+        XCTAssertEqual(likes, 0)
+        sockets.last.emit(.closed(code: nil))
+        await eventually { self.client.connection == .disconnected }
+        await eventually(4) { self.sockets.all.count == 2 }   // retried after 1 s
+        await open()
+        XCTAssertEqual(likes, 1, "changes made while it was down were not heard")
+    }
+
+    func testARefusedSignInStopsAndSaysSo() async {
+        var refused = 0
+        client.onUnauthorized = { refused += 1 }
+        client.connect(base: base, token: "tok")
+        sockets.last.emit(.open)
+        sockets.last.emit(.closed(code: 4401))
+        await eventually { refused == 1 }
+        XCTAssertEqual(client.connection, .disconnected)
+        try? await Task.sleep(for: .milliseconds(1300))
+        XCTAssertEqual(sockets.all.count, 1, "no retry")
+        client.connect(base: base, token: "tok")
+        XCTAssertEqual(sockets.all.count, 2, "asked again after a new sign-in")
+    }
+
+    func testAMoveKeepsTheOldSocketUntilTheNewOneIsAnswered() async {
+        client.connect(base: base, token: "tok")
+        await open()
+        let old = sockets.last
+        let home = URL(string: "http://192.168.1.5:8100")!
+        client.move(to: home)
+        XCTAssertEqual(sockets.all.count, 2)
+        XCTAssertEqual(sockets.last.request.url?.host, "192.168.1.5")
+        XCTAssertFalse(old.closed, "make before break: the server must not count this device as gone")
+        sockets.last.emit(.open)
+        await eventually { !self.sockets.last.sent.isEmpty }
+        XCTAssertFalse(old.closed)
+        sockets.last.emit(.session(makeSession(rev: 2)))
+        await eventually { old.closed }
         XCTAssertEqual(client.connection, .connected)
-        XCTAssertEqual(client.clientId, "c_server_given")
-        XCTAssertEqual(client.offsets, ["cast:a": 0.1])
-        client.send(.toggle, to: "c_b")
-        XCTAssertEqual(sock.types, ["hello", "command"])
-        XCTAssertEqual(sock.sent[1]["to"] as? String, "c_b")
+        client.move(to: home)
+        XCTAssertEqual(sockets.all.count, 2, "the same address again is a no-op")
     }
 
-    func testConnectIsIdempotent() {
-        let base = URL(string: "http://h.test")!
-        client.connect(base: base, token: "t")
-        client.connect(base: base, token: "t")
-        XCTAssertEqual(sockets.count, 1)
-        client.connect(base: base, token: "t2")
-        XCTAssertEqual(sockets.count, 2); XCTAssertTrue(sockets[0].closed)
-    }
-
-    func testClaimReassertAndYield() {
-        let base = URL(string: "http://h.test")!
-        client.connect(base: base, token: "t"); client.handle(.open); helloOk()
-        client.claim()
-        XCTAssertEqual(sock.types.last, "claim"); XCTAssertNil(sock.sent.last?["reassert"])
-        XCTAssertTrue(client.claimState.claimed)
-        client.report(np()); client.publishQueue([])
-        // Network drop, reconnect: claim reasserted first, then the last nowplaying.
-        client.handle(.closed(code: 1006))
+    func testBackgroundClosesUnlessThisPhonePlaysAndForegroundReopens() async {
+        var playing = true
+        client.playsHere = { playing }
+        client.connect(base: base, token: "tok")
+        await open()
+        client.background()
+        XCTAssertEqual(client.connection, .connected, "kept while audio plays")
+        playing = false
+        client.background()
         XCTAssertEqual(client.connection, .disconnected)
-        client.connect(base: base, token: "t")             // foreground-style prompt reconnect
-        XCTAssertEqual(sockets.count, 2)
-        client.handle(.open); helloOk()
-        XCTAssertEqual(Array(sock.types.prefix(3)), ["hello", "claim", "nowplaying"])
-        XCTAssertEqual(sock.sent[1]["reassert"] as? Bool, true)
-        XCTAssertGreaterThanOrEqual(sock.sent[1]["ago"] as? Double ?? -1, 0)
-        // Someone else takes over.
-        var got: [(Command, String)] = []
-        client.onCommand = { got.append(($0, $1)) }
-        client.handle(.message(.command(.yield, from: "c_other")))
-        XCTAssertEqual(got.first?.0, .yield); XCTAssertEqual(got.first?.1, "c_other")
-        XCTAssertFalse(client.claimState.claimed)
-        XCTAssertEqual(client.activeClientId, "c_other")
-        // Mirror now: reports are dropped, and a reconnect does not reassert.
-        let before = sock.sent.count
-        client.report(np())
-        XCTAssertEqual(sock.sent.count, before)
-        client.handle(.closed(code: nil))
-        client.connect(base: base, token: "t"); client.handle(.open); helloOk()
-        XCTAssertEqual(sock.types, ["hello"])
+        XCTAssertTrue(sockets.last.closed)
+        XCTAssertTrue(client.suspended)
+        client.connect(base: base, token: "tok")
+        XCTAssertEqual(sockets.all.count, 1, "the app's start does not reopen a suspended socket in the background")
+        client.foreground()
+        XCTAssertEqual(sockets.all.count, 2)
     }
 
-    func testReportGating() {
-        client.connect(base: URL(string: "http://h.test")!, token: "t"); client.handle(.open); helloOk()
-        client.report(np())                                // nobody active: allowed
-        XCTAssertEqual(sock.types.last, "nowplaying")
-        client.handle(.message(.roster(.init(players: [], lanDevices: [], activeClientId: "c_other"))))
-        let n = sock.sent.count
-        client.report(np()); client.report(nil)
-        XCTAssertEqual(sock.sent.count, n)
-        client.handle(.message(.roster(.init(players: [], lanDevices: [], activeClientId: client.clientId))))
-        XCTAssertTrue(client.isActiveHere)
-        client.report(nil)
-        XCTAssertEqual(sock.types.last, "nowplaying"); XCTAssertTrue(sock.sent.last?["nowPlaying"] is NSNull)
+    func testPlayOnTheLockScreenWakesASuspendedSocket() async {
+        client.connect(base: base, token: "tok")
+        await open()
+        client.background()
+        XCTAssertEqual(sockets.all.count, 1)
+        client.wake()
+        XCTAssertEqual(sockets.all.count, 2)
+        XCTAssertFalse(client.suspended)
     }
 
-    func testCloseCodes() {
-        let base = URL(string: "http://h.test")!
-        var signedOut = 0
-        client.onSignedOut = { signedOut += 1 }
-        client.connect(base: base, token: "t"); client.handle(.open); helloOk()
-        client.handle(.closed(code: 4000))                 // replaced: no retry scheduled
-        XCTAssertEqual(client.connection, .disconnected)
-        XCTAssertEqual(client.backoff.next, 1)
-        client.connect(base: base, token: "t"); client.handle(.open)
-        client.handle(.closed(code: 4003))
-        XCTAssertEqual(signedOut, 1)
-        // Stopped: the same connect is a fresh start, but nothing reconnects by itself.
-        XCTAssertEqual(sockets.count, 2)
+    func testForegroundPingsAndASocketThatDoesNotAnswerIsReopened() async {
+        client.playsHere = { true }
+        client.connect(base: base, token: "tok")
+        await open()
+        client.background()
+        client.foreground()
+        await eventually { self.sockets.last.sent.contains(.ping) }
+        XCTAssertEqual(sockets.all.count, 1)
+        await eventually(6) { self.sockets.all.count == 2 }   // no pong within 4 s
     }
 
-    func testBackoffGrowsOnFailures() {
-        client.connect(base: URL(string: "http://h.test")!, token: "t")
-        client.handle(.closed(code: nil))                  // never opened
-        XCTAssertEqual(client.backoff.next, 2)
+    func testAPongKeepsTheSocketAndSetsTheClock() async {
+        client.playsHere = { true }
+        client.connect(base: base, token: "tok")
+        await open()
+        client.foreground()
+        await eventually { self.sockets.last.sent.contains(.ping) }
+        let ahead = SocketClock.localNow() + 60_000
+        sockets.last.emit(.pong(serverTime: ahead))
+        await eventually { abs(self.client.serverNow() - SocketClock.localNow() - 60_000) < 1000 }
+        try? await Task.sleep(for: .milliseconds(4300))
+        XCTAssertEqual(sockets.all.count, 1, "it answered: left alone")
     }
 
-    func testMoveReconnectsSameIdentity() {
-        client.connect(base: URL(string: "https://main.test")!, token: "t"); client.handle(.open); helloOk("c_kept")
-        client.move(to: URL(string: "http://192.168.1.2:8080")!)
-        XCTAssertEqual(sock.url.absoluteString, "ws://192.168.1.2:8080/api/ws")
-        client.handle(.open)
-        XCTAssertEqual(sock.sent[0]["clientId"] as? String, "c_kept")
-        XCTAssertEqual(sock.sent[0]["instance"] as? String, sockets[0].sent[0]["instance"] as? String)
-        helloOk("c_kept")
-        XCTAssertTrue(sockets[0].closed)   // §20.8: once the new socket is in
-        client.move(to: URL(string: "http://192.168.1.2:8080")!)
-        XCTAssertEqual(sockets.count, 2)
-    }
-
-    /// Moving address opens the new socket before closing the old one: the server swaps them
-    /// by client id, so the session never sees the active phone leave ("disconnected while
-    /// active; session paused" for every other device) while its music plays on.
-    func testMoveKeepsTheOldSocketUntilTheNewOneIsUp() {
-        client.connect(base: URL(string: "https://main.test")!, token: "t"); client.handle(.open); helloOk("c_kept")
-        client.claim()
-        client.move(to: URL(string: "http://h.test:8090")!)
-        XCTAssertEqual(sockets.count, 2)
-        XCTAssertFalse(sockets[0].closed, "closed before the new socket is up: the server pauses the session")
-        client.handle(.open)
-        XCTAssertFalse(sockets[0].closed)
-        helloOk("c_kept")
-        XCTAssertTrue(sockets[0].closed, "the old socket is let go once the new one is in")
-        XCTAssertEqual(client.connection, .connected)
-        XCTAssertEqual(sockets[1].types.prefix(2), ["hello", "claim"])
-        // A move whose new socket fails lets the old one go too, and retries as usual.
-        client.move(to: URL(string: "https://main.test")!)
-        XCTAssertFalse(sockets[1].closed)
-        client.handle(.closed(code: nil))
-        XCTAssertTrue(sockets[1].closed)
-        XCTAssertEqual(client.connection, .disconnected)
-    }
-
-    func testStateFromServer() {
-        client.connect(base: URL(string: "http://h.test")!, token: "t"); client.handle(.open); helloOk()
-        var likes: [String] = [], prefs: [[String: JSONValue]] = []
-        client.onLike = { id, _ in likes.append(id) }
-        client.onPrefs = { prefs.append($0) }
-        var remote = np(); remote.serverAt = 1
-        client.handle(.message(.roster(.init(players: [RosterPlayer(id: "c_b", name: "B", nowPlaying: remote)], lanDevices: [], activeClientId: "c_b"))))
-        XCTAssertEqual(client.remoteActive?.id, "c_b")
-        XCTAssertGreaterThanOrEqual(client.playhead(remote), 5)
-        client.handle(.message(.queue(from: "c_b", queue: [])))
-        XCTAssertNotNil(client.queues["c_b"])
-        client.handle(.message(.queue(from: "c_b", queue: nil)))
-        XCTAssertNil(client.queues["c_b"])
-        client.handle(.message(.session(nowPlaying: np(playing: false), queue: [], at: 7)))
-        XCTAssertEqual(client.lastSession?.at, 7)
-        client.handle(.message(.sleep(.init(at: 9, endOfTrack: false))))
-        XCTAssertEqual(client.sleep?.at, 9)
-        client.handle(.message(.sleep(nil)))
-        XCTAssertNil(client.sleep)
-        client.handle(.message(.offset(id: "cast:a", offset: nil)))
-        XCTAssertEqual(client.offsets, [:])
-        client.handle(.message(.like(itemId: "x", liked: true)))
-        client.handle(.message(.prefs(["k": .null])))
-        XCTAssertEqual(likes, ["x"]); XCTAssertEqual(prefs.count, 1)
+    func testDisconnectForgetsEverything() async {
+        client.connect(base: base, token: "tok")
+        await open()
+        sockets.last.emit(.devices([ConnectedDevice(id: "me", name: "Test Phone", kind: .phone, canPlay: true, active: false)]))
+        await eventually { !self.client.devices.isEmpty }
         client.disconnect()
-        XCTAssertEqual(client.players, []); XCTAssertEqual(client.connection, .disconnected)
-    }
-
-    func testSleepMessages() {
-        client.connect(base: URL(string: "http://h.test")!, token: "t"); client.handle(.open); helloOk()
-        client.setSleep(minutes: 30); client.setSleep(minutes: nil); client.setSleepEndOfTrack(); client.sleepDone()
-        let s = sock.sent.suffix(4)
-        XCTAssertEqual(s.map { $0["type"] as? String }, ["sleep", "sleep", "sleep", "sleep"])
-        XCTAssertEqual(s[s.startIndex]["minutes"] as? Int, 30)
-        XCTAssertEqual(s[s.startIndex + 1]["off"] as? Bool, true)
-        XCTAssertEqual(s[s.startIndex + 2]["endOfTrack"] as? Bool, true)
-        XCTAssertEqual(s[s.startIndex + 3]["done"] as? Bool, true)
-    }
-
-    func testQueueDebounced() async throws {
-        client.connect(base: URL(string: "http://h.test")!, token: "t"); client.handle(.open); helloOk()
-        let json = #"[{"Id":"a"},{"Id":"b"}]"#
-        let q = try JSONDecoder().decode([QueueItem].self, from: Data(json.utf8))
-        client.publishQueue(q); client.publishQueue(q)
-        XCTAssertFalse(sock.types.contains("queue"))
-        try await Task.sleep(for: .milliseconds(800))
-        XCTAssertEqual(sock.types.filter { $0 == "queue" }.count, 1)
-    }
-
-    func testRepeatsPlayingReport() async throws {
-        client.connect(base: URL(string: "http://h.test")!, token: "t"); client.handle(.open); helloOk()
-        client.report(np())
-        try await Task.sleep(for: .milliseconds(2300))
-        let reports = sock.sent.filter { $0["type"] as? String == "nowplaying" }
-        XCTAssertEqual(reports.count, 2)
-        let pos = (reports[1]["nowPlaying"] as? [String: Any])?["position"] as? Double ?? 0
-        XCTAssertGreaterThan(pos, 6.5)                     // advanced ~2 s from 5
-        client.report(np(playing: false))
-        try await Task.sleep(for: .milliseconds(2300))
-        XCTAssertEqual(sock.sent.filter { $0["type"] as? String == "nowplaying" }.count, 3)
+        XCTAssertEqual(client.connection, .disconnected)
+        XCTAssertTrue(client.devices.isEmpty)
+        XCTAssertTrue(sockets.last.closed)
+        try? await Task.sleep(for: .milliseconds(1200))
+        XCTAssertEqual(sockets.all.count, 1, "no retry after a wanted close")
     }
 }

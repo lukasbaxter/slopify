@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Tabs, per-tab stacks and the full-screen layers (DECISIONS.md 7).
+/// Tabs, per-tab stacks and the full-screen layers.
 @MainActor @Observable
 final class Navigator {
     enum Tab: Hashable { case home, search, library }
@@ -10,19 +10,18 @@ final class Navigator {
     var nowPlayingOpen = false
     var queueOpen = false
     var drawerOpen = false
-    var deviceSheetOpen = false
     /// Bumped when the lit tab is tapped on its root: the root scrolls to top.
     private(set) var scrollToTop: [Tab: Int] = [:]
 
-    func push(_ r: Route) { paths[tab, default: NavigationPath()].append(r) }
+    func push(_ r: AppRoute) { paths[tab, default: NavigationPath()].append(r) }
     /// One page back on tab `t` (the swipe-back backstop).
     func pop(_ t: Tab) { if paths[t]?.isEmpty == false { paths[t]?.removeLast() } }
 
     /// A list opened from the Home root: zooms from its tile, swipe down hides it.
-    func pushFromHome(_ r: Route) { paths[.home, default: NavigationPath()].append(HomeRoute(route: r)) }
+    func pushFromHome(_ r: AppRoute) { paths[.home, default: NavigationPath()].append(HomeRoute(route: r)) }
 
-    /// From now playing / queue: close them, then open the page (DECISIONS fix).
-    func open(_ r: Route) {
+    /// From now playing / queue / a menu: close the layers, then open the page.
+    func open(_ r: AppRoute) {
         queueOpen = false; nowPlayingOpen = false; drawerOpen = false
         push(r)
     }
@@ -40,7 +39,7 @@ final class Navigator {
 
     func reset() {
         tab = .home; paths = [.home: NavigationPath(), .search: NavigationPath(), .library: NavigationPath()]
-        nowPlayingOpen = false; queueOpen = false; drawerOpen = false; deviceSheetOpen = false
+        nowPlayingOpen = false; queueOpen = false; drawerOpen = false
     }
 
     func binding(_ t: Tab) -> Binding<NavigationPath> {

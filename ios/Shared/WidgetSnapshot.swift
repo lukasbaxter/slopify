@@ -101,84 +101,70 @@ enum WidgetLogic {
     }
 }
 
-/// Where the app leaves the snapshot and the covers for the widget extension: a keychain
-/// access group the two share. (An App Group folder would be the usual place, but it needs
-/// its own provisioning; a shared keychain group comes with every team profile.)
-/// Everything is a no-op (nil / false) where the group is not available.
+/// Where the app leaves the snapshot and the covers for the widget extension: a folder in the
+/// App Group container the two share. Everything is a no-op (nil / false) where the group is
+/// not available (a build signed without it).
 enum WidgetStore {
-    /// `<team prefix><shared id>`, from the Info.plist of whichever target is running.
+    /// The App Group's id, from the Info.plist of whichever target is running.
     static var group: String? {
-        let g = Bundle.main.object(forInfoDictionaryKey: "SlopifyKeychainGroup") as? String
+        let g = Bundle.main.object(forInfoDictionaryKey: "SlopifyAppGroup") as? String
         return g?.isEmpty == false ? g : nil
     }
 
-    private static let service = "slopify.widget"
-    private static let snapshotKey = "snapshot"
-    private static let coverPrefix = "cover:"
-
-    private static func query(_ account: String?) -> [String: Any]? {
-        guard let group else { return nil }
-        var q: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
-                                kSecAttrAccessGroup as String: group]
-        if let account { q[kSecAttrAccount as String] = account }
-        return q
+    private static var folder: URL? {
+        guard let group, let root = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: group) else { return nil }
+        let dir = root.appendingPathComponent("Widgets", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir
     }
 
-    private static func get(_ account: String) -> Data? {
-        guard var q = query(account) else { return nil }
-        q[kSecReturnData as String] = true
-        q[kSecMatchLimit as String] = kSecMatchLimitOne
-        var out: CFTypeRef?
-        return SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess ? out as? Data : nil
-    }
+    private static let snapshotName = "snapshot.json"
 
-    private static func set(_ account: String, _ data: Data) -> Bool {
-        guard let q = query(account) else { return false }
-        let status = SecItemUpdate(q as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        if status == errSecSuccess { return true }
-        guard status == errSecItemNotFound else { return false }
-        var add = q
-        add[kSecValueData as String] = data
-        // The widget is redrawn while the phone is locked too.
-        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
+    /// Covers are named by the app (a hash plus ".img"); anything else is not a file of ours.
+    private static func coverFile(_ name: String) -> URL? {
+        guard !name.isEmpty, !name.contains("/"), name != snapshotName else { return nil }
+        return folder?.appendingPathComponent(name)
     }
 
     static func read() -> WidgetSnapshot? {
-        guard let d = get(snapshotKey) else { return nil }
+        guard let file = folder?.appendingPathComponent(snapshotName), let d = try? Data(contentsOf: file) else { return nil }
         return try? JSONDecoder().decode(WidgetSnapshot.self, from: d)
     }
 
     @discardableResult
     static func write(_ s: WidgetSnapshot) -> Bool {
-        guard let d = try? JSONEncoder().encode(s) else { return false }
-        return set(snapshotKey, d)
+        guard let file = folder?.appendingPathComponent(snapshotName), let d = try? JSONEncoder().encode(s) else { return false }
+        // The widget is redrawn while the phone is locked too.
+        return (try? d.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
     }
 
     static func cover(_ name: String?) -> Data? {
-        guard let name else { return nil }
-        return get(coverPrefix + name)
+        guard let name, let file = coverFile(name) else { return nil }
+        return try? Data(contentsOf: file)
     }
 
     static func hasCover(_ name: String) -> Bool {
-        guard var q = query(coverPrefix + name) else { return false }
-        q[kSecMatchLimit as String] = kSecMatchLimitOne
-        return SecItemCopyMatching(q as CFDictionary, nil) == errSecSuccess
+        coverFile(name).map { FileManager.default.fileExists(atPath: $0.path) } ?? false
     }
 
-    static func saveCover(_ name: String, _ data: Data) -> Bool { set(coverPrefix + name, data) }
+    static func saveCover(_ name: String, _ data: Data) -> Bool {
+        guard let file = coverFile(name) else { return false }
+        return (try? data.write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
+    }
 
     /// Drops every stored cover the snapshot no longer shows.
     static func sweep(keeping: Set<String>) {
-        guard var q = query(nil) else { return }
-        q[kSecReturnAttributes as String] = true
-        q[kSecMatchLimit as String] = kSecMatchLimitAll
-        var out: CFTypeRef?
-        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else { return }
-        for item in items {
-            guard let account = item[kSecAttrAccount as String] as? String, account.hasPrefix(coverPrefix),
-                  !keeping.contains(String(account.dropFirst(coverPrefix.count))), let del = query(account) else { continue }
-            SecItemDelete(del as CFDictionary)
+        guard let folder, let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { return }
+        for name in names where name != snapshotName && !keeping.contains(name) {
+            try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
         }
+    }
+
+    /// Earlier builds kept the snapshot and the covers as keychain items in a group shared
+    /// with the widgets (they outlive the app there). Removes them; the app calls it once.
+    static func removeLegacyKeychainItems() {
+        guard let g = Bundle.main.object(forInfoDictionaryKey: "SlopifyKeychainGroup") as? String, !g.isEmpty else { return }
+        SecItemDelete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "slopify.widget",
+                       kSecAttrAccessGroup as String: g] as CFDictionary)
     }
 }

@@ -168,19 +168,6 @@ extension View {
     func shellContentPadding() -> some View { padding(.bottom, Shell.contentBottom) }
 }
 
-/// Hiding the navigation bar disables the edge-swipe pop; keep it on for every pushed page
-/// (DECISIONS 7: standard iOS push/pop and edge swipe).
-extension UINavigationController: @retroactive UIGestureRecognizerDelegate {
-    override open func viewDidLoad() {
-        super.viewDidLoad()
-        interactivePopGestureRecognizer?.delegate = self
-    }
-
-    public func gestureRecognizerShouldBegin(_ g: UIGestureRecognizer) -> Bool {
-        g == interactivePopGestureRecognizer ? viewControllers.count > 1 : true
-    }
-}
-
 #Preview("Detail scaffold") {
     NavigationStack {
         DetailScaffold(title: "OK Computer", heroColor: ColorMath.phoneHero("#1e3264")) {

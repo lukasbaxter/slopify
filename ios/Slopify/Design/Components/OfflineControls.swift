@@ -96,8 +96,3 @@ struct OfflineDownloadButton: View {
         }
     }
 }
-
-// NEXT: (player step) the pages' play helpers lived here (`OfflineStore.play(_:at:context:player:)`
-// and `playPage`): offline they played only the downloaded songs and toasted
-// "Offline: only downloaded songs play" otherwise. Rebuild them on the session's play intent;
-// the rules are `OfflineStore.playable(_:at:)`, `playablePage(_:)` and `unavailable(_:)`.

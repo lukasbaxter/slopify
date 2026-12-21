@@ -1,8 +1,6 @@
 import SwiftUI
 
-/// Wires `TrackMenu` to the app (App.jsx onLike, onExclude, onAddTo, onNewPlaylistWithTrack,
-/// startMix, syncLyrics, shareItem). Playlists come from `LibraryStore.shared`, likes from
-/// `Likes.toggle`, lyric jobs from `LyricJobStore.shared`.
+/// Wires `TrackMenu` to the app: the queue, likes, hidden songs, playlists, navigation, share.
 ///
 ///     @Environment(AppModel.self) private var app
 ///     @State private var menu: MenuSheet?
@@ -23,13 +21,11 @@ struct TrackMenuBuilder {
     /// - `header` / `style` / `trailing`: the now playing ⋯ sheet.
     func sheet(_ t: Track, remove: ((Track) -> Void)? = nil, downloaded: Bool = false, style: TrackMenu.Style = .row,
                header: MenuHeader? = nil, trailing: [MenuItem] = []) -> MenuSheet {
-        let store = attachedStore()
-        if store.playlists.isEmpty { Task { await store.refreshPlaylists() } }
-        let state = TrackMenu.State(track: t, liked: app.likes.isLiked(t.id),
-                                    excluded: TrackMenu.isExcluded(t.id, prefs: app.account.prefs),
-                                    downloaded: downloaded || app.offline.has(t.id),
-                                    syncing: LyricJobStore.shared.isSyncing(t.id),
-                                    offline: Self.offline, playlists: store.playlists, style: style, trailing: trailing)
+        let playlists = app.playlists
+        if !playlists.loaded { Task { await playlists.refresh() } }
+        let state = TrackMenu.State(track: t, liked: app.likes.isLiked(t.id), excluded: app.hidden.isHidden(t.id),
+                                    downloaded: downloaded || app.offline.has(t.id), offline: app.connectivity.offline,
+                                    playlists: playlists.list, style: style, trailing: trailing)
         return MenuSheet(header: header ?? TrackMenu.header(t), items: TrackMenu.items(state, actions(remove: remove)))
     }
 
@@ -38,33 +34,50 @@ struct TrackMenuBuilder {
         return TrackMenu.Actions(
             addToQueue: { t in app.player.addToQueue([t]) },
             newPlaylist: { t in askName(newPlaylistDialog(seed: t)) },
-            addTo: { p, t in Task { await attachedStore().add([t], to: p) } },
+            addTo: { p, t in add([t], to: p) },
             remove: remove,
             like: { t, _ in like(t) },
             exclude: { t, on in exclude(t, on) },
-            radio: { t in app.nav.open(.radio(seedId: t.id, name: t.title)) },
+            radio: { t in app.nav.open(.radio(seed: RadioSeed(kind: .track, id: t.id), name: t.title)) },
             openArtist: { id in app.nav.open(.artist(id: id)) },
             openAlbum: { id in app.nav.open(.album(id: id)) },
-            syncLyrics: { t in Task { await LyricJobStore.shared.sync(t, api: app.account.api) } },
-            share: { t in share(.track, id: t.id, title: t.title, by: TrackMenu.shareBy(t)) }
+            share: { t in share(.track(id: t.id, albumId: t.album.id), title: t.title, by: TrackMenu.shareBy(t)) }
         )
     }
 
-    static var offline: Bool { Connectivity.shared.offline }
-
     // MARK: Actions
 
-    /// "New playlist" (UI.md 5.4.7): prefilled with the seed's album, creates it with the seed.
+    /// "New playlist": prefilled with the seed's album, creates it with the seed in it.
     func newPlaylistDialog(seed: Track?) -> NameDialog {
-        let store = attachedStore()
+        let playlists = app.playlists
         return NameDialog(title: L("New playlist"), initial: TrackMenu.newPlaylistName(seed), confirm: L("Create")) { name in
             let name = name.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !name.isEmpty else { return }
-            Task { await store.createPlaylist(name: name, with: seed) }
+            Task {
+                do {
+                    _ = try await playlists.create(name: name, tracks: seed.map { [$0] } ?? [])
+                    ToastCenter.shared.show(seed != nil ? L("Added to {name}", ["name": name]) : L("Created {name}", ["name": name]))
+                } catch {
+                    ToastCenter.shared.show(L("Could not create playlist: {error}", ["error": error.localizedDescription]))
+                }
+            }
         }
     }
 
-    /// App.jsx:1013-1028: optimistic toggle, toast, a reverted toggle says "Not saved".
+    /// Every "Add to playlist": asks about songs that are already there, then one toast.
+    func add(_ tracks: [Track], to p: PlaylistSummary) {
+        let playlists = app.playlists
+        Task {
+            do {
+                let r = try await playlists.add(tracks, to: p)
+                ToastCenter.shared.show(PlaylistAdd.toast(added: r.added, skipped: r.skipped, name: p.name))
+            } catch {
+                ToastCenter.shared.show(L("Could not add: {error}", ["error": error.localizedDescription]))
+            }
+        }
+    }
+
+    /// The heart flips at once; the toast follows the server; a flip that did not hold says "Not saved".
     func like(_ t: Track) {
         let likes = app.likes
         let was = likes.isLiked(t.id)
@@ -78,36 +91,28 @@ struct TrackMenuBuilder {
         }
     }
 
-    /// App.jsx:1072-1080: `prefs.dislikes`, then the toast.
+    /// "Exclude from your taste profile": the server's hidden songs.
     func exclude(_ t: Track, _ excluded: Bool) {
-        let account = app.account
-        let map = TrackMenu.dislikes(account.prefs, setting: t.id, excluded: excluded, now: (Date().timeIntervalSince1970 * 1000).rounded())
+        let hidden = app.hidden
         Task {
-            await account.patchPrefs(["dislikes": .object(map)])
-            ToastCenter.shared.show(excluded ? L("Excluded from your taste profile") : L("Included in your taste profile"))
+            do {
+                try await hidden.set(t.id, hidden: excluded)
+                ToastCenter.shared.show(excluded ? L("Excluded from your taste profile") : L("Included in your taste profile"))
+            } catch {
+                ToastCenter.shared.show(L("Not saved: {error}", ["error": String(error.localizedDescription.prefix(60))]))
+            }
         }
     }
 
-    /// `shareItem` (TrackRow.jsx:38-57): the system share sheet with `{main}/?{kind}={id}`.
-    func share(_ kind: TrackMenu.ShareKind, id: String, title: String, by: String?) {
-        Self.share(kind, id: id, title: title, by: by, account: app.account)
+    /// The system share sheet with the page's address on the server's main address.
+    func share(_ target: TrackMenu.ShareTarget, title: String, by: String?) {
+        Self.share(target, title: title, by: by, account: app.account)
     }
 
-    static func share(_ kind: TrackMenu.ShareKind, id: String, title: String, by: String?, account: Account) {
-        guard let main = account.saved?.main, let url = TrackMenu.shareURL(main: main, kind: kind, id: id) else {
+    static func share(_ target: TrackMenu.ShareTarget, title: String, by: String?, account: Account) {
+        guard let main = account.saved?.main, let url = TrackMenu.shareURL(main: main, target) else {
             ToastCenter.shared.show(L("Could not copy the link")); return
         }
         ShareSheet.present(url: url, title: TrackMenu.shareTitle(title, by: by))
-    }
-
-    /// The shared playlists store, pointed at this account; library changes reach other devices.
-    func attachedStore() -> LibraryStore {
-        let store = LibraryStore.shared
-        store.attach(api: app.account.api, userId: app.account.user?.id)
-        if store.onLibraryChanged == nil {
-            let session = app.session
-            store.onLibraryChanged = { session.sendPrefs(["_libraryChanged": .number(Date().timeIntervalSince1970 * 1000)]) }
-        }
-        return store
     }
 }

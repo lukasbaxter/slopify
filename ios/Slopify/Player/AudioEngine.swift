@@ -2,6 +2,7 @@ import Foundation
 
 /// One song as the audio layer sees it.
 struct AudioItem: Equatable, Sendable {
+    /// The queue entry it plays (a song can be in the queue twice).
     var id: String
     var url: URL
     /// Linear gain the player applies itself (<= 1), on top of the user volume.
@@ -12,7 +13,7 @@ struct AudioItem: Equatable, Sendable {
 
 /// How the current song hands over to the preloaded next one when it ends by itself.
 enum AudioTransition: Equatable, Sendable {
-    /// Next is only buffered; the Player starts it after `ended` (sleep timer, repeat one, gapless off).
+    /// Next is only buffered; the output starts it after `ended` (sleep timer, repeat one, gapless off).
     case none
     /// Next starts the moment this one ends (AVQueuePlayer).
     case gapless
@@ -20,7 +21,7 @@ enum AudioTransition: Equatable, Sendable {
     case crossfade(Double)
 }
 
-/// What the Player needs from AVFoundation. Behind a protocol so queue / session logic is
+/// What the output needs from AVFoundation. Behind a protocol so following the session is
 /// testable with a fake.
 @MainActor
 protocol AudioEngine: AnyObject {
@@ -47,7 +48,7 @@ protocol AudioEngineEvents: AnyObject {
     func audioHeard(_ id: String)
     /// Playing but waiting for data.
     func audioWaiting(_ id: String)
-    /// Ended with nothing taking over: the Player decides what is next.
+    /// Ended with nothing taking over: the output decides what is next.
     func audioEnded(_ id: String)
     /// The preloaded next song took over by itself (gapless / crossfade).
     func audioAdvanced(to id: String)
@@ -58,8 +59,8 @@ protocol AudioEngineEvents: AnyObject {
     /// A stall worth noting for the cellular quality cap.
     func audioStarved(_ id: String)
     /// A failed or stuck song is about to be loaded again: what to load. The address in use
-    /// may have moved since the song started (home lost, now on main, API.md §4.4), so a retry
-    /// must not go back to the dead one.
+    /// may have moved since the song started (home lost, now on main), so a retry must not go
+    /// back to the dead one.
     func audioItemForRetry(_ item: AudioItem) -> AudioItem
 }
 

@@ -1,1350 +1,717 @@
 import Foundation
-import UIKit
 
-/// What the UI talks to for playback. Plays locally (AVFoundation) when this device is the
-/// output, and mirrors + remote-controls when another device or speaker is active
-/// (sends Commands through SessionClient). The UI never needs to know which.
+/// What the screens talk to for playback. The server owns the play session (what is playing,
+/// the queue, shuffle, repeat, which device makes the sound); this shows the latest copy and
+/// sends what the listener wants as INTENTS. It never edits a queue of its own.
 ///
-/// OWNER: player task. The public surface below is the contract every screen relies on;
-/// changing it needs the lead.
+///     player.play(.album(id: album.id), tracks: album.tracks, startAt: 3)
+///     player.togglePlay()
+///     player.addToQueue([track])
 ///
-/// Behaviour reference: web/src/player/usePlayer.js (queue rules, advance, transfer,
-/// executeCommand). Pure rules live in PlayQueue / StreamPolicy / SessionReports.
+/// Buttons answer at once: an intent first changes what is shown (and, when this phone is the
+/// output, its own sound), then goes to the server, whose answer replaces the guess.
+///
+/// When this phone is the session's output, `LocalOutput` plays; when another device is, this
+/// only mirrors and the same controls steer that device. With no server in reach, a small
+/// local queue of downloaded songs stands in (`OfflineSession`) until the connection returns.
 @MainActor @Observable
-final class Player {
-    enum Repeat: String, Sendable { case off, all, one }
-    enum Shuffle: String, Sendable { case off, on, smart }
+final class Player: Queueing {
+    // MARK: - What the screens read
 
-    // State the UI renders (local or mirrored).
-    private(set) var queue: [Track] = []
-    /// Parallel to `queue`: added with "Add to queue".
-    private(set) var queuedFlags: [Bool] = []
-    /// Parallel to `queue`: smart-shuffle picks (web `_rec`). All false while mirroring
-    /// (published queues do not carry it).
-    private(set) var recFlags: [Bool] = []
-    private(set) var index: Int = 0
-    var current: Track? { queue.indices.contains(index) ? queue[index] : nil }
+    /// The queue entry that is current, and its song.
+    private(set) var currentEntry: QueueEntry?
+    var current: Track? { currentEntry?.track }
+    /// The songs after the current one, in the order they will play (the server sends about twenty).
+    private(set) var upNext: [QueueEntry] = []
     private(set) var isPlaying = false
-    /// Buffering / not audible yet.
+    /// Asked to play, no sound yet (buffering).
     private(set) var isLoading = false
-    /// Seconds. Observe `progressTick` or use a TimelineView for smooth progress.
+    /// Seconds; moves about twice a second while playing. For a smooth bar read `positionNow()`
+    /// from a `TimelineView`.
     private(set) var position: Double = 0
     private(set) var duration: Double = 0
-    private(set) var repeatMode: Repeat = .off
-    private(set) var shuffle: Shuffle = .off
-    /// What the queue was started from: album id, playlist id, "artist:<id>", "mix:<id>", "genre:<name>".
-    private(set) var context: String?
-    /// 0...100
-    private(set) var volume: Double = 100
-    /// Where the sound is: local, another client, or a speaker.
-    private(set) var output: OutputDevice = .local("This Phone")
-    /// True while mirroring another device.
-    var isRemote: Bool { output.id != "local" || remoteClientId != nil }
-    private(set) var remoteClientId: String?
+    private(set) var repeatMode: Session.Repeat = .off
+    private(set) var shuffle: Session.Shuffle = .off
+    /// What was picked to play ("Playing from ...").
+    private(set) var context: PlayContext?
+    private(set) var sleep: Session.Sleep?
+    /// The device making the sound. Nil: nothing has played yet.
+    private(set) var output: OutputDevice?
+    /// The account's devices that are connected now, this phone included.
+    var devices: [ConnectedDevice] { link.devices }
+    /// Entries in the whole queue, and the current one's place in it (-1: none).
+    private(set) var queueLength = 0
+    private(set) var queueIndex = -1
+    /// Playing the phone's own queue of downloaded songs, because the server is out of reach.
+    private(set) var isOffline = false
     private(set) var error: String?
-    /// How this phone gets the current song: a downloaded file, or HLS capped at a profile.
-    /// nil when nothing is loaded here (mirroring, stopped).
+    /// How this phone gets the current song. Nil when it is not the one playing it.
     private(set) var deliveredProfile: Delivered?
+    /// Goes up with every position update (about every 0.5 s while playing).
+    private(set) var progressTick = 0
 
-    enum Delivered: Equatable, Sendable {
-        case file
-        /// `max` of the HLS master: aac-96 | aac-160 | aac-320 | alac.
-        case hls(profile: String)
+    /// This phone as the session knows it.
+    let device: DeviceInfo
+    /// The session names this phone as the output.
+    var isOutputHere: Bool { output?.id == device.id }
+    /// Another device is making the sound and is connected: this phone is its remote control.
+    var isRemote: Bool { output.map { $0.id != device.id && $0.online } ?? false }
+
+    /// Whether this song is the current one (a row draws itself as playing).
+    func isCurrent(_ track: Track) -> Bool { current?.id == track.id }
+    func isCurrent(trackId: String) -> Bool { current?.id == trackId }
+    /// Whether what plays was picked from this album, playlist, artist... (a page's play button shows pause).
+    func isPlaying(from kind: PlayContext.Kind, id: String? = nil) -> Bool {
+        isPlaying && isContext(kind, id: id)
     }
+    func isContext(_ kind: PlayContext.Kind, id: String? = nil) -> Bool {
+        context?.kind == kind && context?.id == id
+    }
+
+    /// The playhead right now in seconds, for seek bars and lyrics: this phone's own sound when
+    /// it plays, else the session's position moved forward on the server's clock.
+    func positionNow() -> Double {
+        guard let s = shownSession, let cur = s.current else { return 0 }
+        let ms = driving ? (localOutput.positionMs ?? 0) : link.position(of: s)
+        let length = duration > 0 ? duration : cur.track.duration
+        return max(0, length > 0 ? min(ms / 1000, length) : ms / 1000)
+    }
+
+    /// Seconds between what this phone plays and what is heard (Bluetooth); 0 when it is not playing.
+    func outputLag() -> Double { driving ? localOutput.outputLag : 0 }
 
     /// The error strip was tapped.
     func clearError() { if error != nil { error = nil } }
 
-    /// Seconds between what the engine plays and what is heard (AVAudioSession output
-    /// latency), while this phone is the output; 0 otherwise. Clamped to 0...2 like the web.
-    func outputLag() -> Double {
-        guard mirrorTarget == nil, loadedId != nil, isPlaying else { return 0 }
-        let v = audioSession?.outputLatency ?? 0
-        return v.isFinite ? min(2, max(0, v)) : 0
-    }
+    // MARK: - Wiring
 
-    /// Touch-down on a row (TrackRow.jsx `jf.prewarm`): fetch the start of the song's stream so
-    /// a tap that follows starts fast. HLS only, once a minute per song.
-    func prewarm(_ track: Track) {
-        guard let backend, mirrorTarget == nil, localFile?(track.id) == nil else { return }
-        let t = now
-        if let at = prewarmedAt[track.id], t - at < 60_000 { return }
-        prewarmedAt[track.id] = t
-        if prewarmedAt.count > 200 { prewarmedAt = prewarmedAt.filter { t - $0.value < 60_000 } }
-        let norm = StreamPolicy.normMode(track: track, context: model.context, normalize: StreamPolicy.normalize(prefs: prefs()))
-        let master = backend.hlsURL(trackId: track.id, max: profile, norm: norm)
-        Task { await backend.prewarm(master: master) }
-    }
-
-    // Additive public surface (player task).
-    /// Bumps with every position update (about every 0.5 s while playing).
-    private(set) var progressTick = 0
-    /// trackId -> downloaded file. Checked before streaming (offline task sets it).
-    @ObservationIgnored var localFile: ((String) -> URL?)?
-    /// Hearts for NowPlaying reports, queue items and the lock screen's like command.
+    @ObservationIgnored private let api: APIClient
+    @ObservationIgnored private let link: SessionClient
+    @ObservationIgnored private let localOutput: LocalOutput
+    @ObservationIgnored private let offline: OfflineHooks
+    /// The lock screen and Control Centre.
+    @ObservationIgnored var lockScreen: NowPlayingPublishing? { didSet { updateLockScreen() } }
+    /// Hearts, for the lock screen's like button.
     @ObservationIgnored var likes: Likes?
-    /// A play the server could not be told about (no network): queue it for POST /api/plays
-    /// with `client: "offline"` later (§13, §15.1). Offline task sets it.
-    @ObservationIgnored var onOfflinePlay: ((_ trackId: String, _ at: Double) -> Void)?
+    /// Something the listener should read (a toast): "Offline: only downloaded songs play".
+    @ObservationIgnored var onNotice: (String) -> Void = { _ in }
 
-    /// The playhead right now (extrapolated), for lyrics and TimelineViews.
-    func positionNow() -> Double {
-        if let np = mirroredNowPlaying, let link { return clampPos(link.playhead(np), np.duration) }
-        if let engine, loadedId != nil, loadedId == model.current?.track.id { return engine.currentTime }
-        return position
+    /// What the player needs of the downloads.
+    struct OfflineHooks {
+        /// The app counts as offline (Connectivity).
+        var isOffline: () -> Bool = { false }
+        /// The song is on this phone.
+        var has: (String) -> Bool = { _ in false }
+        /// A song played from the offline queue, to hand in later.
+        var recordPlay: (_ trackId: String, _ at: Double) -> Void = { _, _ in }
     }
 
-    // MARK: - Internals
+    // MARK: - State
 
-    @ObservationIgnored private(set) var model = PlayQueue()
-    @ObservationIgnored private var backend: PlayerBackend?
-    @ObservationIgnored private var link: PlayerSessionLink?
-    @ObservationIgnored private var prefs: () -> [String: JSONValue] = { [:] }
-    @ObservationIgnored private var engine: AudioEngine?
-    @ObservationIgnored private var audioSession: AudioSessionControlling?
-    @ObservationIgnored private var lockScreen: NowPlayingPublishing?
-    @ObservationIgnored private var store: PlayerPersistence?
-    @ObservationIgnored private var linkWatch: LinkWatch?
-    @ObservationIgnored private weak var account: Account?
-    @ObservationIgnored private var accountKey: String?
-    @ObservationIgnored var rng = SplitMix64()
-    @ObservationIgnored var isTablet = UIDevice.current.userInterfaceIdiom == .pad
-    /// The client string for POST /api/plays.
-    @ObservationIgnored var playClient = "ios"
-    /// Test hook: run Tasks inline-ish by awaiting this.
-    @ObservationIgnored private(set) var lastTask: Task<Void, Never>?
-
-    /// Track id the engine holds (nil = nothing loaded: restored, yielded, handed off).
-    @ObservationIgnored private(set) var loadedId: String?
-    @ObservationIgnored private var startGen = 0
-    @ObservationIgnored private var lastSkipAt: Double = 0
-    @ObservationIgnored private var heard = false
-    @ObservationIgnored private var heardAt: Double = 0
-    @ObservationIgnored private var wasActiveHere = false
-    @ObservationIgnored private var lastSleepEOT = false
-    @ObservationIgnored private var preparedNextIndex: Int?
-    @ObservationIgnored private var prepareTask: Task<Void, Never>?
-    @ObservationIgnored private var warmTask: Task<Void, Never>?
-    @ObservationIgnored private var extendedFor: String?
-    @ObservationIgnored private var modelVersion = 0
-    @ObservationIgnored private var shownVersion = -1
-    @ObservationIgnored private var publishedVersion = -1
+    /// The server's session, as last accepted.
+    @ObservationIgnored private var server: Session?
+    /// The phone's own queue while the server is out of reach. Nil online.
+    @ObservationIgnored private var local: OfflineSession?
+    /// The session as it will be once the intents on their way are answered.
+    @ObservationIgnored private var optimistic: Session?
+    @ObservationIgnored private var inFlight = 0
+    /// What the published values were last made from.
+    @ObservationIgnored private var shownSession: Session?
+    /// This phone's own sound is the current song: its state is the truth, not the session's.
+    @ObservationIgnored private var driving = false
     @ObservationIgnored private var ticker: Timer?
-    @ObservationIgnored private var lastTickAt: Double = 0
-    @ObservationIgnored private var lastHeadSave: Double = 0
-    @ObservationIgnored private var listen = Listen(id: "", playedFor: 0, logged: true, startedAt: 0)
-    @ObservationIgnored private var localVolume: Double = 100
-    @ObservationIgnored private var stepper = VolumeStepper()
-    @ObservationIgnored private var likedOverride: [String: Bool] = [:]
-    @ObservationIgnored private var interruptedWhilePlaying = false
-    /// The playhead file's last `at` (ms), compared with a server session (§20.4).
-    @ObservationIgnored private(set) var savedAt: Double = 0
-    @ObservationIgnored private var lastSessionAt: Double?
-    @ObservationIgnored private var wasMirroring = false
-    /// After claiming a take-over, the roster still names the old player for a moment.
-    @ObservationIgnored private var claimPendingUntil: Double = 0
-    @ObservationIgnored private var mirrorRQ: [QueueItem]?
-    @ObservationIgnored private var mirrorItemId: String?
-    @ObservationIgnored private var trackCache: [String: Track] = [:]
-    @ObservationIgnored private var resolving: Set<String> = []
-    @ObservationIgnored private var queueSaveTask: Task<Void, Never>?
-    @ObservationIgnored private var notes: [NSObjectProtocol] = []
-    @ObservationIgnored private var prewarmedAt: [String: Double] = [:]
+    @ObservationIgnored private var pendingReport: SessionClientMessage.State?
+    @ObservationIgnored private var reporting: Task<Void, Never>?
+    @ObservationIgnored private var handingBack = false
+    @ObservationIgnored private var warmedAt: [String: Double] = [:]
 
-    private struct Listen { var id: String; var playedFor: Double; var logged: Bool; var startedAt: Double }
-
-    init() {}
-
-    /// Wire to the account and session. Called once by the app.
-    func attach(account: Account, session: SessionClient) {
-        self.account = account
-        let audio = AudioSessionController()
-        let engine = AVAudioOutput()
-        let center = NowPlayingCenter(handlers: lockScreenHandlers(), artwork: { [weak account] id in
-            await account?.api.imageData(id: id, size: 640)
-        })
-        configure(backend: account.api, link: session, prefs: { [weak account] in account?.prefs ?? [:] },
-                  engine: engine, audioSession: audio, lockScreen: center, store: nil)
-        linkWatch = LinkWatch()
-        playClient = Account.deviceName
-        observeAccount()
-        let nc = NotificationCenter.default
-        for name in [UIApplication.didEnterBackgroundNotification, UIApplication.willTerminateNotification] {
-            notes.append(nc.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
-                MainActor.assumeIsolated { self?.flushPersistence() }
-            })
-        }
+    init(api: APIClient, link: SessionClient, output: LocalOutput, offline: OfflineHooks = OfflineHooks()) {
+        self.api = api
+        self.link = link
+        self.localOutput = output
+        self.offline = offline
+        device = link.device
+        link.onSession = { [weak self] s, fresh in self?.accept(s, fresh: fresh) }
+        link.onConnected = { [weak self] in self?.connected() }
+        link.playsHere = { [weak output] in output?.wantPlaying == true }
+        output.onChange = { [weak self] in self?.refresh() }
+        output.report = { [weak self] state in self?.report(state) }
+        output.serverNow = { [weak link] in link?.serverNow() ?? SocketClock.localNow() }
+        output.warm = { [weak self] entries in self?.warm(entries.map(\.track.id)) }
     }
 
-    /// The testable wiring (attach builds the real pieces and calls this).
-    func configure(backend: PlayerBackend, link: PlayerSessionLink, prefs: @escaping () -> [String: JSONValue],
-                   engine: AudioEngine, audioSession: AudioSessionControlling?, lockScreen: NowPlayingPublishing?,
-                   store: PlayerPersistence?) {
-        self.backend = backend
-        self.link = link
-        self.prefs = prefs
-        self.engine = engine
-        self.audioSession = audioSession
-        self.lockScreen = lockScreen
-        engine.events = self
-        link.onCommand = { [weak self] cmd, from in self?.handle(cmd, from: from) }
-        audioSession?.onInterruptionBegan = { [weak self] in self?.interruptionBegan() }
-        audioSession?.onInterruptionEnded = { [weak self] resume in self?.interruptionEnded(resume) }
-        audioSession?.onRouteLost = { [weak self] in self?.routeLost() }
-        audioSession?.onMediaServicesReset = { [weak self] in self?.mediaServicesReset() }
-        if let store { useStore(store) }
-        observeSession()
-        sessionChanged()
+    /// Signed out: nothing of the last account stays.
+    func reset() {
+        local?.close(); local = nil
+        server = nil; optimistic = nil; inFlight = 0
+        pendingReport = nil; reporting?.cancel(); reporting = nil
+        warmedAt = [:]
+        error = nil
+        localOutput.reset()
+        refresh()
     }
 
     // MARK: - Starting playback
 
-    func play(_ tracks: [Track], startAt index: Int = 0, context: String? = nil, shuffle: Bool? = nil) {
-        guard !tracks.isEmpty else { return }
-        let i = tracks.indices.contains(index) ? index : 0
-        if let target = mirrorTarget {
-            if let shuffle { link?.send(.setShuffle(shuffle ? Shuffle.on.rawValue : Shuffle.off.rawValue), to: target) }
-            link?.send(.play(trackIds: tracks.map(\.id), index: i, ctx: context, startAt: nil), to: target)
-            return
+    /// Plays something new: an album, a playlist, an artist, liked songs, the whole library,
+    /// a station, or a list of songs. `tracks` is the list as the page shows it, when it has
+    /// one: it lets the mini player answer before the server does, and it is what plays
+    /// offline (its downloaded songs). `index`: where in `tracks` to start.
+    @discardableResult
+    func play(_ source: PlayBody.Source, tracks: [Track]? = nil, startAt index: Int? = nil, shuffle: Bool? = nil) -> Task<Void, Never> {
+        let context = Self.context(of: source)
+        if offline.isOffline() {
+            playOffline(tracks, startAt: index, context: context, shuffle: shuffle)
+            return Task {}
         }
-        if let shuffle { model.shuffle = shuffle ? .on : .off }
-        localPlay(tracks, at: i, context: context, startAt: 0)
+        leaveOffline()
+        let start = index.flatMap { i in tracks.flatMap { $0.indices.contains(i) ? $0[i] : nil } }
+        // While this phone is a remote control, what is picked plays where the sound already is.
+        let body = PlayBody(source: source, startTrackId: start?.id, startIndex: start == nil ? nil : index, shuffle: shuffle,
+                            deviceId: isRemote ? output?.id : nil)
+        let willShuffle = shuffle ?? (self.shuffle != .off)
+        return send(steers: true, here: !isRemote, guess: { s in
+            guard let tracks, !tracks.isEmpty else { return }
+            // Shuffled without a chosen song, the server picks: nothing to show yet.
+            guard let first = start ?? (willShuffle ? nil : tracks.first) else { return }
+            let at = tracks.firstIndex { $0.id == first.id } ?? 0
+            s.current = QueueEntry(id: Self.pendingId, origin: .context, track: first)
+            s.upNext = willShuffle ? [] : tracks.dropFirst(at + 1).prefix(20).enumerated().map {
+                QueueEntry(id: "\(Self.pendingId)-\($0.offset)", origin: .context, track: $0.element)
+            }
+            s.context = context
+            s.playing = true
+            s.positionMs = 0
+            if !self.isRemote { s.device = OutputDevice(id: self.device.id, name: self.device.name, kind: self.device.kind, canPlay: true, online: true) }
+        }, { try await $0.call(Routes.play, body: body) }, unreachable: { [weak self] in
+            // The server could not be reached after all: what is downloaded plays.
+            self?.playOffline(tracks, startAt: index, context: context, shuffle: shuffle)
+        })
     }
 
-    func playNext(_ tracks: [Track]) {
-        guard !tracks.isEmpty else { return }
-        // The protocol has no "play next": the closest command is enqueue.
-        if let target = mirrorTarget { link?.send(.enqueue(trackIds: tracks.map(\.id)), to: target); return }
-        mutate { _ = $0.insertNext(tracks) }
-        afterQueueEdit()
-    }
-
-    func addToQueue(_ tracks: [Track]) {
-        guard !tracks.isEmpty else { return }
-        if let target = mirrorTarget { link?.send(.enqueue(trackIds: tracks.map(\.id)), to: target); return }
-        localAdd(tracks)
+    /// Plays a list of songs that is not one of the server's own lists (search results, a mix).
+    @discardableResult
+    func play(tracks: [Track], startAt index: Int = 0, name: String? = nil, shuffle: Bool? = nil) -> Task<Void, Never> {
+        guard !tracks.isEmpty else { return Task {} }
+        return play(.tracks(.init(ids: tracks.map(\.id), name: name)), tracks: tracks, startAt: index, shuffle: shuffle)
     }
 
     // MARK: - Transport
 
-    func togglePlay() {
-        if let target = mirrorTarget {
-            // Ask for the opposite of what is shown, never a flip (web toggle).
-            if let np = mirroredNowPlaying { link?.send(.setPlaying(!np.playing), to: target) } else { link?.send(.toggle, to: target) }
-            return
+    @discardableResult
+    func togglePlay() -> Task<Void, Never> { isPlaying ? pause() : resume() }
+
+    @discardableResult
+    func pause() -> Task<Void, Never> {
+        guard shownSession?.current != nil else { return Task {} }
+        let at = positionMsNow()
+        if let local { return took(local.pause(at: at)) }
+        let mine = isOutputHere
+        return send(steers: true, done: mine, act: mine ? { $0.pause() } : nil,
+                    guess: { s in s.playing = false; s.positionMs = at }, { try await $0.call(Routes.pause) })
+    }
+
+    /// Carries on playing. With no device playing, this phone takes over.
+    @discardableResult
+    func resume() -> Task<Void, Never> {
+        guard let entry = shownSession?.current else { return Task {} }
+        let at = positionMsNow()
+        if let local { return took(local.resume(at: at)) }
+        let mine = isOutputHere
+        return send(steers: true, here: !isRemote, done: mine, act: mine ? { $0.resume(entry, at: Double(at)) } : nil,
+                    guess: { s in s.playing = true; s.positionMs = at }, { try await $0.call(Routes.resume) })
+    }
+
+    @discardableResult
+    func next() -> Task<Void, Never> {
+        if let local { return took(local.next()) }
+        let following = shownSession?.upNext.first
+        // A guessed entry has no id the server knows: nothing to play until it has answered.
+        let mine = isOutputHere && following.map { !$0.id.hasPrefix(Self.pendingId) } == true
+        return send(steers: true, done: mine, act: mine ? { out in following.map { out.skip(to: $0) } } : nil, guess: { s in
+            guard let following else { return }
+            s.current = following
+            s.upNext.removeFirst()
+            s.index += 1
+            s.positionMs = 0
+        }, { try await $0.call(Routes.next) })
+    }
+
+    /// Back to the start of the song, or to the song before when already near its start.
+    @discardableResult
+    func previous() -> Task<Void, Never> {
+        let at = positionMsNow()
+        if let local { return took(local.previous(at: at)) }
+        let restarts = at > OfflineSession.restartAfterMs
+        let mine = restarts && isOutputHere
+        return send(steers: true, done: mine, act: mine ? { $0.seek(to: 0) } : nil, guess: { s in if restarts { s.positionMs = 0 } }, { try await $0.call(Routes.previous) })
+    }
+
+    @discardableResult
+    func seek(to seconds: Double) -> Task<Void, Never> {
+        guard let cur = shownSession?.current else { return Task {} }
+        let ms = min(max(0, Int((seconds * 1000).rounded())), max(cur.track.durationMs, 0))
+        if let local { return took(local.seek(to: ms)) }
+        let mine = isOutputHere
+        return send(steers: true, done: mine, act: mine ? { $0.seek(to: Double(ms)) } : nil, guess: { s in s.positionMs = ms }, { try await $0.call(Routes.seek, body: .init(positionMs: ms)) })
+    }
+
+    @discardableResult
+    func setRepeat(_ mode: Session.Repeat) -> Task<Void, Never> {
+        if let local { return took(local.setRepeat(mode)) }
+        return send(guess: { $0.repeat = mode }, { try await $0.call(Routes.setRepeat, body: .init(repeat: mode)) })
+    }
+
+    @discardableResult
+    func setShuffle(_ mode: Session.Shuffle) -> Task<Void, Never> {
+        if let local { return took(local.setShuffle(mode)) }
+        return send(guess: { $0.shuffle = mode }, { try await $0.call(Routes.setShuffle, body: .init(shuffle: mode)) })
+    }
+
+    /// Sets or clears the sleep timer.
+    @discardableResult
+    func setSleepTimer(_ sleep: Session.Sleep?) -> Task<Void, Never> {
+        if let local { return took(local.setSleep(sleep)) }
+        return send(guess: { $0.sleep = sleep }, { try await $0.call(Routes.setSleep, body: .init(sleep: sleep)) })
+    }
+
+    // MARK: - Queue
+
+    /// "Add to queue": the end. (Also what a track row's swipe does.)
+    func addToQueue(_ tracks: [Track]) { addToQueue(tracks, next: false) }
+
+    /// "Play next": after the current song and earlier "Play next" songs.
+    func playNext(_ tracks: [Track]) { addToQueue(tracks, next: true) }
+
+    /// Adds songs and answers with the places made, for undo (`removeFromQueue`). On an empty
+    /// queue nothing starts playing.
+    @discardableResult
+    func addToQueue(_ tracks: [Track], next: Bool) -> Task<[String], Never> {
+        guard !tracks.isEmpty else { return Task { [] } }
+        if offline.isOffline(), local == nil, tracks.contains(where: { offline.has($0.id) }) { enterOffline() }
+        if let local {
+            let mine = tracks.filter { offline.has($0.id) }
+            guard !mine.isEmpty else { onNotice(L("Offline: only downloaded songs play")); return Task { [] } }
+            let r = local.add(mine, next: next)
+            took(r.session)
+            return Task { r.entryIds }
         }
-        localSetPlaying(!isPlaying)
-    }
-
-    func setPlaying(_ playing: Bool) {
-        if let target = mirrorTarget { link?.send(.setPlaying(playing), to: target); return }
-        if isPlaying != playing { localSetPlaying(playing) }
-    }
-
-    func next() {
-        if let target = mirrorTarget { link?.send(.next, to: target); return }
-        advance(auto: false)
-    }
-
-    /// Restarts the track if more than 3 s in.
-    func previous() {
-        if let target = mirrorTarget { link?.send(.previous, to: target); return }
-        localPrevious()
-    }
-
-    func seek(to seconds: Double) {
-        if let target = mirrorTarget {
-            link?.send(.seek(pos: seconds), to: target)
-            position = seconds
-            return
-        }
-        localSeek(seconds)
-    }
-
-    func skip(to index: Int) {
-        if let target = mirrorTarget { link?.send(.skipTo(index: index), to: target); return }
-        skipLocal(index, debounce: true)
-    }
-
-    func setRepeat(_ mode: Repeat) {
-        if let target = mirrorTarget { link?.send(.setRepeat(mode.rawValue), to: target); return }
-        localSetRepeat(mode)
-    }
-
-    func setShuffle(_ mode: Shuffle) {
-        if let target = mirrorTarget { link?.send(.setShuffle(mode.rawValue), to: target); return }
-        localSetShuffle(mode)
-    }
-
-    func setVolume(_ level: Double) {
-        let l = max(0, min(100, level))
-        if let target = mirrorTarget { volume = l; link?.send(.setVolume(level: l), to: target); return }
-        localSetVolume(l)
-    }
-
-    // MARK: - Queue editing
-
-    func removeFromQueue(at index: Int) {
-        if let target = mirrorTarget { link?.send(.queueRemove(index: index), to: target); return }
-        if mutate({ $0.remove(at: index) }) { afterQueueEdit() }
-    }
-
-    func moveInQueue(from: Int, to: Int) {
-        if let target = mirrorTarget { link?.send(.queueMove(from: from, to: to), to: target); return }
-        if mutate({ $0.move(from: from, to: to) }) { afterQueueEdit() }
-    }
-
-    func clearQueued() {
-        if let target = mirrorTarget { link?.send(.queueClear, to: target); return }
-        mutate { $0.clearQueued() }
-        afterQueueEdit()
-    }
-
-    // MARK: - Output
-
-    /// Move playback to another client (`clientId`) or a speaker (`LanDevice`), or back here (nil).
-    func transfer(toClient clientId: String?) {
-        if let clientId, clientId != link?.clientId { handOff(to: clientId, deviceId: "local") } else { takeOverHere() }
-    }
-
-    func transfer(toSpeaker device: LanDevice) {
-        guard let via = device.viaClient ?? link?.players.first(where: \.isServer)?.id else { return }
-        handOff(to: via, deviceId: device.id)
-    }
-
-    // MARK: - Mirror (another client is active)
-
-    private var now: Double { Date().timeIntervalSince1970 * 1000 }
-
-    /// Who controls go to: the active client, when it is another one.
-    private var mirrorTarget: String? {
-        guard let link, let id = link.activeClientId, id != link.clientId, now >= claimPendingUntil,
-              link.players.contains(where: { $0.id == id }) else { return nil }
-        return id
-    }
-
-    private var mirroredNowPlaying: NowPlaying? {
-        guard let id = mirrorTarget else { return nil }
-        return link?.players.first { $0.id == id }?.nowPlaying
-    }
-
-    private func observeSession() {
-        guard let link else { return }
-        withObservationTracking {
-            _ = link.activeClientId; _ = link.players; _ = link.queues; _ = link.clientId
-            _ = link.lastSession?.at; _ = link.sleep?.endOfTrack; _ = link.connection
-        } onChange: { [weak self] in
-            Task { @MainActor in
-                self?.sessionChanged()
-                self?.observeSession()
-            }
-        }
-    }
-
-    /// Roster / queues / session snapshot changed.
-    func sessionChanged() {
-        guard let link else { return }
-        if let target = mirrorTarget {
-            if remoteClientId == nil { enterMirror() }
-            syncMirror(target)
-        } else if remoteClientId != nil {
-            leaveMirror()
-        }
-        let activeHere = link.activeClientId != nil && link.activeClientId == link.clientId
-        if activeHere { claimPendingUntil = 0 }
-        if activeHere, !wasActiveHere {
-            // Just became the active player: everyone needs our state and queue now.
-            publishedVersion = -1
-            reportNow(); publishQueueIfNeeded()
-        }
-        wasActiveHere = activeHere
-        if link.activeClientId == nil, let s = link.lastSession, s.at != lastSessionAt {
-            lastSessionAt = s.at
-            adoptSession(s.nowPlaying, s.queue, at: s.at)
-        }
-        let eot = link.sleep?.endOfTrack == true
-        if eot != lastSleepEOT { lastSleepEOT = eot; prepareNext() }
-    }
-
-    private func enterMirror() {
-        wasMirroring = true
-        localVolume = volume
-        // Not the sound source: the lock screen belongs to whoever plays (yield unloads us).
-        if loadedId == nil || !isPlaying { lockScreen?.update(nil) }
-    }
-
-    private func leaveMirror() {
-        remoteClientId = nil
-        mirrorRQ = nil; mirrorItemId = nil
-        output = .local(output.id == "local" ? output.name : "This Phone")
-        shownVersion = -1
-        showLocal()
-        isPlaying = loadedId != nil && isPlaying
-        isLoading = false
-        volume = localVolume
-        position = loadedId != nil ? positionNow() : position
-        duration = model.current?.track.duration ?? 0
-        updateLockScreen()
-        updateTicker()
-    }
-
-    private func syncMirror(_ target: String) {
-        guard let link, let p = link.players.first(where: { $0.id == target }) else { return }
-        if remoteClientId != target { remoteClientId = target }
-        let np = p.nowPlaying
-        let dev = np?.device.flatMap { $0.id == "local" ? nil : $0 } ?? OutputDevice(id: target, kind: p.kind ?? "client", name: p.name)
-        if output != dev { output = dev }
-        let rq = link.queues[target] ?? []
-        if let np {
-            if rq != mirrorRQ || np.itemId != mirrorItemId { rebuildMirrorQueue(np, rq) }
-            set(\.isPlaying, np.playing)
-            set(\.isLoading, np.held ?? false)
-            set(\.position, clampPos(link.playhead(np), np.duration))
-            set(\.duration, np.duration ?? current?.duration ?? 0)
-            if let v = np.volume { set(\.volume, v) }
-            if let r = np.repeat.flatMap(Repeat.init(rawValue:)) { set(\.repeatMode, r) }
-            if let s = np.shuffle.flatMap(Shuffle.init(rawValue:)) { set(\.shuffle, s) }
-        } else {
-            mirrorRQ = nil; mirrorItemId = nil
-            if !queue.isEmpty { queue = []; queuedFlags = [] }
-            set(\.index, 0); set(\.isPlaying, false); set(\.isLoading, false); set(\.position, 0); set(\.duration, 0)
-        }
-        updateTicker()
-    }
-
-    private func rebuildMirrorQueue(_ np: NowPlaying, _ rq: [QueueItem]) {
-        mirrorRQ = rq; mirrorItemId = np.itemId
-        var tracks = rq.map { trackCache[$0.Id] ?? Track(item: $0) }
-        var flags = rq.map { $0._queued ?? false }
-        var i = SessionReports.queueIndex(np, in: rq) ?? rq.firstIndex { $0.Id == np.itemId } ?? -1
-        if i < 0 { tracks = [trackCache[np.itemId] ?? Track(nowPlaying: np)]; flags = [false]; i = 0 }
-        if tracks.map(\.id) != queue.map(\.id) || tracks != queue { queue = tracks; queuedFlags = flags; recFlags = flags.map { _ in false } }
-        set(\.index, i)
-        resolve(Array(tracks.dropFirst(max(0, i - 50)).prefix(250).map(\.id)))
-    }
-
-    /// Fill provisional (socket) tracks with full records, cached (§20.6 mirrors).
-    private func resolve(_ ids: [String]) {
-        guard let backend else { return }
-        let missing = ids.filter { trackCache[$0] == nil && !resolving.contains($0) }
-        guard !missing.isEmpty else { return }
-        resolving.formUnion(missing)
-        lastTask = Task { [weak self] in
-            let got = (try? await backend.tracks(ids: missing)) ?? []
-            guard let self else { return }
-            self.resolving.subtract(missing)
-            for t in got { self.trackCache[t.id] = t }
-            guard !got.isEmpty else { return }
-            if let target = self.mirrorTarget, let np = self.mirroredNowPlaying {
-                self.rebuildMirrorQueue(np, self.link?.queues[target] ?? [])
-            } else {
-                let byId = Dictionary(got.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-                self.mutate { q in
-                    for k in q.entries.indices { if let t = byId[q.entries[k].track.id] { q.entries[k].track = t } }
-                    for k in q.original.indices { if let t = byId[q.original[k].track.id] { q.original[k].track = t } }
-                }
-                self.showLocal()
-                self.updateLockScreen()
-            }
-        }
-    }
-
-    /// The server's remembered session (§20.4 `session`): adopt it paused unless this
-    /// device plays, has something loaded, or remembers a newer playhead (web `applySession`).
-    private func adoptSession(_ np: NowPlaying, _ items: [QueueItem], at: Double) {
-        guard !np.itemId.isEmpty else { return }
-        if !model.isEmpty, isPlaying, loadedId != nil { return }
-        if !wasMirroring {
-            if !model.isEmpty, loadedId != nil { return }
-            if !model.isEmpty, savedAt >= at { return }
-        }
-        var rows = items.map { QueueEntry(track: trackCache[$0.Id] ?? Track(item: $0), queued: $0._queued ?? false) }
-        var i = SessionReports.queueIndex(np, in: items) ?? items.firstIndex { $0.Id == np.itemId } ?? -1
-        if i < 0 { rows = [QueueEntry(track: Track(nowPlaying: np))]; i = 0 }
-        mutate { q in
-            // What it was playing from comes along (the report carries it), so a resumed
-            // song still counts for the album or playlist it was picked from.
-            q.adopt(rows, index: i, context: np.ctx)
-            if let r = np.repeat.flatMap(Repeat.init(rawValue:)) { q.repeatMode = r }
-            if let s = np.shuffle.flatMap(Shuffle.init(rawValue:)) { q.shuffle = s }
-        }
-        wasMirroring = false
-        engine?.unload(); loadedId = nil; set(\.deliveredProfile, nil)
-        showLocal()
-        let dur = model.current?.track.duration ?? 0
-        isPlaying = false; isLoading = false
-        position = clampPos(np.position, dur > 0 ? dur : nil)
-        duration = dur
-        persistQueue(); persistPlayhead(force: true)
-        updateLockScreen()
-        resolve(Array(rows.dropFirst(max(0, i - 50)).prefix(250).map(\.track.id)))
-    }
-
-    // MARK: - Transfer (§20.6)
-
-    private func handOff(to target: String, deviceId: String) {
-        guard let link else { return }
-        let payload: Command.Transfer
-        if let active = mirrorTarget, let np = mirroredNowPlaying {
-            if active == target, deviceId == "local" { return }
-            let t = SessionReports.takeOver(np, queue: link.queues[active] ?? [])
-            payload = Command.Transfer(trackIds: t.ids, queued: t.queued, index: t.index, position: link.playhead(np),
-                                       playing: np.playing, ctx: nil, original: nil, deviceId: deviceId)
-        } else {
-            guard model.current != nil else { return }
-            payload = model.transfer(position: positionNow(), playing: isPlaying, deviceId: deviceId)
-        }
-        link.send(.transfer(payload), to: target)
-        if mirrorTarget == nil { stopForHandOff() }
-    }
-
-    /// Our audio stops at once so two devices never overlap (we also get `yield`).
-    private func stopForHandOff() {
-        let pos = positionNow()
-        engine?.unload(); loadedId = nil; set(\.deliveredProfile, nil)
-        startGen += 1
-        isPlaying = false; isLoading = false
-        position = pos
-        persistPlayhead(force: true)
-        lockScreen?.update(nil)
-        audioSession?.deactivate()
-        updateTicker()
-    }
-
-    /// "Play here": claim, take the active's queue, start at its extrapolated playhead.
-    private func takeOverHere() {
-        guard let link, let active = mirrorTarget else {
-            if model.current != nil, !isPlaying { localSetPlaying(true) }
-            return
-        }
-        let np = mirroredNowPlaying
-        let rq = link.queues[active] ?? []
-        link.claim()
-        claimPendingUntil = now + 5000
-        guard let np else { leaveMirror(); return }
-        let t = SessionReports.takeOver(np, queue: rq)
-        let rows: [QueueEntry] = t.ids.count == rq.count && !rq.isEmpty
-            ? rq.map { QueueEntry(track: trackCache[$0.Id] ?? Track(item: $0), queued: $0._queued ?? false) }
-            : [QueueEntry(track: trackCache[np.itemId] ?? Track(nowPlaying: np))]
-        let from = link.playhead(np)
-        leaveMirror()
-        mutate { q in
-            q.adopt(rows, index: t.index, context: np.ctx)
-            if let r = np.repeat.flatMap(Repeat.init(rawValue:)) { q.repeatMode = r }
-            if let s = np.shuffle.flatMap(Shuffle.init(rawValue:)) { q.shuffle = s }
-        }
-        error = nil
-        startLocal(model.index, at: from, play: true)
-        resolve(Array(rows.dropFirst(max(0, t.index - 50)).prefix(250).map(\.track.id)))
-    }
-
-    // MARK: - Commands (§20.5), executed here as the active player
-
-    func handle(_ command: Command, from: String) {
-        switch command {
-        case let .play(ids, i, ctx, startAt):
-            guard !ids.isEmpty else { return }
-            let chosen = ids[min(max(0, i), ids.count - 1)]
-            lastTask = Task { [weak self] in
-                guard let self, let first = await self.fetch([chosen]).first else { return }
-                self.localPlay([first], at: 0, context: ctx, startAt: startAt ?? 0)
-                guard ids.count > 1 else { return }
-                self.mutate { $0.picked = nil } // one of a list, not a song picked by itself
-                let all = await self.fetch(ids)
-                guard self.model.current?.track.id == chosen, !all.isEmpty else { return }
-                let at = max(0, all.firstIndex { $0.id == chosen } ?? 0)
-                self.mutate { $0.start(all, at: at, context: ctx, using: &self.rng) }
-                self.afterQueueEdit()
-            }
-        case let .transfer(t):
-            receiveTransfer(t)
-        case let .enqueue(ids):
-            lastTask = Task { [weak self] in
-                guard let self else { return }
-                let tracks = await self.fetch(ids)
-                if !tracks.isEmpty { self.localAdd(tracks) }
-            }
-        case let .queueRemove(i): if mutate({ $0.remove(at: i) }) { afterQueueEdit() }
-        case let .queueMove(f, t): if mutate({ $0.move(from: f, to: t) }) { afterQueueEdit() }
-        case .queueClear: mutate { $0.clearQueued() }; afterQueueEdit()
-        case let .skipTo(i): skipLocal(i, debounce: true)
-        case .toggle: localSetPlaying(!isPlaying)
-        case let .setPlaying(p): if isPlaying != p { localSetPlaying(p) }
-        case let .seek(pos): localSeek(pos)
-        case let .setVolume(l): localSetVolume(max(0, min(100, l)))
-        case let .volumeStep(s):
-            if let v = stepper.step(from: volume.rounded(), step: s, now: now) { localSetVolume(v) }
-        case .next: advance(auto: false)
-        case .previous: localPrevious()
-        case let .setRepeat(m): localSetRepeat(Repeat(rawValue: m) ?? .off)
-        case let .setShuffle(m): localSetShuffle(Shuffle(rawValue: m) ?? .off)
-        case let .patchLiked(id, liked):
-            likedOverride[id] = liked
-            reportNow(); updateLockScreen()
-        case .yield: yieldHere()
-        case .unknown: break
-        }
-    }
-
-    /// Another client handed the session to us: claim, start the chosen song from its own
-    /// record, fill in the queue behind it (web executeCommand 'transfer').
-    private func receiveTransfer(_ t: Command.Transfer) {
-        guard !t.trackIds.isEmpty else { return }
-        link?.claim()
-        claimPendingUntil = now + 5000
-        // iOS drives no speakers itself: a speaker id here still plays on this phone.
-        let chosen = t.trackIds[min(max(0, t.index), t.trackIds.count - 1)]
-        if remoteClientId != nil { leaveMirror() }
-        lastTask = Task { [weak self] in
-            guard let self else { return }
-            guard let first = await self.fetch([chosen]).first else {
-                self.error = PlayerText.format("Could not take over playback: {error}", ["error": "track not found"])
-                return
-            }
-            self.mutate { $0.adopt([QueueEntry(track: first)], index: 0, context: t.ctx) }
-            self.error = nil
-            self.startLocal(0, at: t.position, play: t.playing)
-            guard t.trackIds.count > 1 else { return }
-            let all = await self.fetch(t.trackIds)
-            guard self.model.current?.track.id == chosen, !all.isEmpty else { return }
-            let rows = [QueueEntry].marked(all, ids: t.trackIds, flags: t.queued)
-            let at = max(0, rows.firstIndex { $0.track.id == chosen } ?? 0)
-            let byId = Dictionary(all.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-            let orig = t.original?.compactMap { byId[$0] }.map { QueueEntry(track: $0) }
-            self.mutate { $0.adopt(rows, index: at, original: orig, context: t.ctx) }
-            self.afterQueueEdit()
-        }
-    }
-
-    /// Another client took over: stop and unload, forget the claim (the session client does),
-    /// become a mirror (web `yieldRef`).
-    private func yieldHere() {
-        let pos = positionNow()
-        engine?.unload(); loadedId = nil; set(\.deliveredProfile, nil)
-        startGen += 1
-        claimPendingUntil = 0
-        isPlaying = false; isLoading = false
-        position = pos
-        persistPlayhead(force: true)
-        lockScreen?.update(nil)
-        audioSession?.deactivate()
-        updateTicker()
-        sessionChanged()
-    }
-
-    private func fetch(_ ids: [String]) async -> [Track] {
-        let missing = ids.filter { trackCache[$0] == nil }
-        if !missing.isEmpty, let backend, let got = try? await backend.tracks(ids: missing) {
-            for t in got { trackCache[t.id] = t }
-        }
-        return ids.compactMap { trackCache[$0] }
-    }
-
-    // MARK: - Local playback
-
-    private func localPlay(_ tracks: [Track], at i: Int, context ctx: String?, startAt: Double) {
-        link?.claim()
-        error = nil
-        mutate { $0.start(tracks, at: i, context: ctx, using: &self.rng) }
-        startLocal(model.index, at: max(0, startAt), play: true)
-    }
-
-    private func localAdd(_ tracks: [Track]) {
-        let wasEmpty = mutate { $0.add(tracks) }
-        if wasEmpty {
-            engine?.unload(); loadedId = nil; set(\.deliveredProfile, nil)
-            showLocal()
-            isPlaying = false; isLoading = false; position = 0
-            duration = model.current?.track.duration ?? 0
-            updateLockScreen()
-        }
-        afterQueueEdit()
-    }
-
-    /// Start entry `i` (web startOn via skipTo / playQueue). `play: false` shows it paused,
-    /// nothing loaded (a paused hand-over).
-    private func startLocal(_ i: Int, at pos: Double, play: Bool, debounce: Bool = false) {
-        guard model.entries.indices.contains(i) else { return }
-        model.index = i
-        let track = model.entries[i].track
-        startGen += 1
-        let gen = startGen
-        heard = false
-        preparedNextIndex = nil
-        prepareTask?.cancel(); warmTask?.cancel()
-        showLocal()
-        position = pos
-        duration = track.duration
-        isPlaying = play
-        isLoading = play
-        newListen(track.id)
-        if play {
-            let t = now
-            let rapid = debounce && t - lastSkipAt < 300
-            lastSkipAt = t
-            if rapid {
-                // Hunting through the queue: one start after the taps stop, not ten.
-                lastTask = Task { [weak self] in
-                    try? await Task.sleep(for: .milliseconds(300))
-                    self?.load(track, at: pos, gen: gen)
-                }
-            } else {
-                load(track, at: pos, gen: gen)
-            }
-        } else {
-            engine?.unload(); loadedId = nil; set(\.deliveredProfile, nil)
-        }
-        reportNow()
-        updateLockScreen()
-        persistPlayhead(force: true)
-        publishQueueIfNeeded()
-        extendEarly()
-        updateTicker()
-    }
-
-    private func load(_ track: Track, at pos: Double, gen: Int) {
-        guard gen == startGen, let engine else { return }
-        audioSession?.activate()
-        engine.setVolume(Float(localVolumeNow / 100))
-        let item = audioItem(for: track)
-        engine.load(item, at: pos, play: true)
-        loadedId = track.id
-        set(\.deliveredProfile, Self.delivered(item))
-        prepareNext()
-    }
-
-    private var localVolumeNow: Double { remoteClientId == nil ? volume : localVolume }
-
-    /// web `skipTo`: past the end parks on the last song at 0:00, paused.
-    private func skipLocal(_ i: Int, debounce: Bool = false) {
-        guard !model.isEmpty else { return }
-        if i >= model.entries.count {
-            engine?.unload(); loadedId = nil; set(\.deliveredProfile, nil)
-            startGen += 1
-            model.index = model.entries.count - 1
-            showLocal()
-            isPlaying = false; isLoading = false; position = 0
-            duration = model.current?.track.duration ?? 0
-            reportNow(); updateLockScreen(); persistPlayhead(force: true); updateTicker()
-            return
-        }
-        startLocal(max(0, i), at: 0, play: true, debounce: debounce)
-    }
-
-    private func localSetPlaying(_ want: Bool) {
-        guard let cur = model.current else { return }
-        if want {
-            link?.claim()
-            if loadedId != cur.track.id || engine?.currentId != cur.track.id {
-                // Restored, yielded or dead: load it here at the remembered playhead.
-                startLocal(model.index, at: position, play: true)
-                return
-            }
-            audioSession?.activate()
-            engine?.play()
-            isPlaying = true
-            isLoading = !heard
-        } else {
-            engine?.pause()
-            position = positionNow()
-            isPlaying = false
-            isLoading = false
-            persistPlayhead(force: true)
-        }
-        reportNow(); updateLockScreen(); updateTicker()
-    }
-
-    private func localPrevious() {
-        switch model.previous(position: positionNow()) {
-        case .skip(let i): skipLocal(i, debounce: true)
-        default:
-            // Same song: rewind in place when it is loaded (web), else start it.
-            if let cur = model.current, loadedId == cur.track.id {
-                engine?.seek(to: 0)
-                position = 0
-                isLoading = isPlaying
-                newListen(cur.track.id)
-                reportNow(); updateLockScreen()
-            } else {
-                skipLocal(model.index)
-            }
-        }
-    }
-
-    private func localSeek(_ s: Double) {
-        guard let cur = model.current else { return }
-        let target = clampPos(s, cur.track.duration > 0 ? cur.track.duration : nil)
-        position = target
-        if loadedId == cur.track.id {
-            engine?.seek(to: target)
-            isLoading = isPlaying
-        }
-        reportNow(); updateLockScreen(); persistPlayhead(force: true)
-    }
-
-    private func localSetVolume(_ l: Double) {
-        volume = l
-        localVolume = l
-        engine?.setVolume(Float(l / 100))
-        reportNow()
-    }
-
-    private func localSetRepeat(_ mode: Repeat) {
-        mutate { $0.repeatMode = mode }
-        repeatMode = mode
-        prepareNext(); reportNow(); persistPlayhead(force: true)
-        extendEarly()
-    }
-
-    private func localSetShuffle(_ mode: Shuffle) {
-        let was = model.shuffle
-        mutate { $0.setShuffle(mode, using: &self.rng) }
-        afterQueueEdit()
-        if mode == .smart, was != .smart { blendSmart() }
-    }
-
-    /// web `advance`.
-    private func advance(auto: Bool) {
-        guard !model.isEmpty else { return }
-        let a = model.advance(auto: auto, sleepEndOfTrack: link?.sleep?.endOfTrack == true)
-        switch a {
-        case .skip(let i): skipLocal(i, debounce: !auto)
-        case .replay: startLocal(model.index, at: 0, play: true)
-        case .restart:
-            mutate { $0.restartOrder(using: &self.rng) }
-            publishQueueIfNeeded()
-            startLocal(0, at: 0, play: true)
-        case .moreOfArtist(let id): moreOfArtist(id)
-        case .autoplay(let orRestart): autoplay(orRestart: orRestart)
-        case .sleepStop(let n):
-            engine?.unload(); loadedId = nil; set(\.deliveredProfile, nil)
-            startGen += 1
-            model.index = n
-            showLocal()
-            isPlaying = false; isLoading = false; position = 0
-            duration = model.current?.track.duration ?? 0
-            link?.sleepDone()
-            reportNow(); updateLockScreen(); persistPlayhead(force: true); updateTicker()
-        }
-    }
-
-    /// web `smartNext`: similar songs appended; none -> start over (with a context) or park.
-    private func autoplay(orRestart: Bool) {
-        guard let backend, let cur = model.current else { return }
-        let gen = startGen
-        let mode = model.shuffle == .smart ? "smart" : "continue"
-        lastTask = Task { [weak self] in
-            let fresh = (try? await backend.mix(cur.track.id, limit: 25, mode: mode).items) ?? []
-            guard let self, gen == self.startGen else { return }
-            let pick = StreamPolicy.dropDisliked(fresh, prefs: self.prefs())
-            let n = self.mutate { $0.appendAutoplay(pick, seedId: cur.track.id, fallbackAllowNonSeed: true, using: &self.rng) }
-            if n > 0 { self.publishQueueIfNeeded(); self.skipLocal(self.model.index + 1) }
-            else { self.skipLocal(orRestart ? 0 : self.model.entries.count) }
-        }
-    }
-
-    /// web `moreOfArtist`: everything by them not queued yet, shuffled; then a mix; then start over.
-    private func moreOfArtist(_ artistId: String) {
-        guard let backend else { return }
-        let gen = startGen
-        lastTask = Task { [weak self] in
-            guard let self else { return }
-            let have = Set(self.model.entries.map(\.track.id))
-            var pick = ((try? await backend.artist(artistId).tracks) ?? []).filter { !have.contains($0.id) }
-            pick = StreamPolicy.dropDisliked(pick, prefs: self.prefs()).shuffled(using: &self.rng)
-            if pick.isEmpty {
-                pick = StreamPolicy.dropDisliked((try? await backend.mix(artistId, limit: 25, mode: nil).items) ?? [], prefs: self.prefs())
-                    .filter { !have.contains($0.id) }
-            }
-            guard gen == self.startGen else { return }
-            if pick.isEmpty || self.mutate({ $0.appendMore(pick) }) == 0 {
-                self.mutate { $0.restartOrder(using: &self.rng) }
-                self.startLocal(0, at: 0, play: true)
-            } else {
-                self.publishQueueIfNeeded()
-                self.skipLocal(self.model.index + 1)
-            }
-        }
-    }
-
-    /// Two songs before the end, the autoplay songs are appended so they preload and play
-    /// gapless (web "queue extended early").
-    private func extendEarly() {
-        guard let backend, mirrorTarget == nil, model.wantsEarlyExtension(remoteActive: false),
-              let last = model.entries.last?.track, extendedFor != last.id else { return }
-        extendedFor = last.id
-        let mode = model.shuffle == .smart ? "smart" : "continue"
-        lastTask = Task { [weak self] in
+        let body = AddToQueueBody(trackIds: tracks.map(\.id), where: next ? .next : .end)
+        return Task { [weak self] in
+            guard let self else { return [] }
             do {
-                let fresh = try await backend.mix(last.id, limit: 25, mode: mode).items
-                guard let self, self.model.entries.last?.track.id == last.id else { return }
-                let pick = StreamPolicy.dropDisliked(fresh, prefs: self.prefs())
-                if self.mutate({ $0.appendAutoplay(pick, seedId: last.id, using: &self.rng) }) > 0 { self.afterQueueEdit() }
+                let r = try await self.api.call(Routes.queueAdd, body: body)
+                self.accept(r.session)
+                return r.entryIds
             } catch {
-                self?.extendedFor = nil
+                self.failed(error)
+                return []
             }
         }
     }
 
-    /// web `blendSmart`.
-    private func blendSmart() {
-        guard let backend, let cur = model.current, model.entries.count - model.index >= 4 else { return }
-        let want = model.smartWant
-        let version = modelVersion
-        lastTask = Task { [weak self] in
-            guard let recs = try? await backend.mix(cur.track.id, limit: want + 1, mode: "smart").items, let self else { return }
-            guard self.model.shuffle == .smart, self.modelVersion == version, self.model.current?.track.id == cur.track.id else { return }
-            let picks = Array(StreamPolicy.dropDisliked(recs, prefs: self.prefs()).prefix(want))
-            if self.mutate({ $0.blendSmart(picks) }) > 0 { self.afterQueueEdit() }
+    @discardableResult
+    func removeFromQueue(_ entryIds: [String]) -> Task<Void, Never> {
+        guard !entryIds.isEmpty else { return Task {} }
+        if let local { return took(local.remove(entryIds)) }
+        let gone = Set(entryIds)
+        // Removing the current song moves the playback: the server decides what is next.
+        let steers = currentEntry.map { gone.contains($0.id) } ?? false
+        return send(steers: steers, guess: { s in
+            let before = s.upNext.count
+            s.upNext.removeAll { gone.contains($0.id) }
+            s.length -= before - s.upNext.count
+        }, { try await $0.call(Routes.queueRemove, body: .init(entryIds: entryIds)) })
+    }
+
+    /// Puts a removed entry back where it was (undo). `index`: its place in the whole queue.
+    @discardableResult
+    func restoreToQueue(entryId: String, trackId: String, index: Int) -> Task<Void, Never> {
+        guard local == nil else { return Task {} }
+        return send({ try await $0.call(Routes.queueRestore, body: .init(entryId: entryId, trackId: trackId, index: index)) })
+    }
+
+    /// Removes everything that is coming up.
+    @discardableResult
+    func clearQueue() -> Task<Void, Never> {
+        if let local { return took(local.clear()) }
+        return send(guess: { s in s.length -= s.upNext.count; s.upNext = [] }, { try await $0.call(Routes.queueClear) })
+    }
+
+    /// Moves an entry to a place in the whole queue (`queueIndex + 1` is right after the
+    /// current song), or to where "Play next" puts things.
+    @discardableResult
+    func moveInQueue(_ entryId: String, to: MoveInQueueBody.To) -> Task<Void, Never> {
+        if let local { return took(local.move(entryId, to: to)) }
+        return send(guess: { s in
+            guard let from = s.upNext.firstIndex(where: { $0.id == entryId }) else { return }
+            let target: Int
+            switch to {
+            case .int(let i): target = i - (s.index + 1)
+            case .next: target = s.upNext.prefix { $0.origin == .next && $0.id != entryId }.count
+            }
+            let e = s.upNext.remove(at: from)
+            s.upNext.insert(e, at: min(max(0, target), s.upNext.count))
+        }, { try await $0.call(Routes.queueMove, params: .init(entryId: entryId), body: .init(to: to)) })
+    }
+
+    /// "Play now" on a queue entry. What was before it stays as history.
+    @discardableResult
+    func playQueueEntry(_ entryId: String) -> Task<Void, Never> {
+        if let local { return took(local.playEntry(entryId)) }
+        let i = shownSession?.upNext.firstIndex { $0.id == entryId }
+        let entry = isOutputHere ? i.flatMap { shownSession?.upNext[$0] } : nil
+        return send(steers: true, here: !isRemote, done: entry != nil, act: entry.map { e in { $0.skip(to: e) } }, guess: { s in
+            guard let i else { return }
+            s.current = s.upNext[i]
+            s.upNext.removeFirst(i + 1)
+            s.index += i + 1
+            s.positionMs = 0
+            s.playing = true
+        }, { try await $0.call(Routes.queuePlay, params: .init(entryId: entryId)) })
+    }
+
+    /// The whole queue, history included, a page at a time (the queue screen).
+    func queue(offset: Int = 0, limit: Int = 200) async throws -> GetSessionQueueResponse {
+        if let local {
+            let all = local.queue.entries
+            return .init(items: Array(all.dropFirst(offset).prefix(limit)), total: all.count, index: local.queue.index)
+        }
+        return try await api.call(Routes.sessionQueue, query: .init(offset: offset, limit: limit))
+    }
+
+    // MARK: - Devices
+
+    /// Moves the sound to another device, or to this phone (`device.id`). It carries on from
+    /// the same place. `play`: nil keeps playing if it was.
+    @discardableResult
+    func transferPlayback(to deviceId: String, play: Bool? = nil) -> Task<Void, Never> {
+        guard local == nil else { return Task {} }
+        // The server moves the sound from where it believes the song is: tell it exactly first.
+        if isOutputHere, deviceId != device.id { localOutput.reportNow() }
+        let target = devices.first { $0.id == deviceId }
+        return send(steers: true, here: deviceId == device.id, guess: { s in
+            if let target { s.device = OutputDevice(id: target.id, name: target.name, kind: target.kind, canPlay: target.canPlay, online: true) }
+            if let play { s.playing = play && s.current != nil }
+        }, { try await $0.call(Routes.transfer, body: .init(deviceId: deviceId, play: play)) })
+    }
+
+    // MARK: - Getting ready
+
+    /// Touch-down on a row: have the server prepare the song, so a tap that follows starts
+    /// fast. Once a minute per song; nothing for a downloaded one.
+    func prewarm(_ track: Track) {
+        guard local == nil, !isRemote, !offline.has(track.id) else { return }
+        let t = SocketClock.localNow()
+        if let at = warmedAt[track.id], t - at < 60_000 { return }
+        if warmedAt.count > 200 { warmedAt = warmedAt.filter { t - $0.value < 60_000 } }
+        warmedAt[track.id] = t
+        warm([track.id])
+    }
+
+    private func warm(_ ids: [String]) {
+        let ids = ids.filter { !offline.has($0) }
+        guard local == nil, !ids.isEmpty else { return }
+        let api = api
+        Task { _ = try? await api.call(Routes.warm, body: .init(ids: ids)) }
+    }
+
+    // MARK: - The session
+
+    /// Takes a session if it is not older than the one in hand. `fresh`: the first one on a
+    /// new connection, taken whatever its number (the server may have started over).
+    func accept(_ s: Session, fresh: Bool = false) {
+        if !fresh, let have = server, s.rev < have.rev { return }
+        server = s
+        link.noteServerTime(s.serverTime)
+        // While the offline queue plays, the server's session waits (see `connected`).
+        if local == nil { localOutput.follow(s, isOutput: s.device?.id == device.id, position: link.position(of: s)) }
+        refresh()
+    }
+
+    /// Reads the session with a request: at sign-in, before the live connection is up.
+    func load() async {
+        guard let s = try? await api.call(Routes.session) else { return }
+        accept(s)
+    }
+
+    /// The live connection is up (again).
+    private func connected() {
+        if local != nil { handBack() } else { localOutput.reportNow() }
+    }
+
+    /// Sends an intent. `guess` changes what is shown until the server answers. `steers`: the
+    /// intent moves the playback, so the output holds its reports until it is answered.
+    /// `here`: this phone may be asked to play, so the server has to see it first. `done`:
+    /// this phone's own sound has already done what is asked; should the server not hear of
+    /// it now, the output's next report tells it. `act`: that doing; it runs once the output
+    /// holds its reports, so none of them can reach the server before the intent (after Next
+    /// that would be one song too far).
+    @discardableResult
+    private func send(steers: Bool = false, here: Bool = false, done: Bool = false, act: ((LocalOutput) -> Void)? = nil,
+                      guess: ((inout Session) -> Void)? = nil,
+                      _ call: @escaping (APIClient) async throws -> Session, unreachable: (() -> Void)? = nil) -> Task<Void, Never> {
+        if let guess {
+            var s = shownSession ?? Self.empty
+            let before = s
+            guess(&s)
+            if s != before {
+                s.at = link.serverNow()
+                optimistic = s
+            }
+        }
+        inFlight += 1
+        if steers { localOutput.beginIntent() }
+        act?(localOutput)
+        error = nil
+        refresh()
+        return Task { [weak self, api, link] in
+            if here, link.connection != .connected { await link.waitUntilConnected() }
+            let result = await Result<Session, Error>.async { try await call(api) }
+            guard let self else { return }
+            self.inFlight -= 1
+            if self.inFlight == 0 { self.optimistic = nil }
+            switch result {
+            case .success(let s):
+                self.accept(s)
+            case .failure(let e):
+                if case APIError.offline = e, let unreachable { unreachable() } else if !done { self.failed(e) }
+                self.refresh()
+            }
+            if steers { self.localOutput.endIntent() }
         }
     }
 
-    private func afterQueueEdit() {
-        showLocal()
-        prepareNext()
-        publishQueueIfNeeded()
-        persistQueue()
-        reportNow()
-        updateLockScreen()
-        extendEarly()
+    private func failed(_ e: Error) {
+        if case APIError.offline = e { onNotice(L("You’re offline")) } else { error = e.localizedDescription }
     }
 
-    // MARK: - Streams
-
-    private var quality: String { StreamPolicy.quality(prefs: prefs(), tablet: isTablet) }
-
-    private var profile: String {
-        let p = StreamPolicy.profile(forQuality: quality)
-        return linkWatch?.profile(p) ?? p
-    }
-
-    /// What an item's URL says about the stream (a file, or the master's `max`).
-    static func delivered(_ item: AudioItem) -> Delivered? {
-        if item.url.isFileURL { return item.url.path == "/dev/null" ? nil : .file }
-        let max = URLComponents(url: item.url, resolvingAgainstBaseURL: false)?.queryItems?.first { $0.name == "max" }?.value
-        return .hls(profile: max ?? "aac-320")
-    }
-
-    func audioItem(for track: Track) -> AudioItem {
-        let norm = StreamPolicy.normalize(prefs: prefs())
-        let mode = StreamPolicy.normMode(track: track, context: model.context, normalize: norm)
-        if let file = localFile?(track.id) {
-            let p = quality == "original" ? "alac" : "aac"
-            return AudioItem(id: track.id, url: file,
-                             gain: StreamPolicy.clientGain(track: track, context: model.context, normalize: norm, profile: p),
-                             duration: track.duration)
-        }
-        let p = profile
-        let url = backend?.hlsURL(trackId: track.id, max: p, norm: mode) ?? URL(fileURLWithPath: "/dev/null")
-        return AudioItem(id: track.id, url: url,
-                         gain: StreamPolicy.clientGain(track: track, context: model.context, normalize: norm, profile: p),
-                         duration: track.duration)
-    }
-
-    /// Give the engine what follows the current song, after this one has a head start on
-    /// the network (web: next songs wait until the current one has buffer in hand).
-    /// How long the current song plays before the next one is fetched.
-    static var headStartMs: Double = 4000
-
-    private func prepareNext() {
-        prepareTask?.cancel(); prepareTask = nil
-        guard let engine else { return }
-        guard mirrorTarget == nil, let cur = model.current, loadedId == cur.track.id,
-              let ni = model.upcomingIndex, link?.sleep?.endOfTrack != true else {
-            preparedNextIndex = nil
-            engine.setNext(nil, transition: .none)
+    /// From the output: over the live connection, or as a request when that is not open.
+    private func report(_ state: SessionClientMessage.State) {
+        if let local {
+            if let s = local.report(state) { localOutput.follow(s, isOutput: true, position: Double(s.positionMs)) }
+            refresh()
             return
         }
-        let next = model.entries[ni].track
-        let tr: AudioTransition
-        if ni == model.index {
-            tr = .gapless   // repeat one: the same song again, seamless
-        } else {
-            let p = prefs()
-            tr = StreamPolicy.transition(current: cur.track, next: next, context: model.context,
-                                         crossfade: StreamPolicy.crossfadeSetting(prefs: p), gapless: StreamPolicy.gapless(prefs: p),
-                                         repeatOne: false, sleepEndOfTrack: false)
-        }
-        let item = audioItem(for: next)
-        let id = cur.track.id
-        let apply = { [weak self] in
-            guard let self, self.model.current?.track.id == id, self.loadedId == id else { return }
-            self.preparedNextIndex = ni
-            self.engine?.setNext(item, transition: tr)
-        }
-        if heard, now - heardAt >= Self.headStartMs { apply(); return }
-        prepareTask = Task { [weak self] in
-            while let self, !Task.isCancelled, !self.heard || self.now - self.heardAt < Self.headStartMs {
-                try? await Task.sleep(for: .milliseconds(250))
+        if link.report(state) { return }
+        pendingReport = state
+        guard reporting == nil else { return }
+        reporting = Task { [weak self] in
+            while let self, let state = self.pendingReport {
+                self.pendingReport = nil
+                let body = ReportPlaybackBody(device: self.device, entryId: state.entryId, positionMs: state.positionMs,
+                                              playing: state.playing, controlSeq: state.controlSeq)
+                guard let s = try? await self.api.call(Routes.reportPlayback, body: body) else { break }
+                self.accept(s)
             }
-            guard !Task.isCancelled else { return }
-            apply()
+            self?.reporting = nil
         }
     }
 
-    /// §12.4: the next songs transcoded server-side, a few seconds after this one sounds.
-    private func warmAhead() {
-        warmTask?.cancel()
-        guard let backend, let cur = model.current else { return }
-        let id = cur.track.id
-        warmTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(3))
-            guard let self, !Task.isCancelled, self.model.current?.track.id == id, self.isPlaying else { return }
-            let ids = StreamPolicy.warmIds(entries: self.model.entries, index: self.model.index, repeatAll: self.model.repeatMode == .all)
-            guard !ids.isEmpty else { return }
-            let nextTrack = self.model.upcoming?.track ?? cur.track
-            let norm = StreamPolicy.normMode(track: nextTrack, context: self.model.context, normalize: StreamPolicy.normalize(prefs: self.prefs()))
-            try? await backend.warm(ids: ids, profile: self.profile, norm: norm)
+    // MARK: - Offline
+
+    /// Plays the downloaded songs of `tracks` from the phone's own queue.
+    private func playOffline(_ tracks: [Track]?, startAt index: Int?, context: PlayContext?, shuffle: Bool?) {
+        guard let tracks, !tracks.isEmpty else { onNotice(L("Offline: only downloaded songs play")); return }
+        let picked: (tracks: [Track], index: Int)?
+        if let index { picked = OfflineRules.playable(tracks, at: index, offline: true, has: offline.has) }
+        else { picked = OfflineRules.playablePage(tracks, offline: true, has: offline.has).map { ($0, 0) } }
+        guard let picked else { onNotice(L("Offline: only downloaded songs play")); return }
+        enterOffline()
+        guard let local else { return }
+        took(local.play(picked.tracks, startAt: picked.index, context: context, shuffle: shuffle ?? (self.shuffle != .off)))
+    }
+
+    private func enterOffline() {
+        guard local == nil else { return }
+        optimistic = nil
+        // What this phone was playing for the server stops; the offline queue starts clean.
+        localOutput.reset()
+        let recordPlay = offline.recordPlay
+        local = OfflineSession(device: device, recordPlay: recordPlay)
+    }
+
+    /// The offline queue is dropped and the server's session shown again.
+    private func leaveOffline() {
+        guard let off = local else { return }
+        off.close()
+        local = nil
+        localOutput.reset()
+        if let server { localOutput.follow(server, isOutput: server.device?.id == device.id, position: link.position(of: server)) }
+        refresh()
+    }
+
+    /// An intent answered by the offline queue: the output follows, the screen shows it.
+    @discardableResult
+    private func took(_ s: Session) -> Task<Void, Never> {
+        localOutput.beginIntent()
+        localOutput.follow(s, isOutput: true, position: Double(s.positionMs))
+        localOutput.endIntent()
+        refresh()
+        return Task {}
+    }
+
+    /// The server is back while the offline queue is in use. Playing: the queue is handed to
+    /// the server as a list of songs and the sound carries on without a break. Not playing:
+    /// the offline queue has done its job and the server's session is shown again.
+    private func handBack() {
+        guard let off = local, !handingBack else { return }
+        guard localOutput.wantPlaying, let loaded = localOutput.loaded, let all = off.handBack else { leaveOffline(); return }
+        handingBack = true
+        let repeatMode = off.queue.repeatMode
+        let body = PlayBody(source: .tracks(.init(ids: all.trackIds, name: off.context?.name)), startTrackId: loaded.track.id,
+                            startIndex: all.index, shuffle: false, deviceId: device.id)
+        localOutput.beginIntent()
+        Task { [weak self, api] in
+            let result = await Result<Session, Error>.async { try await api.call(Routes.play, body: body) }
+            guard let self else { return }
+            self.handingBack = false
+            guard case .success(let s) = result, self.local === off else { self.localOutput.endIntent(); return }
+            off.close()
+            self.local = nil
+            // Same sound, now under the server's entry; the report that follows gives the
+            // server the real position (it starts the song from 0 otherwise).
+            self.localOutput.rebind(to: s)
+            self.accept(s, fresh: true)
+            self.localOutput.endIntent()
+            self.localOutput.reportNow()
+            if repeatMode != .off { self.setRepeat(repeatMode) }
         }
     }
 
-    // MARK: - Reports (§20.5, §15.1)
+    // MARK: - Showing
 
-    private func isReporter() -> Bool {
-        guard let link, mirrorTarget == nil else { return false }
-        return loadedId != nil || isPlaying || link.activeClientId == link.clientId
-    }
-
-    private func liked(_ id: String) -> Bool { likedOverride[id] ?? likes?.isLiked(id) ?? false }
-
-    private func reportNow() {
-        guard let link, isReporter() else { return }
-        guard let cur = model.current?.track else { link.report(nil); return }
-        link.report(SessionReports.nowPlaying(.init(
-            track: cur, index: model.index, playing: isPlaying, held: isLoading, position: positionNow(),
-            duration: duration > 0 ? duration : cur.duration, volume: volume, repeatMode: model.repeatMode, shuffle: model.shuffle,
-            liked: liked(cur.id), device: .local(output.id == "local" ? output.name : "This Phone"), artUrl: artURL(cur.id), now: now,
-            context: model.context, picked: model.picked == cur.id)))
-    }
-
-    private func artURL(_ id: String) -> String? {
-        guard let backend, var c = URLComponents(url: backend.imageURL(id: id, size: 128, banner: false, bust: nil), resolvingAgainstBaseURL: false) else { return nil }
-        if let token = backend.token { c.queryItems = (c.queryItems ?? []) + [URLQueryItem(name: "token", value: token)] }
-        return c.url?.absoluteString
-    }
-
-    private func publishQueueIfNeeded() {
-        guard let link, isReporter(), publishedVersion != modelVersion else { return }
-        publishedVersion = modelVersion
-        link.publishQueue(model.entries.map { QueueItem($0.track, queued: $0.queued, liked: liked($0.track.id)) })
-    }
-
-    private func newListen(_ id: String) {
-        listen = Listen(id: id, playedFor: 0, logged: false, startedAt: now)
-    }
-
-    /// The server logs a play after 8 s of `playing` reports. Without a socket we POST it.
-    func countListen(_ dt: Double) {
-        guard isPlaying, !isLoading, !listen.logged, listen.id == loadedId else { return }
-        listen.playedFor += dt
-        guard listen.playedFor >= 8 else { return }
-        listen.logged = true
-        guard link?.connection != .connected, let backend else { return }
-        let id = listen.id, at = listen.startedAt, client = playClient
-        lastTask = Task { [weak self] in
-            do { try await backend.postPlay(trackId: id, at: at, client: client) }
-            catch APIError.offline { self?.onOfflinePlay?(id, at) }
-            catch {}
+    /// Makes the published values from the session (or the guess, or the offline queue) and
+    /// this phone's own sound.
+    private func refresh() {
+        var s = optimistic ?? local?.session ?? server
+        driving = false
+        if var cur = s, let loaded = localOutput.loaded, local != nil || localOutput.here {
+            // This phone may be a song ahead of the session: it moved on by itself.
+            if loaded.id != cur.current?.id, let i = cur.upNext.firstIndex(where: { $0.id == loaded.id }) {
+                cur.current = loaded
+                cur.upNext.removeFirst(i + 1)
+                cur.index += i + 1
+            }
+            driving = loaded.id == cur.current?.id
+            s = cur
         }
+        shownSession = s
+        let here = s?.device?.id == device.id
+        set(\.currentEntry, s?.current)
+        set(\.upNext, s?.upNext ?? [])
+        set(\.isPlaying, driving ? localOutput.wantPlaying : (s?.current != nil && s?.playing == true))
+        // Not driving yet but about to: the song is being fetched.
+        set(\.isLoading, driving ? localOutput.buffering : (here && s?.current != nil && s?.playing == true))
+        set(\.duration, (driving ? localOutput.streamDuration : nil) ?? s?.current?.track.duration ?? 0)
+        set(\.repeatMode, s?.repeat ?? .off)
+        set(\.shuffle, s?.shuffle ?? .off)
+        set(\.context, s?.context)
+        set(\.sleep, s?.sleep)
+        set(\.output, s?.device)
+        set(\.queueLength, s?.length ?? 0)
+        set(\.queueIndex, s?.index ?? -1)
+        set(\.isOffline, local != nil)
+        set(\.deliveredProfile, driving ? localOutput.delivered : nil)
+        if let f = localOutput.failure, error != f { error = f }
+        set(\.position, positionNow())
+        progressTick &+= 1
+        // Sound started while the connection was closed for the background (play on the lock screen).
+        if driving, localOutput.wantPlaying { link.wake() }
+        updateTicker()
+        updateLockScreen()
     }
 
-    // MARK: - Lock screen
-
-    private func updateLockScreen() {
-        guard let lockScreen else { return }
-        guard mirrorTarget == nil, let cur = model.current?.track else { lockScreen.update(nil); return }
-        lockScreen.update(LockScreenInfo(
-            id: cur.id, title: cur.title, artist: cur.creditLine, album: cur.album,
-            duration: duration > 0 ? duration : cur.duration, elapsed: positionNow(),
-            rate: isPlaying && !isLoading ? 1 : 0, index: model.index, count: model.entries.count,
-            liked: liked(cur.id), artId: cur.id))
+    /// Observation notifies on every set; equal values are skipped so nothing re-renders for them.
+    private func set<V: Equatable>(_ kp: ReferenceWritableKeyPath<Player, V>, _ v: V) {
+        if self[keyPath: kp] != v { self[keyPath: kp] = v }
     }
 
-    private func lockScreenHandlers() -> NowPlayingCenter.Handlers {
-        .init(play: { [weak self] in self?.remoteCommand { $0.setPlaying(true) } ?? false },
-              pause: { [weak self] in self?.remoteCommand { $0.setPlaying(false) } ?? false },
-              toggle: { [weak self] in self?.remoteCommand { $0.togglePlay() } ?? false },
-              next: { [weak self] in self?.remoteCommand { $0.next() } ?? false },
-              previous: { [weak self] in self?.remoteCommand { $0.previous() } ?? false },
-              seek: { [weak self] s in self?.remoteCommand { $0.seek(to: s) } ?? false },
-              like: { [weak self] want in
-                  guard let self, let id = self.current?.id, let likes = self.likes else { return false }
-                  if likes.isLiked(id) != want { Task { await likes.toggle(id) } }
-                  if let t = self.mirrorTarget { self.link?.send(.patchLiked(itemId: id, liked: want), to: t) }
-                  self.likedOverride[id] = want
-                  self.reportNow(); self.updateLockScreen()
-                  return true
-              })
-    }
-
-    private func remoteCommand(_ f: (Player) -> Void) -> Bool {
-        guard current != nil || model.current != nil else { return false }
-        f(self)
-        return true
-    }
-
-    // MARK: - Audio session events
-
-    private func interruptionBegan() {
-        guard mirrorTarget == nil, isPlaying else { return }
-        interruptedWhilePlaying = true
-        engine?.pause()
-        position = positionNow()
-        isPlaying = false; isLoading = false
-        reportNow(); updateLockScreen(); persistPlayhead(force: true); updateTicker()
-    }
-
-    private func interruptionEnded(_ shouldResume: Bool) {
-        let resume = interruptedWhilePlaying && shouldResume
-        interruptedWhilePlaying = false
-        if resume, mirrorTarget == nil, loadedId != nil { localSetPlaying(true) }
-    }
-
-    private func routeLost() {
-        guard mirrorTarget == nil, isPlaying else { return }
-        localSetPlaying(false)
-    }
-
-    private func mediaServicesReset() {
-        let wasPlaying = isPlaying, pos = positionNow()
-        let fresh = AVAudioOutput()
-        fresh.events = self
-        engine = fresh
-        loadedId = nil
-        if wasPlaying, model.current != nil { startLocal(model.index, at: pos, play: true) }
-    }
-
-    // MARK: - Ticker
+    private func positionMsNow() -> Int { Int((positionNow() * 1000).rounded()) }
 
     private func updateTicker() {
         if isPlaying {
             guard ticker == nil else { return }
-            lastTickAt = now
             let t = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in MainActor.assumeIsolated { self?.tick() } }
             RunLoop.main.add(t, forMode: .common)
             ticker = t
         } else {
             ticker?.invalidate(); ticker = nil
-            progressTick &+= 1
         }
     }
 
-    func tick() {
-        let t = now
-        let dt = max(0, min(2, (t - lastTickAt) / 1000))
-        lastTickAt = t
+    private func tick() {
         let p = positionNow()
         if abs(p - position) > 0.01 { position = p }
         progressTick &+= 1
-        if mirrorTarget == nil {
-            countListen(dt)
-            if t - lastHeadSave > 5000 { persistPlayhead(force: false) }
+    }
+
+    // MARK: - Lock screen and Control Centre
+
+    /// Shown while this phone is the output (or would be: nothing else is playing). While it
+    /// only remote-controls another device the lock screen is left to whatever plays there.
+    func updateLockScreen() {
+        guard let lockScreen else { return }
+        guard !isRemote, let t = current else { lockScreen.update(nil); return }
+        lockScreen.update(LockScreenInfo(
+            id: t.id, title: t.title, artist: t.artistLine, album: t.album.title,
+            duration: duration > 0 ? duration : t.duration, elapsed: positionNow(),
+            rate: isPlaying && !isLoading ? 1 : 0, index: max(0, queueIndex), count: max(queueLength, 1),
+            liked: likes?.isLiked(t.id) ?? false, art: api.artURL(t.art, size: 640)))
+    }
+
+    /// What the lock screen's buttons, headphone remotes and Control Centre do.
+    func remoteCommandHandlers() -> NowPlayingCenter.Handlers {
+        func act(_ f: @escaping (Player) -> Void) -> () -> Bool {
+            { [weak self] in
+                guard let self, self.current != nil else { return false }
+                f(self)
+                return true
+            }
         }
-    }
-
-    // MARK: - Persistence
-
-    private func observeAccount() {
-        guard let account else { return }
-        withObservationTracking {
-            _ = account.user?.id; _ = account.saved?.main
-        } onChange: { [weak self] in
-            Task { @MainActor in self?.accountChanged(); self?.observeAccount() }
-        }
-        accountChanged()
-    }
-
-    private func accountChanged() {
-        guard let account else { return }
-        let key = account.user.map { "\(account.saved?.main ?? "")|\($0.id)" }
-        guard key != accountKey else { return }
-        accountKey = key
-        if let key { useStore(.forAccount(key)) } else { signedOut() }
-    }
-
-    private func signedOut() {
-        engine?.unload(); loadedId = nil; set(\.deliveredProfile, nil)
-        startGen += 1
-        store = nil
-        model = PlayQueue(); modelVersion += 1
-        trackCache = [:]; likedOverride = [:]
-        isPlaying = false; isLoading = false; position = 0; duration = 0
-        showLocal()
-        lockScreen?.update(nil)
-        audioSession?.deactivate()
-        updateTicker()
-    }
-
-    private func useStore(_ s: PlayerPersistence) {
-        store = s
-        guard model.isEmpty, loadedId == nil, let saved = s.load() else { return }
-        model = saved.queue; modelVersion += 1
-        savedAt = saved.at
-        if let v = saved.volume { volume = v; localVolume = v }
-        showLocal()
-        position = saved.position
-        duration = model.current?.track.duration ?? 0
-        isPlaying = false
-        updateLockScreen()
-    }
-
-    private func persistQueue() {
-        guard let store, mirrorTarget == nil else { return }
-        queueSaveTask?.cancel()
-        let q = model
-        queueSaveTask = Task {
-            try? await Task.sleep(for: .seconds(1))
-            guard !Task.isCancelled else { return }
-            store.saveQueue(q)
-        }
-    }
-
-    private func playhead() -> PlayerPersistence.Playhead? {
-        guard let cur = model.current else { return nil }
-        return .init(trackId: cur.track.id, index: model.index, position: positionNow(),
-                     repeatMode: model.repeatMode, shuffle: model.shuffle, volume: localVolumeNow, at: now)
-    }
-
-    private func persistPlayhead(force: Bool) {
-        guard let store, mirrorTarget == nil, let h = playhead() else { return }
-        lastHeadSave = now
-        savedAt = h.at
-        store.savePlayhead(h)
-        if force { persistQueue() }
-    }
-
-    func flushPersistence() {
-        guard let store, mirrorTarget == nil else { return }
-        queueSaveTask?.cancel()
-        let h = playhead()
-        if let h { savedAt = h.at }
-        store.flush(model, h)
+        return .init(
+            play: act { $0.resume() }, pause: act { $0.pause() }, toggle: act { $0.togglePlay() },
+            next: act { $0.next() }, previous: act { $0.previous() },
+            seek: { [weak self] s in
+                guard let self, self.current != nil else { return false }
+                self.seek(to: s)
+                return true
+            },
+            like: { [weak self] want in
+                guard let self, let id = self.current?.id, let likes = self.likes else { return false }
+                Task { [weak self] in
+                    try? await likes.set(id, liked: want)
+                    self?.updateLockScreen()
+                }
+                return true
+            })
     }
 
     // MARK: - Helpers
 
-    @discardableResult
-    private func mutate<T>(_ f: (inout PlayQueue) -> T) -> T {
-        let r = f(&model)
-        modelVersion += 1
-        return r
-    }
+    /// The id of an entry that is only a guess (the server has not named it yet).
+    static let pendingId = "pending"
 
-    /// Public state from the local model (not while mirroring).
-    private func showLocal() {
-        guard mirrorTarget == nil else { return }
-        if shownVersion != modelVersion {
-            shownVersion = modelVersion
-            let tracks = model.tracks
-            if tracks != queue { queue = tracks }
-            let flags = model.entries.map(\.queued)
-            if flags != queuedFlags { queuedFlags = flags }
-            let recs = model.entries.map(\.rec)
-            if recs != recFlags { recFlags = recs }
+    private static let empty = Session(rev: -1, playing: false, positionMs: 0, at: 0, serverTime: 0, controlSeq: -1, repeat: .off,
+                                       shuffle: .off, context: nil, sleep: nil, device: nil, current: nil, upNext: [], length: 0, index: -1)
+
+    /// What "Playing from" will say for a source, before the server answers with the name.
+    static func context(of source: PlayBody.Source) -> PlayContext {
+        switch source {
+        case .album(let id): PlayContext(kind: .album, id: id, name: nil)
+        case .playlist(let id): PlayContext(kind: .playlist, id: id, name: nil)
+        case .artist(let id): PlayContext(kind: .artist, id: id, name: nil)
+        case .liked: PlayContext(kind: .liked, id: nil, name: nil)
+        case .library: PlayContext(kind: .library, id: nil, name: nil)
+        case .radio(let r): PlayContext(kind: .radio, id: "\(r.seed.kind.rawValue):\(r.seed.id)", name: nil)
+        case .tracks(let t): PlayContext(kind: .tracks, id: nil, name: t.name)
         }
-        set(\.index, model.index)
-        set(\.repeatMode, model.repeatMode)
-        set(\.shuffle, model.shuffle)
-        set(\.context, model.context)
-        if remoteClientId != nil { remoteClientId = nil }
-        if output.id != "local" { output = .local("This Phone") }
-    }
-
-    /// Observation notifies on every set; skip equal values so SwiftUI is not re-rendered.
-    private func set<V: Equatable>(_ kp: ReferenceWritableKeyPath<Player, V>, _ v: V) {
-        if self[keyPath: kp] != v { self[keyPath: kp] = v }
-    }
-
-    private func clampPos(_ p: Double, _ dur: Double?) -> Double {
-        guard let d = dur, d > 0 else { return max(0, p) }
-        return max(0, min(p, d))
     }
 }
 
-// MARK: - Engine events
-
-extension Player: AudioEngineEvents {
-    func audioHeard(_ id: String) {
-        guard id == loadedId, id == model.current?.track.id else { return }
-        let first = !heard
-        if first { heardAt = now }
-        heard = true
-        if isLoading { isLoading = false }
-        position = positionNow()
-        reportNow(); updateLockScreen()
-        if first { warmAhead() }
-    }
-
-    func audioWaiting(_ id: String) {
-        guard id == loadedId, isPlaying, !isLoading else { return }
-        isLoading = true
-        reportNow(); updateLockScreen()
-    }
-
-    func audioEnded(_ id: String) {
-        guard id == loadedId, id == model.current?.track.id else { return }
-        advance(auto: true)
-    }
-
-    func audioAdvanced(to id: String) {
-        guard let ni = preparedNextIndex, model.entries.indices.contains(ni), model.entries[ni].track.id == id else {
-            // The queue moved under a preloaded song: play what the queue says now.
-            advance(auto: true)
-            return
-        }
-        preparedNextIndex = nil
-        model.index = ni
-        let track = model.entries[ni].track
-        loadedId = id
-        set(\.deliveredProfile, Self.delivered(audioItem(for: track)))
-        startGen += 1
-        heard = true
-        heardAt = now
-        showLocal()
-        position = 0
-        duration = track.duration
-        isLoading = false
-        newListen(id)
-        prepareNext()
-        reportNow(); updateLockScreen(); persistPlayhead(force: false)
-        warmAhead()
-        extendEarly()
-    }
-
-    func audioFailed(_ id: String, message: String) {
-        guard id == loadedId else { return }
-        error = message
-        isPlaying = false; isLoading = false
-        reportNow(); updateLockScreen(); updateTicker()
-    }
-
-    func audioDuration(_ id: String, seconds: Double) {
-        guard id == loadedId, abs(seconds - duration) > 0.5 else { return }
-        duration = seconds
-        updateLockScreen()
-    }
-
-    func audioStarved(_ id: String) { linkWatch?.noteStarve() }
-
-    /// Built again from the backend, so a retry follows the address the app uses now (a song
-    /// started at home keeps going on the main address once home is gone).
-    func audioItemForRetry(_ item: AudioItem) -> AudioItem {
-        guard let track = model.entries.first(where: { $0.track.id == item.id })?.track else { return item }
-        let fresh = audioItem(for: track)
-        if item.id == loadedId { set(\.deliveredProfile, Self.delivered(fresh)) }
-        return fresh
-    }
-}
-
-/// Seedable RNG so shuffle tests are deterministic.
-struct SplitMix64: RandomNumberGenerator {
-    var state: UInt64
-    init(seed: UInt64 = UInt64.random(in: .min ... .max)) { state = seed }
-    mutating func next() -> UInt64 {
-        state &+= 0x9E37_79B9_7F4A_7C15
-        var z = state
-        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
-        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
-        return z ^ (z >> 31)
+private extension Result where Failure == Error {
+    /// `Result { try ... }` for an async call.
+    static func `async`(_ body: () async throws -> Success) async -> Result {
+        do { return .success(try await body()) } catch { return .failure(error) }
     }
 }

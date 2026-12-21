@@ -1,11 +1,10 @@
 import SwiftUI
 
 /// Phone shell (UI.md 2.3): three tab stacks, floating mini player above a custom tab bar,
-/// now playing / queue as full-screen layers, the account drawer and the device sheet.
+/// now playing / queue as full-screen layers and the account drawer.
 struct MainShell: View {
     @Environment(Navigator.self) private var nav
     @Namespace private var homeZoom
-    @Environment(Player.self) private var player
 
     var body: some View {
         @Bindable var nav = nav
@@ -46,7 +45,7 @@ struct MainShell: View {
                                        openDrawer: { [weak nav] in nav?.drawerOpen = true },
                                        goBack: { [weak nav] in nav?.pop(t) })
                 }
-                .navigationDestination(for: Route.self) { RouteDestination(route: $0) }
+                .navigationDestination(for: AppRoute.self) { RouteDestination(route: $0) }
                 .navigationDestination(for: HomeRoute.self) {
                     RouteDestination(route: $0.route).navigationTransition(.zoom(sourceID: $0, in: homeZoom))
                 }

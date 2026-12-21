@@ -119,7 +119,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const history = new History(db, now);
   const genres = new Genres(db);
   const pictures = new Pictures({ db, artwork, plugins, musicDir: config.musicDir, saveToLibrary: config.saveToLibrary, now, log });
-  addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics, history, genres, db, now, pictures });
+  addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics, history, genres, db, now, pictures, log });
   const prefs = new Prefs(db, now);
   const mixer = new Mixer({ db, now, ...(options.random && { random: options.random }) });
   const mixes = new Mixes({ db, mixer, genres, now, ...(options.random && { random: options.random }) });

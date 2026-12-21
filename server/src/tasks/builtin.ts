@@ -3,6 +3,7 @@ import type { Config } from '../core/config.ts';
 import path from 'node:path';
 import { backupDatabase, listBackups } from '../core/backup.ts';
 import type { Pictures } from '../library/pictures.ts';
+import { tidyArtistFolders } from '../library/folders.ts';
 import type { Db } from '../core/db.ts';
 import type { Scanner } from '../library/scanner.ts';
 import type { History } from '../user/history.ts';
@@ -14,7 +15,7 @@ import type { Scheduler } from './scheduler.ts';
 
 const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
-export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder; loudness: Loudness; lyrics: Lyrics; history: History; genres: Genres; db: Db; now: () => number; pictures: Pictures }) {
+export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder; loudness: Loudness; lyrics: Lyrics; history: History; genres: Genres; db: Db; now: () => number; pictures: Pictures; log: (message: string) => void }) {
   scheduler.add({
     id: 'scan',
     name: 'Scan library',
@@ -117,6 +118,28 @@ export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scann
         if (left <= 0) break;
       }
       return looked ? `Found ${found.album} covers, ${found.artist} artist pictures, ${found.backdrop} backdrops (looked for ${looked})` : 'Nothing to look for';
+    },
+  });
+
+  scheduler.add({
+    id: 'folders',
+    name: 'Tidy artist folders',
+    description:
+      'One folder per artist: an album filed under a folder named after several people ("A & B/Album") is moved into its primary artist\'s folder ("A/Album"). ' +
+      'Whole folders are moved, nothing is deleted or overwritten. Run it by hand; with "Move" off it only reports what it would do.',
+    schedule: { mode: 'off' },
+    settings: [{ key: 'move', label: 'Move the folders (off: only report)', type: 'toggle', default: false }],
+    async run(ctx) {
+      const move = ctx.setting<boolean>('move');
+      if (move && !o.config.saveToLibrary) return 'The music folder is not to be written to (SAVE_TO_LIBRARY is off)';
+      if (o.scanner.isRunning) return 'A scan is running; try again when it is done';
+      const r = await tidyArtistFolders(o.db, o.config.musicDir, { move, log: o.log, step: ctx.step });
+      if (!r.moves.length) return 'Every album is in its artist\'s folder';
+      if (!move) {
+        for (const m of r.moves) o.log(`folders: would move ${m.from} to ${m.to}`);
+        return `${r.moves.length} album folders would move (listed in the log), e.g. ${r.moves.slice(0, 3).map((m) => `"${m.from}" to "${m.to}"`).join('; ')}`;
+      }
+      return `Moved ${r.moved} of ${r.moves.length} album folders, removed ${r.emptied} emptied folders${r.skipped.length ? `, ${r.skipped.length} left alone (see the log)` : ''}`;
     },
   });
 

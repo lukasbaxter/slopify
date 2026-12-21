@@ -81,6 +81,12 @@ version is on `main`.
   you type them on your phone where you are signed in, and it is in. The
   other way round works too: a signed-in device shows a code for a new one
   to type.
+- One artist, one page, one folder. A credit naming several people ("A & B",
+  "A feat. B") is filed under the first, where that artist has releases of
+  their own; the others stay on the songs as contributors. Real groups
+  ("Simon & Garfunkel") stay whole. The "Tidy artist folders" task moves
+  albums out of folders named after several people into the primary artist's
+  folder; it only reports until you switch moving on.
 - Pictures the library lacks: `artist.jpg` and `backdrop.jpg` in an artist's
   folder are used; what is missing the metadata plugin looks up, and it is
   saved beside the music (`cover.jpg`, `artist.jpg`, `backdrop.jpg`).

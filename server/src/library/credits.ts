@@ -31,6 +31,9 @@ const always = (credit: string): string[] =>
     .filter(Boolean);
 const maybe = (credit: string): string[] => credit.split(/\s*,\s*|\s+(?:&|\+|and|with)\s+/i).map((s) => s.trim()).filter(Boolean);
 
+/** A name split at every separator, sure or not: what a folder named "A & B" or "A, B feat. C" says. */
+export const looseParts = (name: string): string[] => always(name).flatMap(maybe);
+
 /** The artists a credit was settled to be, primary first; null when it is one artist (or not settled yet). */
 export function creditParts(db: Db, credit: string): string[] | null {
   const row = db.get<{ parts: string }>('SELECT parts FROM credits WHERE name_key = ?', nameKey(credit));

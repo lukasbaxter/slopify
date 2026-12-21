@@ -64,6 +64,38 @@ test('what was settled holds at every scan, and for songs that arrive later', as
   assert.equal((await s.artist('Unknown')).albums.length, 2);
 });
 
+test('tidying moves albums out of folders named after several people into the primary artist\'s folder', async () => {
+  const s = await setup();
+  const run = async () => {
+    await s.me('POST', '/tasks/folders/run');
+    await s.services.scheduler.idle();
+    return (await s.me('GET', '/tasks')).body.find((t: any) => t.id === 'folders').lastRun.summary as string;
+  };
+  const at = (...p: string[]) => fs.existsSync(path.join(s.music.dir, ...p));
+  // Something besides albums in one of the combined folders: it is not ours to throw away.
+  fs.writeFileSync(path.join(s.music.dir, 'Aaron Smith Feat. Tumi', 'notes.txt'), 'x');
+
+  // Only a report until told to move.
+  assert.match(await run(), /^3 album folders would move/);
+  assert.ok(at('Aaron Smith & Indiblu', 'Give Me More'));
+
+  await s.me('PUT', '/tasks/folders/settings', { values: { move: true } });
+  assert.equal(await run(), 'Moved 3 of 3 album folders, removed 2 emptied folders, 1 left alone (see the log)');
+  assert.deepEqual(fs.readdirSync(path.join(s.music.dir, 'Aaron Smith')).sort(), ['Different', 'Give Me More', 'Solo']);
+  // A$AP Rocky had no folder of his own: he has now.
+  assert.ok(at('A$AP Rocky', 'I Smoked', '01 I Smoked.mp3') && !at('A$AP Rocky, Imogen Heap, Clams Casino') && !at('Aaron Smith & Indiblu'));
+  assert.ok(at('Aaron Smith Feat. Tumi', 'notes.txt'));
+  // Real groups and unsettled names are where they were.
+  assert.ok(at('8Ball & MJG', 'On Top of the World') && at('Tyler, The Creator', 'Igor') && at('Unknown & Friends', 'Party'));
+
+  // The library knows where everything went: a scan finds nothing new, gone or moved, and the songs play.
+  const scan = await s.services.scanner.scan();
+  assert.deepEqual([scan.added, scan.removed, scan.moved, scan.changed], [0, 0, 0, 0]);
+  const aaron = await s.artist('Aaron Smith');
+  assert.equal(aaron.albums.length, 3);
+  assert.equal(await run(), "Every album is in its artist's folder");
+});
+
 test("an artist's picture goes into the folder named after them, never into a combined one", async () => {
   const s = await setup();
   const picture = Buffer.concat([Buffer.from(PNG()), Buffer.alloc(3000, 'x')]);

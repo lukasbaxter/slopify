@@ -9,7 +9,7 @@
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import type { Db } from '../core/db.ts';
-import { nameKey } from '../core/match.ts';
+import { albumFolder, artistFolder } from './folders.ts';
 import type { Plugins } from '../plugins/plugins.ts';
 import { imageKind, type Artwork } from './artwork.ts';
 
@@ -66,33 +66,8 @@ export class Pictures {
     ).map((r) => r.id);
   }
 
-  /** The one folder all of an album's songs are in, relative to the music folder; null when they are spread out. */
-  private albumFolder(albumId: string): string | null {
-    const dirs = new Set(
-      this.db.all<{ path: string }>('SELECT path FROM tracks WHERE album_id = ? AND missing_since IS NULL', albumId).map((t) => path.posix.dirname(t.path)),
-    );
-    return dirs.size === 1 ? [...dirs][0]! : null;
-  }
-
-  /**
-   * The artist's own folder: the one named after them that holds albums of
-   * theirs ("Aaron Smith/Some Album/..."). A folder named after several
-   * people ("Aaron Smith & Indiblu") is nobody's. Null when they have none.
-   */
-  private artistFolder(artistId: string): string | null {
-    const artist = this.db.get<{ name: string }>('SELECT name FROM artists WHERE id = ?', artistId);
-    if (!artist) return null;
-    // As a folder is named: characters a file system does not take are left out or swapped for look-alikes.
-    const folded = (s: string) => nameKey(s).replace(/[\\/:*?"<>|\uFF1A\uFF0F\uFF1F.]/g, '').replace(/\s+/g, ' ').trim();
-    const wanted = folded(artist.name);
-    for (const al of this.db.all<{ id: string }>('SELECT id FROM albums WHERE artist_id = ? AND track_count > 0', artistId)) {
-      const dir = this.albumFolder(al.id);
-      if (dir === null) continue;
-      const parent = path.posix.dirname(dir);
-      if (parent !== '.' && parent !== '' && wanted !== '' && folded(path.posix.basename(parent)) === wanted) return parent;
-    }
-    return null;
-  }
+  private albumFolder(albumId: string) { return albumFolder(this.db, albumId); }
+  private artistFolder(artistId: string) { return artistFolder(this.db, artistId); }
 
   private async local(folder: string | null, names: string[]): Promise<Uint8Array | null> {
     if (folder === null) return null;

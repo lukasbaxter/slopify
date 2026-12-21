@@ -162,7 +162,7 @@ test('the admin sees and runs tasks over the API; the scan task scans', async ()
   s.music.add('A/One/01 Alpha.mp3', { artists: ['A'], album: 'One', title: 'Alpha' });
   const token = await s.login('admin', 'first-password');
   const list = (await s.call('GET', '/tasks', { token })).body;
-  assert.deepEqual(list.map((t: { id: string }) => t.id), ['scan', 'cache', 'loudness', 'pictures', 'backup', 'lyrics']);
+  assert.deepEqual(list.map((t: { id: string }) => t.id), ['scan', 'cache', 'loudness', 'pictures', 'folders', 'backup', 'lyrics']);
   assert.deepEqual([list[0].schedule, list[0].canWatch, list[0].lastRun], [{ mode: 'daily', at: '04:00' }, true, null]);
   assert.match(list[1].info, /GB of/);
 

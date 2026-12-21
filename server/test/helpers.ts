@@ -140,6 +140,7 @@ export class FakeMusic {
       bitDepth: null,
       channels: 2,
       mbid: null,
+      releaseMbid: null,
       picture: null,
       ...given,
     };

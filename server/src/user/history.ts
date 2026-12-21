@@ -213,8 +213,8 @@ export class History {
   matchCollection(userId: string, input: { kind: 'album' | 'artist'; targetId: string; sourceName: string; sourceArtist?: string | undefined }) {
     const tracks = this.db.all<{ id: string; title: string }>(
       input.kind === 'album'
-        ? 'SELECT id, title FROM tracks WHERE album_id = ? AND missing_since IS NULL'
-        : 'SELECT t.id, t.title FROM tracks t JOIN track_artists ta ON ta.track_id = t.id WHERE ta.artist_id = ? AND t.missing_since IS NULL',
+        ? 'SELECT id, title FROM tracks WHERE album_id = ? AND missing_since IS NULL AND duplicate_of IS NULL'
+        : 'SELECT t.id, t.title FROM tracks t JOIN track_artists ta ON ta.track_id = t.id WHERE ta.artist_id = ? AND t.missing_since IS NULL AND t.duplicate_of IS NULL',
       input.targetId,
     );
     if (!tracks.length) throw notFound(input.kind);

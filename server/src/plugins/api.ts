@@ -64,6 +64,11 @@ export interface LyricsFound { synced?: string | null; plain?: string | null; in
 /** A plain-text message. `senderName` is what the server is called, to show beside the from address. */
 export interface MailMessage { to: string; subject: string; text: string; senderName: string }
 
+/** A song whose file names its MusicBrainz recording. */
+export interface RecordingWanted { mbid: string; title: string }
+/** Everyone credited on a recording, main artist first, by the names they are known under. */
+export type CreditsFound = string[];
+
 export interface AlbumWanted { title: string; artist: string; year: number | null; mbid: string | null }
 export interface ArtistWanted { name: string; mbid: string | null }
 /** A picture itself: the bytes of a JPEG, PNG or WebP. The plugin fetches it; Slopify keeps and files it. */
@@ -76,6 +81,11 @@ export type PictureFound = Uint8Array;
  */
 export interface Provides {
   lyrics?(song: SongWanted): Promise<LyricsFound | null>;
+  /**
+   * Who is on this recording. Files often name only the main artist ("Cardi B"
+   * on a song with Bruno Mars); a music database knows the rest.
+   */
+  trackCredits?(recording: RecordingWanted): Promise<CreditsFound | null>;
   albumCover?(album: AlbumWanted): Promise<PictureFound | null>;
   /** A portrait of the artist. */
   artistPicture?(artist: ArtistWanted): Promise<PictureFound | null>;

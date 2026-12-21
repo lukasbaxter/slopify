@@ -77,7 +77,7 @@ test('the metadata plugin finds covers, artist pictures and backdrops, and they 
     'img.example/fanart2.jpg': { picture: 'fanart' },
   });
   await s.services.plugins.add(metadata, true);
-  assert.deepEqual((await s.me('GET', '/plugins')).body[0].provides, ['albumCover', 'artistPicture', 'artistBackdrop']);
+  assert.deepEqual((await s.me('GET', '/plugins')).body[0].provides, ['trackCredits', 'albumCover', 'artistPicture', 'artistBackdrop']);
   await s.me('PUT', '/plugins/metadata', { values: { sources: ['deezer', 'theaudiodb'] } });
 
   assert.equal(await s.run(), 'Found 1 covers, 1 artist pictures, 1 backdrops (looked for 4)');
@@ -117,7 +117,7 @@ test('sources are asked in rank; an outage is not taken for "there is none"; the
   }, { saveToLibrary: false });
   await s.services.plugins.add(metadata, true);
   await s.me('PUT', '/plugins/metadata', { values: { mooi: 'http://mooi.home.example:8080/', theaudiodbKey: '' } });
-  assert.deepEqual((await s.me('GET', '/plugins')).body[0].provides, ['albumCover', 'artistPicture', 'artistBackdrop']);
+  assert.deepEqual((await s.me('GET', '/plugins')).body[0].provides, ['trackCredits', 'albumCover', 'artistPicture', 'artistBackdrop']);
   await s.me('PUT', '/tasks/pictures/settings', { values: { artists: false, backdrops: false } });
 
   // Mooi first, as ranked: it has Post. For Homogenic it has none, so MusicBrainz is asked, and Deezer never.

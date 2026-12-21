@@ -36,6 +36,8 @@ const TRACK = `
   )`;
 const TRACKS_FROM = `FROM tracks t JOIN albums al ON al.id = t.album_id`;
 const PRESENT = `t.missing_since IS NULL`;
+// What lists show: of a song an album holds more than once, one copy (see duplicates.ts).
+const LISTED = `${PRESENT} AND t.duplicate_of IS NULL`;
 
 const ALBUM = `
   json_object(
@@ -79,7 +81,7 @@ export class Library {
 
   summary() {
     const totals = this.db.get<{ tracks: number; durationMs: number }>(
-      `SELECT COUNT(*) AS tracks, COALESCE(SUM(duration_ms), 0) AS durationMs FROM tracks t WHERE ${PRESENT}`,
+      `SELECT COUNT(*) AS tracks, COALESCE(SUM(duration_ms), 0) AS durationMs FROM tracks t WHERE ${LISTED}`,
     )!;
     return {
       version: this.db.get<{ value: string }>("SELECT value FROM server_state WHERE key = 'library_version'")?.value ?? '0',
@@ -115,7 +117,7 @@ export class Library {
         `SELECT ${ALBUM} AS doc FROM albums al
          WHERE al.artist_id != ? AND al.track_count > 0 AND al.id IN (
            SELECT t.album_id FROM track_artists ta JOIN tracks t ON t.id = ta.track_id
-           WHERE ta.artist_id = ? AND ${PRESENT})
+           WHERE ta.artist_id = ? AND ${LISTED})
          ORDER BY al.year DESC NULLS LAST, al.sort_title`,
         id, id,
       ),
@@ -127,7 +129,7 @@ export class Library {
     // Credited songs, and the songs of the artist's own albums: a composer owns the album
     // of their works while the songs are credited to the performers.
     const where = `(t.id IN (SELECT track_id FROM track_artists WHERE artist_id = ?)
-      OR t.album_id IN (SELECT id FROM albums WHERE artist_id = ?)) AND ${PRESENT}`;
+      OR t.album_id IN (SELECT id FROM albums WHERE artist_id = ?)) AND ${LISTED}`;
     return {
       items: this.docs<Track>(
         `SELECT ${TRACK} AS doc ${TRACKS_FROM} WHERE ${where}
@@ -168,13 +170,13 @@ export class Library {
       genres: this.db
         .all<{ name: string }>(
           `SELECT g.name FROM track_genres tg JOIN genres g ON g.id = tg.genre_id
-           JOIN tracks t ON t.id = tg.track_id WHERE t.album_id = ? AND ${PRESENT}
+           JOIN tracks t ON t.id = tg.track_id WHERE t.album_id = ? AND ${LISTED}
            GROUP BY g.id ORDER BY COUNT(*) DESC, g.name`,
           id,
         )
         .map((g) => g.name),
       tracks: this.docs<Track>(
-        `SELECT ${TRACK} AS doc ${TRACKS_FROM} WHERE t.album_id = ? AND ${PRESENT}
+        `SELECT ${TRACK} AS doc ${TRACKS_FROM} WHERE t.album_id = ? AND ${LISTED}
          ORDER BY COALESCE(t.disc_no, 1), t.track_no, t.path`,
         id,
       ),

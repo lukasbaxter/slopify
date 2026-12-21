@@ -70,7 +70,7 @@ export class Mixer {
          FROM tracks t
          WHERE t.num IN (
            SELECT t.num FROM tracks t
-           WHERE t.missing_since IS NULL AND ${where}
+           WHERE t.missing_since IS NULL AND t.duplicate_of IS NULL AND ${where}
              AND NOT EXISTS (SELECT 1 FROM track_dislikes d WHERE d.user_id = ? AND d.track_id = t.id)
            ORDER BY random() LIMIT ?)`,
         userId, userId, ...params, userId, limit,
@@ -303,7 +303,7 @@ export class Mixer {
     const trackIds = this.db
       .all<{ id: string }>(
         seed.kind === 'album'
-          ? 'SELECT id FROM tracks WHERE album_id = ? AND missing_since IS NULL ORDER BY COALESCE(disc_no, 1), track_no, path'
+          ? 'SELECT id FROM tracks WHERE album_id = ? AND missing_since IS NULL AND duplicate_of IS NULL ORDER BY COALESCE(disc_no, 1), track_no, path'
           : 'SELECT i.track_id AS id FROM playlist_items i JOIN tracks t ON t.id = i.track_id WHERE i.playlist_id = ? AND t.missing_since IS NULL ORDER BY i.position',
         seed.id,
       )

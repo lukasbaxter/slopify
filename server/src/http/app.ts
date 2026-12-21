@@ -30,6 +30,7 @@ import { clientAddress, viaHttps } from '../core/proxy.ts';
 import type { ServerInfo } from '../core/serverinfo.ts';
 import type { Blocklist } from '../auth/blocklist.ts';
 import type { TrustedProxies } from '../core/trustedproxies.ts';
+import type { TrackCredits } from '../library/trackcredits.ts';
 import type { Artwork } from '../library/artwork.ts';
 import type { Library } from '../library/library.ts';
 import type { Scanner } from '../library/scanner.ts';
@@ -84,6 +85,7 @@ export interface Services {
   passkeys: Passkeys;
   plugins: Plugins;
   pictures: Pictures;
+  trackCredits: TrackCredits;
   pairing: Pairing;
   mail: Mail;
   library: Library;

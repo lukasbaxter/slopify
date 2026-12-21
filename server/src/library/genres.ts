@@ -62,7 +62,7 @@ export class Genres {
     const votes = new Map<string, Map<string, number>>();
     for (const row of this.db.all<{ album: string; genre: number; n: number }>(
       `SELECT t.album_id AS album, tg.genre_id AS genre, COUNT(*) AS n
-       FROM track_genres tg JOIN tracks t ON t.id = tg.track_id WHERE t.missing_since IS NULL GROUP BY t.album_id, tg.genre_id`)) {
+       FROM track_genres tg JOIN tracks t ON t.id = tg.track_id WHERE t.missing_since IS NULL AND t.duplicate_of IS NULL GROUP BY t.album_id, tg.genre_id`)) {
       const genre = broad.get(row.genre) ?? OTHER;
       if (genre === OTHER) continue;
       let tally = votes.get(row.album);

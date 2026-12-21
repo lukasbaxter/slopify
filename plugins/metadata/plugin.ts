@@ -1,5 +1,6 @@
-// Finds the pictures a library lacks (album covers, artist portraits, wide
-// artist backdrops) in the sources you rank: the first that has one wins.
+// Finds what a library lacks in the sources you rank: the first that has it
+// wins. Pictures (album covers, artist portraits, wide artist backdrops), and
+// who is on a song when its file names only the main artist.
 //
 //   Mooi          your own Mooi server, if you run one
 //   MusicBrainz   the open music encyclopedia, with the Cover Art Archive
@@ -8,10 +9,11 @@
 //   TheAudioDB    artist portraits and backdrops; free with the shared key
 //
 // Each source is asked politely: no faster than it allows.
-import type { AlbumWanted, ArtistWanted, Host, Plugin } from '../../server/src/plugins/api.ts';
+import type { AlbumWanted, ArtistWanted, Host, Plugin, RecordingWanted } from '../../server/src/plugins/api.ts';
 
 type Picture = Uint8Array | null;
 interface Source {
+  trackCredits?(recording: RecordingWanted): Promise<string[] | null>;
   albumCover?(album: AlbumWanted): Promise<Picture>;
   artistPicture?(artist: ArtistWanted): Promise<Picture>;
   artistBackdrop?(artist: ArtistWanted): Promise<Picture>;
@@ -59,11 +61,19 @@ function asker(host: Host, name: string, gapMs: number) {
   };
 }
 
+/** The names in a list of credited artists as Mooi and MusicBrainz give it. */
+const names = (artists: unknown): string[] | null => {
+  if (!Array.isArray(artists)) return null;
+  const out = artists.map((a) => String(a?.name ?? a?.artist?.name ?? '').trim()).filter(Boolean);
+  return out.length ? out : null;
+};
+
 function mooi(host: Host, base: string): Source {
   const ask = asker(host, 'Mooi', 0);
   const query = (o: Record<string, string | number | null>) =>
     new URLSearchParams(Object.entries(o).flatMap(([k, v]) => (v === null || v === '' ? [] : [[k, String(v)]])));
   return {
+    trackCredits: async (r) => names((await ask.json(`${base}/v1/recordings/${encodeURIComponent(r.mbid)}`))?.artists),
     albumCover: (a) => ask.picture(`${base}/v1/pictures/album?${query({ artist: a.artist, title: a.title, year: a.year, mbid: a.mbid })}`),
     artistPicture: (a) => ask.picture(`${base}/v1/pictures/artist?${query({ name: a.name, mbid: a.mbid })}`),
     artistBackdrop: (a) => ask.picture(`${base}/v1/pictures/artist-backdrop?${query({ name: a.name, mbid: a.mbid })}`),
@@ -76,6 +86,7 @@ function musicbrainz(host: Host): Source {
   const covers = asker(host, 'the Cover Art Archive', 0);
   const quoted = (s: string) => `"${s.replace(/["\\]/g, ' ')}"`;
   return {
+    trackCredits: async (r) => names((await mb.json(`https://musicbrainz.org/ws/2/recording/${encodeURIComponent(r.mbid)}?inc=artist-credits&fmt=json`, { accept: 'application/json' }))?.['artist-credit']),
     async albumCover(album) {
       const found = await mb.json(
         `https://musicbrainz.org/ws/2/release-group/?${new URLSearchParams({ query: `releasegroup:${quoted(album.title)} AND artist:${quoted(album.artist)}`, fmt: 'json', limit: '8' })}`,
@@ -166,11 +177,12 @@ export default {
     const first = <K extends keyof Source>(kind: K) => {
       const able = ranked.filter((r) => r.source[kind]);
       if (!able.length) return undefined;
-      return async (wanted: Parameters<NonNullable<Source[K]>>[0]): Promise<Picture> => {
+      type Found = Awaited<ReturnType<NonNullable<Source[K]>>>;
+      return async (wanted: Parameters<NonNullable<Source[K]>>[0]): Promise<Found> => {
         let failed: Error | null = null;
         for (const { name, source } of able) {
           try {
-            const found = await (source[kind] as (w: typeof wanted) => Promise<Picture>)(wanted);
+            const found = await (source[kind] as (w: typeof wanted) => Promise<Found>)(wanted);
             if (found) return found;
           } catch (err) {
             failed ??= err as Error;
@@ -178,10 +190,10 @@ export default {
           }
         }
         if (failed) throw failed;
-        return null;
+        return null as Found;
       };
     };
-    const [albumCover, artistPicture, artistBackdrop] = [first('albumCover'), first('artistPicture'), first('artistBackdrop')];
-    return { ...(albumCover && { albumCover }), ...(artistPicture && { artistPicture }), ...(artistBackdrop && { artistBackdrop }) };
+    const [albumCover, artistPicture, artistBackdrop, trackCredits] = [first('albumCover'), first('artistPicture'), first('artistBackdrop'), first('trackCredits')];
+    return { ...(albumCover && { albumCover }), ...(artistPicture && { artistPicture }), ...(artistBackdrop && { artistBackdrop }), ...(trackCredits && { trackCredits }) };
   },
 } satisfies Plugin;

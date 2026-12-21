@@ -3,6 +3,7 @@ import type { Config } from '../core/config.ts';
 import path from 'node:path';
 import { backupDatabase, listBackups } from '../core/backup.ts';
 import type { Pictures } from '../library/pictures.ts';
+import type { TrackCredits } from '../library/trackcredits.ts';
 import { tidyArtistFolders } from '../library/folders.ts';
 import type { Db } from '../core/db.ts';
 import type { Scanner } from '../library/scanner.ts';
@@ -15,7 +16,7 @@ import type { Scheduler } from './scheduler.ts';
 
 const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
-export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder; loudness: Loudness; lyrics: Lyrics; history: History; genres: Genres; db: Db; now: () => number; pictures: Pictures; log: (message: string) => void }) {
+export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder; loudness: Loudness; lyrics: Lyrics; history: History; genres: Genres; db: Db; now: () => number; pictures: Pictures; trackCredits: TrackCredits; log: (message: string) => void }) {
   scheduler.add({
     id: 'scan',
     name: 'Scan library',
@@ -81,6 +82,33 @@ export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scann
       };
       await Promise.all(Array.from({ length: ctx.setting<number>('workers') }, worker));
       return `${done} measured${failed ? `, ${failed} could not be measured` : ''}`;
+    },
+  });
+
+  scheduler.add({
+    id: 'credits',
+    name: 'Complete song credits',
+    description:
+      'Files often name only the main artist of a song. For songs that say which recording they are (a MusicBrainz id), ' +
+      'this asks the plugins that are switched on who else is on it, and adds them. Nothing in the music folder is changed.',
+    schedule: { mode: 'interval', hours: 6 },
+    settings: [{ key: 'perRun', label: 'Songs per run', type: 'number', min: 100, max: 1000000, default: 50000 }],
+    info: () => {
+      const c = o.trackCredits.counts();
+      const n = (x: number) => x.toLocaleString('en');
+      return `${n(c.asked)} of ${n(c.known)} songs that name their recording have been looked up`;
+    },
+    async run(ctx) {
+      if (!o.trackCredits.able) return 'No plugin that knows credits is switched on';
+      const todo = o.trackCredits.pending(ctx.setting<number>('perRun'));
+      let added = 0, looked = 0, unasked = 0;
+      for (const [i, track] of todo.entries()) {
+        const got = await o.trackCredits.settle(track);
+        if (got === null) { if (++unasked >= 20 && looked === 0) break; } else { looked++; added += got; }
+        if (i % 50 === 0) ctx.step(`${i} of ${todo.length}`, i / todo.length);
+      }
+      if (added) o.trackCredits.finish();
+      return todo.length ? `Looked up ${looked} songs, added ${added} artists${unasked ? `; ${unasked} could not be asked` : ''}` : 'Nothing to look up';
     },
   });
 

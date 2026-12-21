@@ -16,11 +16,12 @@ import { newId } from '../core/ids.ts';
 import { nameKey, sortKey } from '../core/match.ts';
 import { composerAlbum, isClassical, settleClassical } from './classical.ts';
 import { creditParts, settleCredits, upsertArtist } from './credits.ts';
+import { settleDuplicates } from './duplicates.ts';
 
 /** Goes up when the scanner reads something more from a file's tags: every file is then read again, once. 2: the composer. */
-const TAGS_VERSION = 2;
+const TAGS_VERSION = 3;
 import type { Artwork } from './artwork.ts';
-import type { FileTags, TagReader } from './tags.ts';
+import { featuredIn, type FileTags, type TagReader } from './tags.ts';
 
 export const AUDIO_EXTENSIONS = new Set([
   '.flac', '.mp3', '.m4a', '.aac', '.ogg', '.opus', '.wav', '.aiff', '.aif', '.wma', '.ape', '.wv',
@@ -234,7 +235,8 @@ export class Scanner {
     if (note) log(`scan: ${note}`);
 
     // 5. Credits that name several artists go to their primary artist; classical albums to their composer.
-    const settled = settleCredits(db, log) + settleClassical(db, log);
+    // Then the songs an album holds more than once: one copy of each is listed.
+    const settled = settleCredits(db, log) + settleClassical(db, log) + settleDuplicates(db, log);
 
     // 6. Counts, covers and search follow from the tracks.
     if (counts.added || counts.changed || counts.moved || counts.removed || settled) {
@@ -288,7 +290,8 @@ export class Scanner {
       const composer = isClassical(tags) && composerAlbum(db, tags.composers[0]!, tags.album) ? tags.composers[0]! : null;
       const albumCredit = composer ? [composer, ...people(tags.albumArtist)] : people(tags.albumArtist);
       const names: string[] = [];
-      for (const name of [...tags.artists.flatMap(people), ...albumCredit.slice(1)]) {
+      // Guests the title names ("... feat. Cardi B") are credited too: many files leave them out of the artist tag.
+      for (const name of [...tags.artists.flatMap(people), ...featuredIn(tags.title), ...albumCredit.slice(1)]) {
         if (!names.some((n) => nameKey(n) === nameKey(name))) names.push(name);
       }
       const artistIds = names.map((name) => upsertArtist(db, name));
@@ -297,21 +300,22 @@ export class Scanner {
       const fields = [
         rel, Math.floor(stat.mtimeMs), stat.size, hash, tags.title, nameKey(tags.title), albumId,
         tags.trackNo, tags.discNo, tags.year, tags.durationMs, tags.codec, tags.bitrate,
-        tags.sampleRate, tags.bitDepth, tags.channels, art, tags.mbid, tags.composers[0] ?? null, TAGS_VERSION,
+        tags.sampleRate, tags.bitDepth, tags.channels, art, tags.mbid, tags.releaseMbid, tags.composers[0] ?? null, TAGS_VERSION,
       ];
       if (here || moved) {
         db.run(
           `UPDATE tracks SET path = ?, mtime = ?, size = ?, quick_hash = ?, title = ?, title_key = ?, album_id = ?,
              track_no = ?, disc_no = ?, year = ?, duration_ms = ?, codec = ?, bitrate = ?, sample_rate = ?,
-             bit_depth = ?, channels = ?, art = ?, mbid = COALESCE(?, mbid), composer = ?, tags_version = ?, missing_since = NULL
+             bit_depth = ?, channels = ?, art = ?, mbid = COALESCE(?, mbid), release_mbid = ?, composer = ?, tags_version = ?, missing_since = NULL,
+             credits_at = NULL, credits_next_at = NULL
            WHERE id = ?`,
           ...fields, id,
         );
       } else {
         db.run(
           `INSERT INTO tracks (path, mtime, size, quick_hash, title, title_key, album_id, track_no, disc_no, year,
-             duration_ms, codec, bitrate, sample_rate, bit_depth, channels, art, mbid, composer, tags_version, id, added_at)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+             duration_ms, codec, bitrate, sample_rate, bit_depth, channels, art, mbid, release_mbid, composer, tags_version, id, added_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
           ...fields, id, now(),
         );
       }
@@ -390,14 +394,14 @@ function upsertAlbum(db: Db, title: string, artistId: string, year: number | nul
 export function refreshCounts(db: Db) {
   db.raw.exec(`
     UPDATE albums SET
-      track_count = (SELECT COUNT(*) FROM tracks t WHERE t.album_id = albums.id AND t.missing_since IS NULL),
-      duration_ms = (SELECT COALESCE(SUM(t.duration_ms), 0) FROM tracks t WHERE t.album_id = albums.id AND t.missing_since IS NULL),
+      track_count = (SELECT COUNT(*) FROM tracks t WHERE t.album_id = albums.id AND t.missing_since IS NULL AND t.duplicate_of IS NULL),
+      duration_ms = (SELECT COALESCE(SUM(t.duration_ms), 0) FROM tracks t WHERE t.album_id = albums.id AND t.missing_since IS NULL AND t.duplicate_of IS NULL),
       -- Its own picture (in its folder or files), else one a plugin found for it.
-      art = COALESCE((SELECT t.art FROM tracks t WHERE t.album_id = albums.id AND t.missing_since IS NULL AND t.art IS NOT NULL
+      art = COALESCE((SELECT t.art FROM tracks t WHERE t.album_id = albums.id AND t.missing_since IS NULL AND t.duplicate_of IS NULL AND t.art IS NOT NULL
              ORDER BY t.disc_no, t.track_no, t.path LIMIT 1), fetched_art);
     UPDATE artists SET
       album_count = (SELECT COUNT(*) FROM albums al WHERE al.artist_id = artists.id AND al.track_count > 0),
-      track_count = (SELECT COUNT(*) FROM tracks t WHERE t.missing_since IS NULL AND (
+      track_count = (SELECT COUNT(*) FROM tracks t WHERE t.missing_since IS NULL AND t.duplicate_of IS NULL AND (
                        t.id IN (SELECT track_id FROM track_artists WHERE artist_id = artists.id)
                        OR t.album_id IN (SELECT id FROM albums WHERE artist_id = artists.id)));
   `);
@@ -411,7 +415,7 @@ export function rebuildSearch(db: Db) {
       SELECT 'track', t.id, t.title || ' ' || al.title || ' ' ||
              COALESCE((SELECT group_concat(a.name, ' ') FROM track_artists ta JOIN artists a ON a.id = ta.artist_id
                        WHERE ta.track_id = t.id), '')
-      FROM tracks t JOIN albums al ON al.id = t.album_id WHERE t.missing_since IS NULL;
+      FROM tracks t JOIN albums al ON al.id = t.album_id WHERE t.missing_since IS NULL AND t.duplicate_of IS NULL;
     INSERT INTO search (kind, ref, text)
       SELECT 'album', al.id, al.title || ' ' || a.name
       FROM albums al JOIN artists a ON a.id = al.artist_id WHERE al.track_count > 0;

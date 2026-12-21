@@ -17,7 +17,7 @@ function parseOrder(def: Extract<Setting, { type: 'order' }>, value: unknown): s
   const known = new Set(def.options.map((o) => o.value));
   return [...new Set(value.filter((v): v is string => typeof v === 'string' && known.has(v)))];
 }
-const CAPABILITIES: Capability[] = ['lyrics', 'albumCover', 'artistPicture', 'artistBackdrop', 'sendMail'];
+const CAPABILITIES: Capability[] = ['lyrics', 'trackCredits', 'albumCover', 'artistPicture', 'artistBackdrop', 'sendMail'];
 const TIMEOUT_MS = 15_000;
 const MAX_BYTES = 30 * 1024 * 1024;
 

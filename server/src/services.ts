@@ -11,6 +11,7 @@ import { Mail } from './mail/mail.ts';
 import { Audit } from './auth/audit.ts';
 import { Blocklist } from './auth/blocklist.ts';
 import { TrustedProxies } from './core/trustedproxies.ts';
+import { TrackCredits } from './library/trackcredits.ts';
 import { Events } from './core/events.ts';
 import { VERSION } from './core/version.ts';
 import type { Config } from './core/config.ts';
@@ -120,7 +121,8 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const history = new History(db, now);
   const genres = new Genres(db);
   const pictures = new Pictures({ db, artwork, plugins, musicDir: config.musicDir, saveToLibrary: config.saveToLibrary, now, log });
-  addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics, history, genres, db, now, pictures, log });
+  const trackCredits = new TrackCredits({ db, plugins, now, log });
+  addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics, history, genres, db, now, pictures, trackCredits, log });
   const prefs = new Prefs(db, now);
   const mixer = new Mixer({ db, now, ...(options.random && { random: options.random }) });
   const mixes = new Mixes({ db, mixer, genres, now, ...(options.random && { random: options.random }) });
@@ -140,6 +142,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     passkeys: new Passkeys(db, config, accounts, now),
     plugins,
     pictures,
+    trackCredits,
     pairing: new Pairing(accounts, now),
     mail: new Mail({ db, config, accounts, now, plugins, log }),
     library,

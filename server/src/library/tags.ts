@@ -24,6 +24,8 @@ export interface FileTags {
   channels: number | null;
   /** MusicBrainz recording id, when the file was tagged with one. */
   mbid: string | null;
+  /** MusicBrainz release id (which edition of the album this file is from), when tagged. */
+  releaseMbid: string | null;
   /** The picture stored inside the file, if any. */
   picture: Uint8Array | null;
 }
@@ -62,6 +64,30 @@ export function splitArtists(list: string[] | undefined, single: string | undefi
   return out.length ? out : ['Unknown Artist'];
 }
 
+/**
+ * The guests a title names: "Finesse (Remix) Feat. Cardi B", "Song (feat. A, B & C)",
+ * "Song [ft. A]". Many files credit only the main artist and leave the guests in
+ * the title. "with" is not read this way: "(With Strings)" is not a person.
+ */
+export function featuredIn(title: string): string[] {
+  const found = /[(\[]\s*(?:feat\.?|ft\.?|featuring)\s+([^)\]]+)[)\]]/i.exec(title) ?? /\s(?:feat\.?|ft\.?|featuring)\s+(.+)$/i.exec(title);
+  if (!found) return [];
+  // Names that hold a comma or an "&" are set aside while the list is split.
+  const kept: string[] = [];
+  let list = found[1]!;
+  for (const name of KEEP_WHOLE) {
+    const at = list.toLowerCase().indexOf(name);
+    if (at >= 0) {
+      kept.push(list.slice(at, at + name.length));
+      list = `${list.slice(0, at)}\u0000${kept.length - 1}\u0000${list.slice(at + name.length)}`;
+    }
+  }
+  return list
+    .split(/\s*,\s*|\s+(?:&|and)\s+/i)
+    .map((s) => s.replace(/\u0000(\d+)\u0000/g, (_, i: string) => kept[Number(i)]!).trim())
+    .filter(Boolean);
+}
+
 const whole = (n: number | null | undefined) => (typeof n === 'number' && Number.isFinite(n) ? Math.round(n) : null);
 
 /**
@@ -90,10 +116,11 @@ export const readTags: TagReader = async (file) => {
   // Under a second, in a file too big for that: do not believe it.
   let seconds = f.duration ?? 0;
   if (seconds < 1 && (await fs.stat(file)).size > 64 * 1024) seconds = (await probedSeconds(file)) ?? seconds;
+  const title = (c.title || path.basename(file, path.extname(file))).trim();
   const artists = splitArtists(c.artists, c.artist);
   return {
     // A file with no tags is named after itself and filed under its folder.
-    title: (c.title || path.basename(file, path.extname(file))).trim(),
+    title,
     artists,
     albumArtist: (c.albumArtist || artists[0]!).trim(),
     album: (c.album || path.basename(path.dirname(file))).trim(),
@@ -109,6 +136,7 @@ export const readTags: TagReader = async (file) => {
     bitDepth: whole(f.bitsPerSample),
     channels: whole(f.numberOfChannels),
     mbid: c.mbRecordingId ?? null,
+    releaseMbid: c.mbReleaseId ?? null,
     picture: c.picture?.[0]?.data ?? null,
   };
 };

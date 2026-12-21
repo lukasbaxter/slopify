@@ -3,6 +3,8 @@ import SwiftUI
 /// What one Your Library row shows (UI.md 5.2.8). `entry == nil` is Liked Songs.
 struct LibraryRowModel: Identifiable {
     var entry: LibraryEntry?
+    /// How many folders it is in: each level sets it in a step further.
+    var depth = 0
     var subtitle: String
     var pinned: Bool
     /// Every song kept on this device: the green mark.
@@ -13,8 +15,7 @@ struct LibraryRowModel: Identifiable {
 
     var id: String { entry?.id ?? LibraryRowModel.likedId }
     var name: String { entry?.name ?? L("Liked Songs") }
-    var isChild: Bool { entry?.parent != nil }
-    static let likedId = "__liked__"
+    static let likedId = OfflineIndex.likedId
 }
 
 /// List row: 64 pt art (radius 3, circle for artists), 16 pt gap, title 16 + subtitle 13.
@@ -33,7 +34,7 @@ struct LibraryListRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .padding(.vertical, 8)
-        .padding(.leading, model.isChild ? 20 : 0)
+        .padding(.leading, CGFloat(model.depth) * LibraryLayoutMetrics.indent)
         .frame(height: LibraryLayoutMetrics.listRow)
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -68,6 +69,8 @@ enum LibraryLayoutMetrics {
     /// 64 art + 8 + 8.
     static let listRow: CGFloat = 80
     static let gridGap: CGFloat = 16
+    /// A folder's things sit this much further in, per level.
+    static let indent: CGFloat = 20
 }
 
 /// `[pin] [mark | partial] subtitle`, 13 pt `--fg-sub`, one line.
@@ -100,15 +103,14 @@ struct LibraryArt: View {
         if let e = model.entry {
             switch e.kind {
             case .playlist:
-                CoverImage(.playlist(id: e.id, cover: e.playlist?.cover), size: side, shape: .rounded(Radius.rowArt), placeholder: .cardHover)
+                CoverImage(.art(e.playlist?.art), size: side, shape: .rounded(Radius.rowArt), placeholder: .cardHover)
             case .album:
-                CoverImage(.album(id: e.id, art: e.album?.cover), size: side, shape: .rounded(Radius.rowArt), placeholder: .cardHover)
+                CoverImage(.art(e.album?.art), size: side, shape: .rounded(Radius.rowArt), placeholder: .cardHover)
             case .artist:
-                CoverImage(.artist(id: e.id, image: e.artist?.image), size: side, shape: .circle, placeholder: .cardHover)
+                CoverImage(.art(e.artist?.art), size: side, shape: .circle, placeholder: .cardHover)
             case .folder:
-                if e.folderCover != nil {
-                    // TODO(lead): CoverSource.folder has no cover hash cache-buster (`&c=`); a new picture may show late.
-                    CoverImage(.folder(id: e.id), size: side, shape: .rounded(Radius.rowArt), placeholder: .cardHover)
+                if let art = e.folderArt {
+                    CoverImage(.art(art), size: side, shape: .rounded(Radius.rowArt), placeholder: .cardHover)
                 } else {
                     RoundedRectangle(cornerRadius: Radius.rowArt).fill(theme.cardHover)
                         .overlay { IconView(model.folderOpen ? .folderOpen : .folder, size: 28).foregroundStyle(theme.fgDim) }

@@ -1,8 +1,8 @@
 import SwiftUI
 import UIKit
 
-/// The live drag of a list row (Your Library tree mode, playlist songs), libraryDrag.js on the
-/// phone: one long-press recognizer on the list's own `UIScrollView`, not a gesture per row.
+/// The live drag of a list row (Your Library tree mode, playlist songs): one long-press
+/// recognizer on the list's own `UIScrollView`, not a gesture per row.
 ///
 /// - A finger that moves more than 8 pt before 380 ms makes the recognizer fail, so the scroll
 ///   view's pan takes the touch: a swipe on a row scrolls.
@@ -34,9 +34,9 @@ final class LibraryDragController {
 
     /// The drag rows now, in list coordinates (empty: nothing can be dragged, e.g. flat mode).
     @ObservationIgnored var rows: () -> [LibraryDrag.Row] = { [] }
-    @ObservationIgnored var canEnter: (String) -> Bool = { _ in false }
-    /// Before measuring: return true when the lift changes the layout (a folder drag shuts the
-    /// folders), so the rows are measured a moment later.
+    /// Whether the lifted row (first) may go into this folder (second).
+    @ObservationIgnored var canEnter: (_ id: String, _ folder: String) -> Bool = { _, _ in false }
+    /// Before measuring: return true when the lift changes the layout (a dragged folder shuts), so the rows are measured a moment later.
     @ObservationIgnored var willLift: (String) -> Bool = { _ in false }
     @ObservationIgnored var onFinish: (Outcome?) -> Void = { _ in }
     /// Parts of the scroll view covered by chrome (detail top bar, mini player and tab bar),
@@ -87,7 +87,7 @@ final class LibraryDragController {
         guard var l = lift else { return }
         l.finger = p
         if hypot(p.x - l.start.x, p.y - l.start.y) > LibraryDrag.touchSlop { l.held = false }
-        l.target = LibraryDrag.target(l.rows, from: l.from, current: l.target, at: p, canEnter: canEnter(l.id))
+        l.target = LibraryDrag.target(l.rows, from: l.from, current: l.target, at: p, canEnter: { [canEnter] in canEnter(l.id, $0) })
         if l != lift { lift = l }
     }
 

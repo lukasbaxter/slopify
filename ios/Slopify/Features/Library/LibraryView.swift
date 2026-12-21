@@ -1,33 +1,35 @@
 import SwiftUI
 import PhotosUI
 
-/// "Your Library" (UI.md 5.2, Sidebar.jsx on the phone): header with find / create, filter
-/// chips, the static "Recents" sort row with the grid/list toggle, then the list. Tree mode
-/// (no filter, query or offline) shows folders and lets rows be dragged into a new order.
+/// "Your Library" (UI.md 5.2): header with find / create, filter chips, the static "Recents"
+/// sort row with the grid/list toggle, then the list. Tree mode (no filter, query or offline)
+/// shows folders, opened in place, and lets rows be dragged into a new order and into folders.
 struct LibraryView: View {
+    @Environment(AppModel.self) private var app
     @Environment(Navigator.self) private var nav
     @Environment(Account.self) private var account
-    @Environment(Player.self) private var player
+    @Environment(Connectivity.self) private var connectivity
+    @Environment(Prefs.self) private var prefs
     @Environment(Likes.self) private var likes
-    @Environment(SessionClient.self) private var session
     @Environment(OfflineStore.self) private var offlineStore
+    @Environment(LibraryStore.self) private var store
     @Environment(\.theme) private var theme
 
-    @State private var store = LibraryStore.shared
     @State private var filter: LibraryFilter?
     @State private var searching = false
     @State private var query = ""
     /// In memory only (UI.md 5.2.4): survives tab switches, not relaunches.
     @State private var grid = false
     @State private var openFolders = LibraryOpenFolders.load()
-    /// While a folder is dragged every folder shows shut.
-    @State private var shut = false
+    /// The folder being dragged: it shows shut while it moves (it moves as one row).
+    @State private var shut: String?
     @State private var settled = false
     @State private var menu: MenuSheet?
     @State private var naming: LibraryNaming?
-    @State private var generating: GenerateRequest?
     @State private var confirm: ConfirmDialog?
     @State private var drag = LibraryDragController()
+    /// What the list shows now, for the drag (it asks on every touch; nothing is worked out twice).
+    @State private var showing = Showing()
     @State private var gridFrames: [String: CGRect] = [:]
     @State private var listWidth: CGFloat = 0
     @State private var photoFolder: String?
@@ -37,15 +39,24 @@ struct LibraryView: View {
     private let contentSpace = "lib-content"
     private let topId = "lib-top"
 
-    private var ctx: LibraryContext { LibraryContext(api: account.api, account: account, player: player, likes: likes, nav: nav, session: session) }
+    /// The list as last drawn. A class, so writing it while drawing redraws nothing.
+    private final class Showing {
+        var arrangement = LibraryArrangement(items: [], pinned: [])
+        var rows: [LibraryArrangement.Row] = []
+        var showLiked = false
+        var flat = true
+    }
+
+    private var pinned: [String] { prefs["libraryPinned"]?.array?.compactMap(\.string) ?? [] }
 
     var body: some View {
-        let offline = ctx.offline
-        let arrangement = store.arrangement(pinned: ctx.pinned)
+        let offline = connectivity.offline
+        let arrangement = store.arrangement(pinned: pinned)
         let flat = LibraryArrangement.isFlat(filter: filter, query: query, offline: offline)
         let downloaded = offlineStore.heldCollections
         let shown = arrangement.shown(filter: filter, query: query, offline: offline, downloaded: downloaded, openFolders: openFolders, shut: shut)
         let showLiked = LibraryArrangement.showLiked(filter: filter, query: query, likedName: L("Liked Songs"), offline: offline, likedDownloaded: downloaded.contains(LibraryRowModel.likedId))
+        let _ = remember(arrangement, shown, showLiked: showLiked, flat: flat)
         VStack(spacing: 0) {
             header
             chips(offline: offline)
@@ -56,19 +67,15 @@ struct LibraryView: View {
         .toolbar(.hidden, for: .navigationBar)
         .contextMenuSheet($menu)
         .overlayCover(item: $naming) { n, close in
-            LibraryNamingPage(naming: n, close: close) { n, name in submitNaming(n, name, arrangement: arrangement) }
+            LibraryNamingPage(naming: n, close: close) { n, name in submitNaming(n, name) }
         }
         .confirmDialog($confirm)
-        .generateDialog($generating, api: account.api) { id in nav.push(.playlist(id: id)) }
         .photosPicker(isPresented: Binding(get: { photoFolder != nil }, set: { if !$0 && photoItem == nil { photoFolder = nil } }),
                       selection: $photoItem, matching: .images)
         .onChange(of: photoItem) { _, item in uploadFolderPhoto(item) }
         .onChange(of: offline) { _, off in if off && filter == .artist { filter = nil } }
         .onChange(of: nav.scrollToTop[.library]) { _, _ in scrollTopRequest += 1 }
-        .task {
-            ctx.attachStore()
-            await store.refresh()
-        }
+        .task { await store.refresh() }
         .task {
             try? await Task.sleep(nanoseconds: 1_500_000_000)
             settled = true
@@ -77,12 +84,16 @@ struct LibraryView: View {
 
     @State private var scrollTopRequest = 0
 
+    private func remember(_ a: LibraryArrangement, _ rows: [LibraryArrangement.Row], showLiked: Bool, flat: Bool) {
+        showing.arrangement = a; showing.rows = rows; showing.showLiked = showLiked; showing.flat = flat
+    }
+
     // MARK: - Header (5.1, 5.2.2)
 
     private var header: some View {
         HStack(spacing: 12) {
             Button { nav.drawerOpen = true } label: {
-                Avatar(userId: account.user?.id, name: account.user?.name, size: 32)
+                Avatar(art: account.user?.avatar, name: account.user?.name, size: 32)
             }
             .buttonStyle(.pressFade)
             Text(L("Your Library")).textStyle(.pageTitle).foregroundStyle(theme.fg).lineLimit(1)
@@ -178,34 +189,40 @@ struct LibraryView: View {
 
     // MARK: - List (5.2.6 - 5.2.13)
 
-    private func rowModel(_ e: LibraryEntry, arrangement a: LibraryArrangement, pinned: Set<String>) -> LibraryRowModel {
+    private func rowModel(_ r: LibraryArrangement.Row, pinned: Set<String>) -> LibraryRowModel {
+        let e = r.entry
         let held = e.kind == .artist || e.kind == .folder ? nil : offlineStore.summary(e.id)
-        return LibraryRowModel(entry: e, subtitle: LibraryText.subtitle(e, folderCount: a.kids[e.id]?.count ?? 0),
+        return LibraryRowModel(entry: e, depth: r.depth, subtitle: LibraryText.subtitle(e),
                                pinned: e.kind != .folder && pinned.contains(e.id),
                                downloaded: Self.fullyHeld(held), partial: partialText(held),
-                               folderOpen: e.kind == .folder && openFolders.contains(e.id) && !shut)
+                               folderOpen: e.kind == .folder && openFolders.contains(e.id) && shut != e.id)
     }
 
     private var likedModel: LibraryRowModel {
         let held = offlineStore.summary(OfflineIndex.likedId)
-        return LibraryRowModel(entry: nil, subtitle: LibraryText.likedSubtitle(count: likedCountKnown ? likes.tracks.count : nil), pinned: true,
+        return LibraryRowModel(entry: nil, subtitle: LibraryText.likedSubtitle(count: likedCount), pinned: true,
                                downloaded: Self.fullyHeld(held), partial: partialText(held))
     }
 
-    /// Sidebar.jsx:148-156: the mark once every song is here; offline, partial shows as text.
+    /// The mark once every song is here; offline, partial shows as text.
     private static func fullyHeld(_ h: OfflineSummary?) -> Bool { h.map { $0.total > 0 && $0.have >= $0.total } ?? false }
 
     private func partialText(_ h: OfflineSummary?) -> String? {
-        guard ctx.offline, let h, h.have > 0, h.have < h.total else { return nil }
+        guard connectivity.offline, let h, h.have > 0, h.have < h.total else { return nil }
         return L("{have} of {total} downloaded", ["have": h.have, "total": h.total]) + " • "
     }
 
-    private var likedCountKnown: Bool { !likes.tracks.isEmpty || !store.loading }
+    /// How many songs are liked; nil until it is known (offline: as it was when last read).
+    private var likedCount: Int? {
+        if likes.loaded || !likes.tracks.isEmpty { return likes.tracks.count }
+        return store.likedLoaded ? store.likedAt.count : nil
+    }
+    private var likedCountKnown: Bool { likedCount != nil || !store.loading }
 
     @ViewBuilder
-    private func list(arrangement a: LibraryArrangement, shown: [LibraryEntry], showLiked: Bool, flat: Bool, offline: Bool) -> some View {
-        let pinned = Set(ctx.pinned)
-        let models = shown.map { rowModel($0, arrangement: a, pinned: pinned) }
+    private func list(arrangement a: LibraryArrangement, shown: [LibraryArrangement.Row], showLiked: Bool, flat: Bool, offline: Bool) -> some View {
+        let pinned = Set(pinned)
+        let models = shown.map { rowModel($0, pinned: pinned) }
         let empty = LibraryEmptyState.pick(offline: offline, showLiked: showLiked, shownCount: shown.count, query: query, filter: filter,
                                            loading: store.loading, settled: settled, likedCountKnown: likedCountKnown)
         ScrollViewReader { proxy in
@@ -213,15 +230,15 @@ struct LibraryView: View {
                 VStack(alignment: .leading, spacing: 0) {
                     Color.clear.frame(height: 0).id(topId)
                     if grid {
-                        gridBody(models: models, showLiked: showLiked, flat: flat, arrangement: a, shown: shown)
+                        gridBody(models: models, showLiked: showLiked, flat: flat)
                     } else {
-                        listBody(models: models, showLiked: showLiked, flat: flat, arrangement: a, shown: shown)
+                        listBody(models: models, showLiked: showLiked, flat: flat)
                     }
                     if let empty { emptyBlock(empty) }
                 }
                 .padding(.horizontal, Spacing.gutter)
                 .coordinateSpace(name: contentSpace)
-                .overlay(alignment: .topLeading) { dropLine }
+                .overlay(alignment: .topLeading) { LibraryDropLine(rect: drag.dropLine) }
                 .background(GeometryReader { g in
                     Color.clear.onAppear { listWidth = g.size.width }.onChange(of: g.size.width) { _, w in listWidth = w }
                 })
@@ -238,17 +255,17 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private func listBody(models: [LibraryRowModel], showLiked: Bool, flat: Bool, arrangement a: LibraryArrangement, shown: [LibraryEntry]) -> some View {
+    private func listBody(models: [LibraryRowModel], showLiked: Bool, flat: Bool) -> some View {
         LazyVStack(alignment: .leading, spacing: 0) {
             if showLiked { likedRow { LibraryListRow(model: likedModel) } }
             ForEach(models) { m in
-                row(m, flat: flat, arrangement: a, shown: shown, showLiked: showLiked) { LibraryListRow(model: m) }
+                row(m, flat: flat) { LibraryListRow(model: m) }
             }
         }
     }
 
     @ViewBuilder
-    private func gridBody(models: [LibraryRowModel], showLiked: Bool, flat: Bool, arrangement a: LibraryArrangement, shown: [LibraryEntry]) -> some View {
+    private func gridBody(models: [LibraryRowModel], showLiked: Bool, flat: Bool) -> some View {
         // Not lazy: a drag measures every cell at the lift.
         let cells: [LibraryRowModel?] = (showLiked ? [nil] : []) + models.map { Optional($0) }
         let pairs = stride(from: 0, to: cells.count, by: 2).map { Array(cells[$0..<min($0 + 2, cells.count)]) }
@@ -258,7 +275,7 @@ struct LibraryView: View {
                     ForEach(0..<2, id: \.self) { i in
                         if i < pair.count {
                             if let m = pair[i] {
-                                row(m, flat: flat, arrangement: a, shown: shown, showLiked: showLiked) { LibraryGridCell(model: m) }
+                                row(m, flat: flat) { LibraryGridCell(model: m) }
                                     .frame(maxWidth: .infinity)
                                     .background(GeometryReader { g in
                                         Color.clear.preference(key: LibraryFramesKey.self, value: [m.id: g.frame(in: .named(contentSpace))])
@@ -284,13 +301,12 @@ struct LibraryView: View {
     }
 
     @ViewBuilder
-    private func row<C: View>(_ m: LibraryRowModel, flat: Bool, arrangement a: LibraryArrangement, shown: [LibraryEntry], showLiked: Bool,
-                              @ViewBuilder content: () -> C) -> some View {
+    private func row<C: View>(_ m: LibraryRowModel, flat: Bool, @ViewBuilder content: () -> C) -> some View {
         let e = m.entry!
         let lifted = drag.lift?.id == e.id
         let target = drag.targetFolder == e.id
         if flat {
-            content().pressable(.row, onTap: { open(e) }, onLongPress: { menu = entryMenu(e, arrangement: a) })
+            content().pressable(.row, onTap: { open(e) }, onLongPress: { menu = entryMenu(e) })
         } else {
             content()
                 .background { if target { theme.fg(0.14).overlay(Rectangle().strokeBorder(theme.accentInk, lineWidth: 2)) } }
@@ -304,29 +320,18 @@ struct LibraryView: View {
         }
     }
 
-    @ViewBuilder
-    private var dropLine: some View {
-        if let r = drag.dropLine {
-            ZStack(alignment: .leading) {
-                RoundedRectangle(cornerRadius: 1).fill(theme.accentInk).frame(width: r.width, height: 2)
-                Circle().fill(theme.page).overlay(Circle().strokeBorder(theme.accentInk, lineWidth: 2))
-                    .frame(width: 8, height: 8).offset(x: -4)
-            }
-            .offset(x: r.minX, y: r.minY)
-            .allowsHitTesting(false)
-            .transition(.opacity)
-        }
-    }
-
     // MARK: - Drag
 
-    /// Tree mode only: the rows, folders shutting for a folder drag, and what a drop or hold does.
+    /// Tree mode only: the rows, a dragged folder shutting, and what a drop or hold does.
     private func wireDrag() {
+        let showing = showing
         drag.rows = { currentRows() }
-        drag.canEnter = { [store] id in store.arrangement(pinned: []).byId[id]?.kind != .folder }
+        drag.canEnter = { id, folder in
+            LibraryArrangement.fits(showing.arrangement.entry(id), into: showing.rows.first { $0.id == folder })
+        }
         drag.willLift = { id in
-            guard store.arrangement(pinned: []).byId[id]?.kind == .folder, !openFolders.isEmpty, !shut else { return false }
-            shut = true
+            guard showing.arrangement.entry(id)?.kind == .folder, openFolders.contains(id), shut == nil else { return false }
+            shut = id
             return true
         }
         drag.coveredBottom = Shell.contentBottom - 24
@@ -335,40 +340,36 @@ struct LibraryView: View {
 
     /// Drag rows in content coordinates. The list has fixed 80 pt rows; the grid is measured.
     private func currentRows() -> [LibraryDrag.Row] {
-        let offline = ctx.offline
-        guard !LibraryArrangement.isFlat(filter: filter, query: query, offline: offline) else { return [] }
-        let showLiked = LibraryArrangement.showLiked(filter: filter, query: query, likedName: L("Liked Songs"), offline: offline,
-                                                     likedDownloaded: offlineStore.heldCollections.contains(LibraryRowModel.likedId))
-        let a = store.arrangement(pinned: ctx.pinned)
-        let shown = a.shown(filter: filter, query: query, offline: ctx.offline, downloaded: offlineStore.heldCollections, openFolders: openFolders, shut: shut)
+        guard !showing.flat else { return [] }
+        let shown = showing.rows
         if grid {
-            return shown.compactMap { e in gridFrames[e.id].map { LibraryDrag.Row(id: e.id, folder: e.kind == .folder, rect: $0) } }
+            return shown.compactMap { r in gridFrames[r.id].map { LibraryDrag.Row(id: r.id, folder: r.entry.kind == .folder, rect: $0) } }
         }
         let width = max(0, listWidth - 2 * Spacing.gutter)
-        let y0: CGFloat = showLiked ? LibraryLayoutMetrics.listRow : 0
-        return shown.enumerated().map { i, e in
-            LibraryDrag.Row(id: e.id, folder: e.kind == .folder,
+        let y0: CGFloat = showing.showLiked ? LibraryLayoutMetrics.listRow : 0
+        return shown.enumerated().map { i, r in
+            LibraryDrag.Row(id: r.id, folder: r.entry.kind == .folder,
                             rect: CGRect(x: Spacing.gutter, y: y0 + CGFloat(i) * LibraryLayoutMetrics.listRow, width: width, height: LibraryLayoutMetrics.listRow))
         }
     }
 
     private func finishDrag(_ outcome: LibraryDragController.Outcome?) {
-        // Use the arrangement as it is now (folders may have shut for the drag).
-        let a = store.arrangement(pinned: ctx.pinned)
-        let shown = a.shown(filter: filter, query: query, offline: ctx.offline, downloaded: offlineStore.heldCollections, openFolders: openFolders, shut: shut)
+        // The list as it is now (a dragged folder shows shut).
+        let a = showing.arrangement
         switch outcome {
         case .hold(let id):
-            shut = false
-            if let e = a.byId[id] { menu = entryMenu(e, arrangement: a) }
+            shut = nil
+            if let e = a.entry(id) { menu = entryMenu(e) }
         case let .drop(id, to, into, rows):
             var t = Transaction(); t.disablesAnimations = true
             withTransaction(t) {
-                let d = a.dropping(a.draft(layout: store.layout), id: id, to: to, into: into, rows: rows, shown: shown, openFolders: openFolders, shut: shut)
-                shut = false
-                store.saveArrangement(d)
+                let open = openFolders, dragged = shut
+                let next = a.dropping(id: id, to: to, into: into, rows: rows, shown: showing.rows) { open.contains($0) && $0 != dragged }
+                shut = nil
+                store.arrange(next)
             }
         case nil:
-            withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.2)) { shut = false }
+            withAnimation(.timingCurve(0.2, 0, 0, 1, duration: 0.2)) { shut = nil }
         }
     }
 
@@ -385,36 +386,21 @@ struct LibraryView: View {
         }
     }
 
-    private func likedMenu() -> MenuSheet {
-        let ctx = ctx
-        return MenuSheet(items: [
-            MenuItem(L("Add to queue")) { Task { if let t = await likedTracks(ctx) { ctx.player.addToQueue(t) } } },
-            MenuItem(L("Play")) { Task { if let t = await likedTracks(ctx), !t.isEmpty { ctx.player.play(t, startAt: 0, context: "liked") } } },
-        ])
+    /// "Add to queue" and "Play" of a card's menu, without its header (library menus have none).
+    private func playItems(_ card: MenuSheet) -> [MenuItem] { Array(card.items.prefix { $0.kind != .separator }) }
+
+    private func likedMenu() -> MenuSheet { MenuSheet(items: playItems(CardMenuBuilder(app: app).likedSongs())) }
+
+    private func togglePin(_ id: String) {
+        let next = LibraryArrangement.togglingPin(pinned, id: id)
+        let prefs = prefs
+        Task { try? await prefs.update(["libraryPinned": .array(next.map(JSONValue.string))]) }
     }
 
-    private func likedTracks(_ ctx: LibraryContext) async -> [Track]? {
-        try? await ctx.api.likes(full: true).items
-    }
-
-    /// The tracks of a library entry (Sidebar.jsx `playEntry`): album songs, artist mix, playlist songs.
-    private static func tracks(of e: LibraryEntry, ctx: LibraryContext) async -> [Track] {
-        switch e.kind {
-        case .album: return (try? await ctx.api.album(e.id).tracks) ?? []
-        case .artist:
-            let mix = (try? await ctx.api.mix(e.id, limit: 100, mode: "radio").items) ?? []
-            return StreamPolicy.dropDisliked(mix, prefs: ctx.account.prefs)
-        case .playlist: return (try? await ctx.api.playlist(e.id).tracks) ?? []
-        case .folder: return []
-        }
-    }
-
-    private func entryMenu(_ e: LibraryEntry, arrangement a: LibraryArrangement) -> MenuSheet {
-        let ctx = ctx
-        let store = store
-        let pinned = ctx.pinned.contains(e.id)
-        let queue = MenuItem(L("Add to queue")) { Task { let t = await Self.tracks(of: e, ctx: ctx); if !t.isEmpty { ctx.player.addToQueue(t) } } }
-        let play = MenuItem(L("Play")) { Task { let t = await Self.tracks(of: e, ctx: ctx); if !t.isEmpty { ctx.player.play(t, startAt: 0, context: e.id) } } }
+    private func entryMenu(_ e: LibraryEntry) -> MenuSheet {
+        let store = store, nav = nav, account = account
+        let cards = CardMenuBuilder(app: app)
+        let isPinned = pinned.contains(e.id)
         switch e.kind {
         case .folder:
             return MenuSheet(items: [
@@ -422,54 +408,37 @@ struct LibraryView: View {
                 MenuItem(L("Choose photo"), icon: .photo) { photoItem = nil; photoFolder = e.id },
                 MenuItem(L("Delete"), icon: .trash, danger: true) {
                     confirm = ConfirmDialog(message: L("Delete \"{name}\"?", ["name": e.name]), confirm: L("Delete"), destructive: true) {
-                        store.deleteFolder(e.id, arrangement: store.arrangement(pinned: ctx.pinned))
+                        store.deleteFolder(e.id)
                     }
                 },
             ])
         case .album:
-            var items = [queue, play, .separator,
-                         MenuItem(pinned ? L("Unpin album") : L("Pin album")) { ctx.togglePin(e.id) }]
-            if let artistId = e.album?.artistId { items.append(MenuItem(L("Go to artist")) { ctx.nav.push(.artist(id: artistId)) }) }
-            items.append(MenuItem(L("Share")) { ctx.share(kind: .album, id: e.id, title: e.name, by: e.album?.artist) })
-            items.append(MenuItem(L("Remove from Your Library")) {
-                Task {
-                    await ctx.likes.toggle(e.id, kind: .album)
-                    await store.refreshAlbums()
-                    ToastCenter.shared.show(L("Removed from Your Library"))
-                }
-            })
+            let artist = e.album?.artist
+            var items = playItems(cards.album(e.id, name: e.name, artist: artist?.name, artistId: artist?.id)) + [.separator,
+                         MenuItem(isPinned ? L("Unpin album") : L("Pin album")) { togglePin(e.id) }]
+            if let artistId = artist?.id, !artistId.isEmpty { items.append(MenuItem(L("Go to artist")) { nav.push(.artist(id: artistId)) }) }
+            items.append(MenuItem(L("Share")) { TrackMenuBuilder.share(.album(id: e.id), title: e.name, by: artist?.name, account: account) })
+            items.append(MenuItem(L("Remove from Your Library")) { store.removeSavedAlbum(e.id) })
             return MenuSheet(items: items)
         case .artist:
-            return MenuSheet(items: [queue, play, .separator,
-                MenuItem(pinned ? L("Unpin artist") : L("Pin artist")) { ctx.togglePin(e.id) },
-                MenuItem(L("Share")) { ctx.share(kind: .artist, id: e.id, title: e.name, by: nil) },
-                MenuItem(L("Unfollow")) {
-                    Task {
-                        if ctx.likes.isLiked(e.id) { await ctx.likes.toggle(e.id, kind: .artist) } else { try? await ctx.api.unlike(e.id) }
-                        await store.refreshArtists()
-                        store.onLibraryChanged?()
-                    }
-                },
+            return MenuSheet(items: playItems(cards.artist(e.id, name: e.name)) + [.separator,
+                MenuItem(isPinned ? L("Unpin artist") : L("Pin artist")) { togglePin(e.id) },
+                MenuItem(L("Share")) { TrackMenuBuilder.share(.artist(id: e.id), title: e.name, by: nil, account: account) },
+                MenuItem(L("Unfollow")) { store.unfollowArtist(e.id) },
             ])
         case .playlist:
-            var items: [MenuItem] = [queue, play, .separator,
-                MenuItem(pinned ? L("Unpin playlist") : L("Pin playlist")) { ctx.togglePin(e.id) }]
-            // Library.jsx:1303: only a playlist the brain made can be made again.
-            if let prompt = e.playlist?.aiPrompt, !prompt.isEmpty {
-                items.append(MenuItem(L("Regenerate")) { generating = GenerateRequest(playlistId: e.id, prompt: prompt) })
-            }
-            items += [
+            return MenuSheet(items: playItems(cards.playlist(e.id, name: e.name)) + [.separator,
+                MenuItem(isPinned ? L("Unpin playlist") : L("Pin playlist")) { togglePin(e.id) },
                 MenuItem(L("Edit details")) {
                     store.pendingEditDetails = e.id
-                    ctx.nav.push(.playlist(id: e.id))
+                    nav.push(.playlist(id: e.id))
                 },
                 MenuItem(L("Delete"), icon: .trash, danger: true) {
                     confirm = ConfirmDialog(message: L("Delete \"{name}\"?", ["name": e.name]), confirm: L("Delete"), destructive: true) {
-                        if let p = e.playlist { Task { _ = await store.deletePlaylist(p) } }
+                        Task { _ = await store.deletePlaylist(e.id, name: e.name) }
                     }
                 },
-            ]
-            return MenuSheet(items: items)
+            ])
         }
     }
 
@@ -478,16 +447,14 @@ struct LibraryView: View {
     private func openCreate() {
         menu = MenuSheet(items: LibraryCreate.items(
             playlist: { naming = LibraryNaming(kind: .playlist) },
-            generate: { generating = GenerateRequest() },
             folder: { naming = LibraryNaming(kind: .folder) }))
     }
 
-    private func submitNaming(_ n: LibraryNaming, _ name: String, arrangement _: LibraryArrangement) {
-        let a = store.arrangement(pinned: ctx.pinned)
+    private func submitNaming(_ n: LibraryNaming, _ name: String) {
         switch n.kind {
         case .playlist: Task { await store.createPlaylist(name: name) }
-        case .folder: store.createFolder(name, arrangement: a)
-        case .rename(let id): if a.byId[id]?.name != name { store.renameFolder(id, name: name, arrangement: a) }
+        case .folder: store.createFolder(name)
+        case .rename(let id): if showing.arrangement.entry(id)?.name != name { store.renameFolder(id, name: name) }
         }
     }
 
@@ -496,7 +463,7 @@ struct LibraryView: View {
         photoFolder = nil
         Task {
             guard let data = try? await item.loadTransferable(type: Data.self),
-                  let jpeg = UIImage(data: data)?.jpegData(compressionQuality: 0.9) else { return }
+                  let jpeg = UIImage(data: data).flatMap({ LibraryStore.coverJPEG($0) }) else { return }
             store.setFolderCover(id, jpeg: jpeg)
             photoItem = nil
         }
@@ -530,32 +497,37 @@ struct LibraryView: View {
     }
 }
 
-/// Open folders, per device (`slopify.libOpenFolders`, a JSON array of ids).
-enum LibraryOpenFolders {
-    static let key = "slopify.libOpenFolders"
-    static func load(_ d: UserDefaults = .standard) -> Set<String> {
-        guard let s = d.string(forKey: key), let a = try? JSONDecoder().decode([String].self, from: Data(s.utf8)) else { return [] }
-        return Set(a)
-    }
-    static func save(_ ids: Set<String>, _ d: UserDefaults = .standard) {
-        if let data = try? JSONEncoder().encode(ids.sorted()), let s = String(data: data, encoding: .utf8) { d.set(s, forKey: key) }
-    }
-}
-
 private struct LibraryFramesKey: PreferenceKey {
     static let defaultValue: [String: CGRect] = [:]
     static func reduce(value: inout [String: CGRect], nextValue: () -> [String: CGRect]) { value.merge(nextValue()) { $1 } }
 }
 
 
-/// The "+" sheet (Sidebar.jsx createItems): a plain playlist, one the brain generates from a
-/// description, or a folder.
+/// The "+" sheet: a plain playlist or a folder.
 enum LibraryCreate {
-    static func items(playlist: @escaping () -> Void, generate: @escaping () -> Void, folder: @escaping () -> Void) -> [MenuItem] {
+    static func items(playlist: @escaping () -> Void, folder: @escaping () -> Void) -> [MenuItem] {
         [
             MenuItem(L("Playlist"), icon: .playlist, action: playlist),
-            MenuItem(L("Generated playlist (AI)"), icon: .sparkle, action: generate),
             MenuItem(L("Folder"), icon: .folder, action: folder),
         ]
+    }
+}
+
+/// Where a dragged row lands: a 2 pt accent line with a ring at its start, in the list's own
+/// coordinates. Nothing while it would land where it started or in a folder.
+struct LibraryDropLine: View {
+    var rect: CGRect?
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        if let r = rect {
+            ZStack(alignment: .leading) {
+                RoundedRectangle(cornerRadius: 1).fill(theme.accentInk).frame(width: r.width, height: 2)
+                Circle().fill(theme.page).overlay(Circle().strokeBorder(theme.accentInk, lineWidth: 2))
+                    .frame(width: 8, height: 8).offset(x: -4)
+            }
+            .offset(x: r.minX, y: r.minY)
+            .allowsHitTesting(false)
+        }
     }
 }

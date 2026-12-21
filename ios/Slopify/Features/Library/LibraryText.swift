@@ -1,16 +1,16 @@
 import Foundation
 
-/// Text and list maths for the library screens (Sidebar.jsx, Library.jsx), kept pure for tests.
+/// Text and list maths for the library screens, kept pure for tests.
 enum LibraryText {
     /// ` • ` (U+2022 with spaces).
     static let dot = " \u{2022} "
 
     /// Library row subtitle without the pin / download mark (UI.md 5.2.8).
-    static func subtitle(_ e: LibraryEntry, folderCount: Int) -> String {
+    static func subtitle(_ e: LibraryEntry) -> String {
         switch e.kind {
-        case .album: return L("Album") + dot + (e.album?.artist ?? "")
+        case .album: return L("Album") + dot + (e.album?.artist.name ?? "")
         case .artist: return L("Artist")
-        case .folder: return L("Folder") + dot + L("{n} items", ["n": folderCount])
+        case .folder: return L("Folder") + dot + L("{n} items", ["n": e.items.count])
         case .playlist:
             let n = e.playlist?.trackCount ?? 0
             return L("Playlist") + (n > 0 ? dot + L("{n} songs", ["n": n]) : "")
@@ -21,7 +21,7 @@ enum LibraryText {
         L("Playlist") + (count.map { dot + L("{n} songs", ["n": $0]) } ?? "")
     }
 
-    /// `fmtTotalShort`: "3h 7min", "9min 39sec".
+    /// "3h 7min", "9min 39sec".
     static func totalShort(ms: Int) -> String {
         let s = Int((Double(ms) / 1000).rounded())
         let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
@@ -39,17 +39,17 @@ enum LibraryText {
     }
 
     /// Scoped "find": every query word is a substring of title + artists + album + album artist,
-    /// NFKC-lowercased (API.md §6).
+    /// NFKC-lowercased.
     static func matches(_ t: Track, query: String) -> Bool {
         let words = fold(query).split(whereSeparator: \.isWhitespace)
         guard !words.isEmpty else { return true }
-        let hay = fold([t.title, t.artists.joined(separator: " "), t.artist, t.album, t.albumArtist].joined(separator: " "))
+        let hay = fold(([t.title] + t.artists.map(\.name) + [t.album.title, t.albumArtist.name]).joined(separator: " "))
         return words.allSatisfy { hay.contains($0) }
     }
 
     static func fold(_ s: String) -> String { s.precomposedStringWithCompatibilityMapping.lowercased() }
 
-    /// Liked Songs sort sheet options (Library.jsx SORTS).
+    /// Liked Songs sort sheet options.
     enum LikedSort: String, CaseIterable, Sendable {
         case recent, title, artist, album
         var label: String {
@@ -63,19 +63,19 @@ enum LibraryText {
     }
 
     /// Newest liked first (ties by id so the order is stable), then the phone sort.
-    static func likedOrder(_ at: [String: Double], rows: [String: Track], sort: LikedSort) -> [Track] {
+    static func likedOrder(_ at: [String: Timestamp], rows: [String: Track], sort: LikedSort) -> [Track] {
         let ids = at.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
         let list = ids.compactMap { rows[$0] }
         guard sort != .recent else { return list }
         func key(_ t: Track) -> String {
             switch sort {
             case .title: t.title
-            case .artist: t.artists.first ?? t.albumArtist
-            case .album: t.album
+            case .artist: t.artists.first?.name ?? t.albumArtist.name
+            case .album: t.album.title
             case .recent: ""
             }
         }
-        // localeCompare(..., {sensitivity: 'base'}); stable for equal keys.
+        // Case and accents do not count; stable for equal keys.
         return list.enumerated().sorted { a, b in
             let r = key(a.element).compare(key(b.element), options: [.caseInsensitive, .diacriticInsensitive], locale: Localizer.shared.locale)
             return r == .orderedSame ? a.offset < b.offset : r == .orderedAscending

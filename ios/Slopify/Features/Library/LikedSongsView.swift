@@ -7,14 +7,15 @@ struct LikedSongsView: View {
     @Environment(AppModel.self) private var app
     @Environment(Navigator.self) private var nav
     @Environment(Account.self) private var account
+    @Environment(Connectivity.self) private var connectivity
     @Environment(Player.self) private var player
     @Environment(Likes.self) private var likes
-    @Environment(SessionClient.self) private var session
+    @Environment(Playlists.self) private var playlists
     @Environment(OfflineStore.self) private var offline
+    @Environment(LibraryStore.self) private var store
     @Environment(\.theme) private var theme
     @Environment(\.dismiss) private var dismiss
 
-    @State private var store = LibraryStore.shared
     @State private var find = ""
     @State private var debounced = ""
     @State private var sort: LibraryText.LikedSort = .recent
@@ -22,12 +23,15 @@ struct LikedSongsView: View {
     @State private var nameDialog: NameDialog?
     @State private var confirm: ConfirmDialog?
     /// Liked-at times: the store's fetch until the likes store reports, then the likes store.
-    @State private var likedAt: [String: Double] = [:]
+    @State private var likedAt: [String: Timestamp] = [:]
     @State private var loading = true
 
-    private let context = "liked"
     private var menus: TrackMenuBuilder { TrackMenuBuilder(app: app) { nameDialog = $0 } }
-    private var ctx: LibraryContext { LibraryContext(api: account.api, account: account, player: player, likes: likes, nav: nav, session: session) }
+    /// What plays from this page counts as it: the server's Liked Songs, or this page's list
+    /// when it was sorted or narrowed.
+    private var isContext: Bool {
+        player.isContext(.liked) || (player.context?.kind == .tracks && player.context?.name == L("Liked Songs"))
+    }
     private var hero: RGB { ColorMath.detailHero(isLiked: true) }
     private var all: [Track] { LibraryText.likedOrder(likedAt, rows: store.likedRows, sort: sort) }
 
@@ -40,7 +44,7 @@ struct LikedSongsView: View {
                 LikedCover()
             } meta: {
                 HeroOwner(name: account.user?.name ?? L("You"), action: { nav.push(.profile) }) {
-                    Avatar(userId: account.user?.id, name: account.user?.name, size: 20, drawer: true)
+                    Avatar(art: account.user?.avatar, name: account.user?.name, size: 20, drawer: true)
                 }
                 Text(LibraryText.likedStats(count: likedAt.count))
             }
@@ -49,10 +53,11 @@ struct LikedSongsView: View {
                 if !rows.isEmpty { OfflineDownloadButton(actions: download(rows)) }
                 IconButton(.dots24, label: L("More options")) { menu = heroMenu(rows) }
             } trailing: {
-                IconButton(on: player.shuffle != .off, label: player.shuffle == .off ? L("Enable shuffle") : L("Disable shuffle"), action: ctx.toggleShuffle) {
+                IconButton(on: player.shuffle != .off, label: player.shuffle == .off ? L("Enable shuffle") : L("Disable shuffle"),
+                           action: { player.setShuffle(player.shuffle == .off ? .on : .off) }) {
                     ShuffleGlyph(mode: player.shuffle == .smart ? .smart : player.shuffle == .on ? .on : .off, size: 24)
                 }
-                BigPlayButton(playing: ctx.isPlayingPage(context)) { ctx.playPage(shown, context: context) }
+                BigPlayButton(playing: isContext && player.isPlaying) { LibraryPlay.page(player, source(shown, all: rows), tracks: shown, isContext: isContext) }
                     .padding(.leading, 4)
             }
             list(shown, all: rows)
@@ -65,7 +70,6 @@ struct LikedSongsView: View {
         .nameDialog($nameDialog)
         .confirmDialog($confirm)
         .task {
-            ctx.attachStore()
             likedAt = likes.tracks.isEmpty ? store.likedAt : likes.tracks
             await store.loadLiked()
             if likes.tracks.isEmpty { likedAt = store.likedAt }
@@ -126,7 +130,7 @@ struct LikedSongsView: View {
 
     @ViewBuilder
     private func list(_ shown: [Track], all: [Track]) -> some View {
-        let offline = ctx.offline
+        let offline = connectivity.offline
         if all.isEmpty && loading && !store.likedLoaded {
             SkeletonRows(count: 8, art: true)
         } else if all.isEmpty {
@@ -136,17 +140,23 @@ struct LikedSongsView: View {
         } else {
             LazyVStack(spacing: 0) {
                 ForEach(Array(shown.enumerated()), id: \.element.id) { i, t in
-                    TrackRow(track: t, showArt: true, isCurrent: player.current?.id == t.id, isPlaying: player.isPlaying,
+                    TrackRow(track: t, showArt: true, isCurrent: player.isCurrent(t), isPlaying: player.isPlaying,
                              isDownloaded: self.offline.has(t.id),
                              isUnavailable: offline && !self.offline.has(t.id),
-                             onTap: { ctx.play(shown, at: i, context: context) },
+                             onTap: { LibraryPlay.row(player, source(shown, all: all), tracks: shown, at: i, isContext: isContext) },
                              onMore: { menu = trackMenu(t) },
-                             onArt: { if !t.albumId.isEmpty { nav.push(.album(id: t.albumId)) } },
+                             onArt: { if !t.album.id.isEmpty { nav.push(.album(id: t.album.id)) } },
                              onTouchDown: { player.prewarm(t) })
                         .frame(height: Shell.trackRow)
                 }
             }
         }
+    }
+
+    /// The server's own Liked Songs while the page shows them as the server orders them (newest
+    /// first, all of them); sorted or narrowed, the list as it shows.
+    private func source(_ shown: [Track], all: [Track]) -> PlayBody.Source {
+        sort == .recent && shown.count == all.count ? .liked : .tracks(.init(ids: shown.prefix(5000).map(\.id), name: L("Liked Songs")))
     }
 
     private func fillMissing() async {
@@ -171,15 +181,15 @@ struct LikedSongsView: View {
     }
 
     private func heroMenu(_ tracks: [Track]) -> MenuSheet {
-        let ctx = ctx
-        var items: [MenuItem] = [MenuItem(L("Add to queue"), icon: .queue, offline: true) { ctx.player.addToQueue(tracks) }]
+        let player = player, menus = menus
+        var items: [MenuItem] = [MenuItem(L("Add to queue"), icon: .queue, offline: true) { player.addToQueue(tracks) }]
         if !tracks.isEmpty {
             var sub: [MenuItem] = [MenuItem(L("New playlist"), icon: .plus) { nameDialog = menus.newPlaylistDialog(seed: tracks.first) }]
-            sub += ctx.store.playlists.map { p in MenuItem(p.name) { Task { await ctx.store.add(tracks, to: p) } } }
+            sub += playlists.list.map { p in MenuItem(p.name) { menus.add(tracks, to: p) } }
             items.append(MenuItem(L("Add to playlist"), icon: .plus, sub: sub))
         }
         items += download(tracks).menuItems
         let header = MenuHeader(art: .liked, title: L("Liked Songs"), subtitle: L("Playlist"))
-        return MenuSheet(header: header, items: ctx.offline ? MenuItem.offlineSubset(items) : items)
+        return MenuSheet(header: header, items: connectivity.offline ? MenuItem.offlineSubset(items) : items)
     }
 }

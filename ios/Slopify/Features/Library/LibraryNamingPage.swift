@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// What the full-screen naming page names (Sidebar.jsx `naming`).
+/// What the full-screen naming page names.
 struct LibraryNaming: Identifiable {
     enum Kind: Hashable { case playlist, folder, rename(id: String) }
     let id = UUID()

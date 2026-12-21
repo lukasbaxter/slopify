@@ -1,17 +1,14 @@
 import SwiftUI
 
-/// The floating mini player card (UI.md 3.1, 4.2.1, 4.5.3; Player.jsx:190-444,
-/// mobile-nowplaying.css:125-164). Tap or swipe up opens now playing; swipe left/right skips.
+/// The floating mini player card. Tap or swipe up opens now playing; swipe left/right skips.
 struct MiniPlayer: View {
     @Environment(Player.self) private var player
-    @Environment(SessionClient.self) private var session
     @Environment(Navigator.self) private var nav
     @Environment(\.theme) private var theme
     @Environment(\.apiClient) private var api
 
     @State private var tint: RGB?
     @State private var showDevices = false
-    /// The error text the user tapped away (Player has no clearError yet).
     // Swipe to skip: only the art + text follow the finger.
     @State private var skip = SkipSwipeState()
     @State private var nowWidth: CGFloat = 320
@@ -38,7 +35,7 @@ struct MiniPlayer: View {
 
     private var card: some View {
         let track = player.current
-        let ps = NowPlayingSession(player: player, session: session)
+        let ps = NowPlayingSession(player: player)
         return HStack(spacing: 0) {
             now(track, elsewhere: ps.elsewhere)
                 .offset(x: skip.dx)
@@ -47,7 +44,7 @@ struct MiniPlayer: View {
                 .background(GeometryReader { g in
                     Color.clear.onAppear { nowWidth = g.size.width }.onChange(of: g.size.width) { _, w in nowWidth = w }
                 })
-            NowPlayingDeviceButton(casting: ps.casting, label: NowPlayingDevices.nameFor(ps.active)) { showDevices = true }
+            NowPlayingDeviceButton(casting: ps.casting, label: NowPlayingDevices.name(ps.active)) { showDevices = true }
             Button { player.togglePlay() } label: {
                 IconView(player.isPlaying ? .pause : .play, size: 20)
                     .foregroundStyle(theme.fg)
@@ -58,6 +55,7 @@ struct MiniPlayer: View {
             .opacity(track == nil ? 0.3 : 1)
             .padding(.trailing, -8)
             .accessibilityLabel(player.isPlaying ? L("Pause") : L("Play"))
+            .accessibilityIdentifier("miniplayer.toggle")
         }
         .padding(.horizontal, 8)
         .frame(height: Shell.miniPlayer)
@@ -73,13 +71,13 @@ struct MiniPlayer: View {
         .task(id: tintURL) { tint = await ArtworkColor.shared.mini(tintURL) }
     }
 
-    private var tintURL: URL? { player.current.map { NowPlayingCover.source($0).url(api, size: 128) } ?? nil }
+    private var tintURL: URL? { player.current.map { CoverSource($0).url(api, size: 128) } ?? nil }
 
     private func now(_ track: Track?, elsewhere: String?) -> some View {
         HStack(spacing: 8) {
             Group {
                 if let track {
-                    CoverImage(NowPlayingCover.source(track), size: 40, shape: .rounded(Radius.art), placeholder: .cardHover)
+                    CoverImage(.init(track), size: 40, shape: .rounded(Radius.art), placeholder: .cardHover)
                 } else {
                     RoundedRectangle(cornerRadius: Radius.art).fill(theme.cardHover)
                 }
@@ -95,18 +93,21 @@ struct MiniPlayer: View {
                         Marquee(L("Playing on {name}", ["name": elsewhere])).textStyle(.miniArtist)
                     }
                     .foregroundStyle(theme.accentInk)
+                    .accessibilityIdentifier("mini-elsewhere")
                 } else if let track {
-                    Text(track.creditLine).textStyle(.miniArtist).foregroundStyle(theme.fg(0.7)).lineLimit(1)
+                    Text(track.artistLine).textStyle(.miniArtist).foregroundStyle(theme.fg(0.7)).lineLimit(1)
                 }
             }
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
         }
     }
 
-    /// 2 pt line, `--fg` over `rgba(fg,.25)`, read from the live playhead every 250 ms.
+    /// 2 pt line, `--fg` over `rgba(fg,.25)`, read from the live playhead.
     private var progressLine: some View {
-        // Every frame while it plays: the line glides instead of stepping four times a second.
+        // Every frame while it plays: the line glides instead of stepping twice a second.
         TimelineView(.animation(minimumInterval: nil, paused: !player.isPlaying)) { _ in
+            // Read the tick so a seek while paused redraws.
+            let _ = player.progressTick
             let f = NowPlayingMath.fraction(player.isPlaying ? player.positionNow() : player.position, duration: player.duration)
             GeometryReader { g in
                 ZStack(alignment: .leading) {
@@ -116,7 +117,6 @@ struct MiniPlayer: View {
             }
             .frame(height: 2)
             .clipShape(RoundedRectangle(cornerRadius: 1))
-            .id(player.progressTick)
         }
         .allowsHitTesting(false)
         .accessibilityHidden(true)
@@ -135,8 +135,8 @@ struct MiniPlayer: View {
     }
 }
 
-/// `.devicebtn` (DevicePicker.jsx:196-201): the Connect glyph, green while casting. With
-/// `showName` (now playing) the name follows the glyph while casting.
+/// The Connect glyph, green while another device plays. With `showName` (now playing) the
+/// name follows the glyph then.
 struct NowPlayingDeviceButton: View {
     var casting: Bool
     var label: String

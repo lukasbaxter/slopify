@@ -1,5 +1,7 @@
 {
  "\"{song}\" is already in {name}.": "„{song}“ už je v {name}.",
+ "Removed from queue": "Odebráno z fronty",
+ "Undo": "Zpět",
  "{app} is free software under the <a>GNU AGPL v3</a>.": "{app} je svobodný software pod licencí <a>GNU AGPL v3</a>.",
  "{done} of {total} songs": "{done} z {total} skladeb",
  "{done} of 1 song": "{done} z 1 skladby",

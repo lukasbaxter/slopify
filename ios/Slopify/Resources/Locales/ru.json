@@ -1,5 +1,7 @@
 {
  "\"{song}\" is already in {name}.": "«{song}» уже есть в {name}.",
+ "Removed from queue": "Удалено из очереди",
+ "Undo": "Отменить",
  "{app} is free software under the <a>GNU AGPL v3</a>.": "{app} — свободное ПО под лицензией <a>GNU AGPL v3</a>.",
  "{done} of {total} songs": "Треков: {done} из {total}",
  "{done} of 1 song": "{done} из 1 трека",

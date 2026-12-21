@@ -19,8 +19,17 @@ final class NowPlayingMathTests: XCTestCase {
         // Range is 0...max(1, duration).
         XCTAssertEqual(NowPlayingMath.scrubValue(x: 100, width: 100, duration: 0), 1)
         XCTAssertEqual(NowPlayingMath.scrubValue(x: 10, width: 0, duration: 200), 0)
-        XCTAssertEqual(NowPlayingMath.scrubHold(mirroring: true), 1.5)
-        XCTAssertEqual(NowPlayingMath.scrubHold(mirroring: false), 0.25)
+    }
+
+    /// After release the thumb waits for the player: not while it still reports the old
+    /// place, and it lets go once the playhead is at the target (and playing on from it).
+    func testScrubHoldsUntilThePlayerIsThere() {
+        XCTAssertFalse(NowPlayingMath.scrubSettled(position: 12, target: 90), "still at the old place")
+        XCTAssertTrue(NowPlayingMath.scrubSettled(position: 90, target: 90))
+        XCTAssertTrue(NowPlayingMath.scrubSettled(position: 90.8, target: 90), "playing on")
+        XCTAssertTrue(NowPlayingMath.scrubSettled(position: 89.7, target: 90), "the engine lands on a frame nearby")
+        XCTAssertFalse(NowPlayingMath.scrubSettled(position: 200, target: 90))
+        XCTAssertEqual(NowPlayingMath.scrubHoldMax, 1.5)
     }
 
     func testFraction() {
@@ -91,27 +100,13 @@ final class NowPlayingMathTests: XCTestCase {
         XCTAssertEqual(NowPlayingMath.sleepLabel(at: now + 120 * 60_000, endOfTrack: false, now: now), "Sleep timer: 2 h left")
         XCTAssertEqual(NowPlayingMath.sleepLabel(at: now + 75 * 60_000, endOfTrack: false, now: now), "Sleep timer: 1 h 15 min left")
     }
-
-    func testVolumeValueAndThrottle() {
-        XCTAssertEqual(NowPlayingMath.volumeValue(x: 33.4, width: 100), 33)
-        XCTAssertEqual(NowPlayingMath.volumeValue(x: -5, width: 100), 0)
-        XCTAssertEqual(NowPlayingMath.volumeValue(x: 500, width: 100), 100)
-        var t = NowPlayingMath.Throttle(interval: 0.12)
-        XCTAssertEqual(t.offer(10, now: 1.0), .send(10))
-        guard case .wait(let d) = t.offer(20, now: 1.05) else { return XCTFail("expected wait") }
-        XCTAssertEqual(d, 0.07, accuracy: 1e-9)
-        _ = t.offer(30, now: 1.08)
-        XCTAssertEqual(t.flush(now: 1.12), 30)
-        XCTAssertNil(t.flush(now: 1.2))
-        XCTAssertEqual(t.offer(40, now: 1.3), .send(40))
-    }
 }
 
 final class NowPlayingLyricsTests: XCTestCase {
     private func line(_ t: String, _ s: Double?) -> NowPlayingLyricLine { NowPlayingLyricLine(text: t, start: s) }
 
     func testServerMillisecondsBecomeSeconds() {
-        let l = Lyrics(kind: "synced", source: nil, lines: [.init(start: 12340, text: "a"), .init(start: nil, text: "b")])
+        let l = Lyrics(kind: .synced, source: "file", lines: [.init(startMs: 12340, text: "a"), .init(startMs: nil, text: "b")])
         let out = NowPlayingLyrics.lines(l)
         XCTAssertEqual(out[0].start, 12.34)
         XCTAssertNil(out[1].start)
@@ -151,9 +146,9 @@ final class NowPlayingLyricsTests: XCTestCase {
         XCTAssertEqual(NowPlayingLyrics.activeIndex(lines, at: 10), 0)
         XCTAssertEqual(NowPlayingLyrics.activeIndex(lines, at: 14.99), 1)
         XCTAssertEqual(NowPlayingLyrics.activeIndex(lines, at: 100), 2)
-        // The 0.25 s lead shows a line slightly early; a speaker delay pushes it later.
-        XCTAssertEqual(NowPlayingLyrics.activeIndex(lines, at: NowPlayingLyrics.lookupTime(playhead: 11.8, speakerDelay: 0)), 1)
-        XCTAssertEqual(NowPlayingLyrics.activeIndex(lines, at: NowPlayingLyrics.lookupTime(playhead: 11.8, speakerDelay: 0.5)), 0)
+        // The 0.25 s lead shows a line slightly early; a Bluetooth delay pushes it later.
+        XCTAssertEqual(NowPlayingLyrics.activeIndex(lines, at: NowPlayingLyrics.lookupTime(playhead: 11.8)), 1)
+        XCTAssertEqual(NowPlayingLyrics.activeIndex(lines, at: NowPlayingLyrics.lookupTime(playhead: 11.8, outputLag: 0.5)), 0)
     }
 
     func testTopFadePredicate() {
@@ -167,7 +162,7 @@ final class NowPlayingLyricsTests: XCTestCase {
     func testNewSongResetsScrollOnce() {
         var r = NowPlayingLyricsReset()
         XCTAssertTrue(r.loaded(trackId: "a"))
-        // Same song again (sync finished, reload): never moves the list.
+        // Same song again (a reload): never moves the list.
         XCTAssertFalse(r.loaded(trackId: "a"))
         // Next song, even joined mid-way: its top, once (owner 11-13).
         XCTAssertTrue(r.loaded(trackId: "b"))
@@ -185,99 +180,93 @@ final class NowPlayingLyricsTests: XCTestCase {
 }
 
 final class NowPlayingDevicesTests: XCTestCase {
-    private func player(_ id: String, name: String, form: String? = nil, canPlay: Bool = true, np: NowPlaying? = nil) -> RosterPlayer {
-        RosterPlayer(id: id, name: name, kind: "phone", form: form, canPlay: canPlay, nowPlaying: np, sameNetwork: true)
+    private let me = DeviceInfo(id: "me", name: "Lukas's iPhone", kind: .phone, canPlay: true)
+    private func device(_ id: String, _ name: String, _ kind: DeviceInfo.Kind, canPlay: Bool = true) -> ConnectedDevice {
+        ConnectedDevice(id: id, name: name, kind: kind, canPlay: canPlay, active: false)
     }
-    private func np(device: OutputDevice?) -> NowPlaying {
-        NowPlaying(itemId: "t1", title: "T", artist: "A", device: device, playing: true, position: 0)
-    }
-    private func lan(_ id: String, _ kind: String, _ name: String, model: String? = nil, group: [String]? = nil) -> LanDevice {
-        LanDevice(id: id, kind: kind, name: name, model: model, group: group, state: nil, viaClient: "server:u1")
+    private func output(_ id: String, _ name: String, _ kind: DeviceInfo.Kind, online: Bool = true) -> OutputDevice {
+        OutputDevice(id: id, name: name, kind: kind, canPlay: true, online: online)
     }
 
-    func testListOrderAndModels() {
-        let players = [player("c1", name: "MacBook", form: "laptop"), player("c2", name: "Off", canPlay: false), player("server:u1", name: "Server", canPlay: false)]
-        let devs = NowPlayingDevices.devices(players: players, lan: [lan("b1", "bluos", "Kitchen"), lan("b1", "bluos", "Dup"), lan("r1", "roku", "Den", model: "Roku Ultra")])
-        XCTAssertEqual(devs.map(\.id), ["relay:c1", "b1", "r1"])
-        XCTAssertEqual(devs[0].model, "Laptop")
-        XCTAssertEqual(devs[1].model, "Bluesound")
-        XCTAssertEqual(devs[2].form, "tv")
-        XCTAssertEqual(NowPlayingDevices.icon(devs[0]), .deviceLaptop)
-        XCTAssertEqual(NowPlayingDevices.icon(devs[1]), .deviceSpeaker)
-        XCTAssertEqual(NowPlayingDevices.icon(devs[2]), .deviceTV)
-        XCTAssertEqual(NowPlayingDevices.icon(.local), .devicePhone)
+    func testOthersAreTheDevicesThatCanPlayWithoutThisPhone() {
+        let all = [device("me", "iPhone", .phone), device("w", "Firefox", .web), device("s", "Scrobbler", .service, canPlay: false), device("tv", "Living room", .tv)]
+        XCTAssertEqual(NowPlayingDevices.others(all, output: nil, me: "me").map(\.id), ["w", "tv"])
     }
 
-    func testTVRegex() {
-        XCTAssertTrue(NowPlayingDevices.looksLikeTV(kind: "upnp", model: "Sony BRAVIA"))
-        XCTAssertTrue(NowPlayingDevices.looksLikeTV(kind: "cast", model: "Living Room TV"))
-        XCTAssertFalse(NowPlayingDevices.looksLikeTV(kind: "cast", model: "Nest Audio"))
-        XCTAssertFalse(NowPlayingDevices.looksLikeTV(kind: "bridge", model: "TVX"))
+    func testTheOutputStaysListedWhenItWentOffline() {
+        let gone = output("d", "Desk", .desktop, online: false)
+        XCTAssertEqual(NowPlayingDevices.others([device("me", "iPhone", .phone)], output: gone, me: "me").map(\.id), ["d"])
+        // Not twice when it is connected, and never this phone.
+        XCTAssertEqual(NowPlayingDevices.others([device("d", "Desk", .desktop)], output: gone, me: "me").map(\.id), ["d"])
+        XCTAssertEqual(NowPlayingDevices.others([], output: output("me", "iPhone", .phone), me: "me"), [])
     }
 
-    func testSessionDeviceHereIsLocal() {
-        let d = NowPlayingDevices.sessionDevice(activeId: "me", myId: "me", players: [], devices: [])
-        XCTAssertEqual(d.id, "local")
-        XCTAssertNil(NowPlayingDevices.elsewhereLabel(activeId: nil, myId: "me", players: []))
+    func testActiveIsThisPhoneUnlessItIsARemoteControl() {
+        let here = NowPlayingDevices.active(output: output("me", "iPhone", .phone), remote: false, me: me)
+        XCTAssertTrue(here.isThisPhone)
+        XCTAssertEqual(NowPlayingDevices.name(here), "This Phone")
+        XCTAssertEqual(NowPlayingDevices.subline(here), "Phone playback")
+        XCTAssertEqual(NowPlayingDevices.icon(here), .devicePhone)
+        let there = NowPlayingDevices.active(output: output("w", "Firefox", .web), remote: true, me: me)
+        XCTAssertFalse(there.isThisPhone)
+        XCTAssertEqual(NowPlayingDevices.name(there), "Firefox")
+        // The session's device is gone: Play starts here, so here is what is shown.
+        XCTAssertTrue(NowPlayingDevices.active(output: output("w", "Firefox", .web, online: false), remote: false, me: me).isThisPhone)
+        XCTAssertTrue(NowPlayingDevices.active(output: nil, remote: false, me: me).isThisPhone)
     }
 
-    func testSessionDeviceOtherClient() {
-        let players = [player("c1", name: "MacBook", form: "laptop", np: np(device: .local("This Computer")))]
-        let devs = NowPlayingDevices.devices(players: players, lan: [])
-        let d = NowPlayingDevices.sessionDevice(activeId: "c1", myId: "me", players: players, devices: devs)
-        XCTAssertEqual(d.id, "relay:c1")
-        XCTAssertEqual(NowPlayingDevices.elsewhereLabel(activeId: "c1", myId: "me", players: players), "MacBook")
-        // This Phone is offered first among the others, the active client is not.
-        XCTAssertEqual(NowPlayingDevices.others(devs, active: d).map(\.id), ["local"])
-    }
-
-    func testSessionDeviceSpeakerGroup() {
-        let sp = OutputDevice(id: "k", kind: "bridge", name: "Kitchen", members: ["d"])
-        let players = [player("server:u1", name: "Server", canPlay: false, np: np(device: sp))]
-        let devs = NowPlayingDevices.devices(players: players, lan: [lan("k", "bridge", "Kitchen", group: ["k", "d"]), lan("d", "bridge", "Den"), lan("o", "cast", "Office")])
-        let all = [NowPlayingDevice.local] + devs
-        let d = NowPlayingDevices.sessionDevice(activeId: "server:u1", myId: "me", players: players, devices: devs)
-        XCTAssertEqual(d.playingOn, ["k", "d"])
-        XCTAssertEqual(NowPlayingDevices.label(d, in: all), "Kitchen + Den")
-        XCTAssertEqual(NowPlayingDevices.subtitle(d, in: all), "Grouped with Den")
-        XCTAssertEqual(NowPlayingDevices.elsewhereLabel(activeId: "server:u1", myId: "me", players: players), "Kitchen")
-        XCTAssertEqual(NowPlayingDevices.others(devs, active: d).map(\.id), ["local", "o"])
-    }
-
-    func testMissingRelayRowIsSynthesised() {
-        let players = [player("c9", name: "Tablet", form: "tablet", canPlay: false)]
-        let d = NowPlayingDevices.sessionDevice(activeId: "c9", myId: "me", players: players, devices: [])
-        XCTAssertEqual(d.id, "relay:c9")
-        XCTAssertEqual(d.name, "Tablet")
-        XCTAssertEqual(NowPlayingDevices.icon(d), .deviceTablet)
-    }
-
-    func testSublineFallsBackToKind() {
-        let cast = NowPlayingDevice(id: "x", kind: "cast", name: "C", model: "")
-        XCTAssertEqual(NowPlayingDevices.subline(cast, in: []), "Google Cast")
-        XCTAssertEqual(NowPlayingDevices.subline(.local, in: []), "Phone playback")
-        XCTAssertEqual(NowPlayingDevices.nameFor(.local), "This Phone")
+    func testIconsAndSublinesByKind() {
+        func d(_ k: DeviceInfo.Kind) -> NowPlayingDevice { NowPlayingDevice(id: "x", name: "X", kind: k) }
+        XCTAssertEqual(NowPlayingDevices.icon(d(.web)), .deviceLaptop)
+        XCTAssertEqual(NowPlayingDevices.icon(d(.phone)), .devicePhone)
+        XCTAssertEqual(NowPlayingDevices.icon(d(.desktop)), .deviceDesktop)
+        XCTAssertEqual(NowPlayingDevices.icon(d(.tv)), .deviceTV)
+        XCTAssertEqual(NowPlayingDevices.subline(d(.phone)), "Phone")
+        XCTAssertEqual(NowPlayingDevices.subline(d(.desktop)), "Desktop")
+        XCTAssertEqual(NowPlayingDevices.subline(d(.tv)), "Slopify TV")
+        XCTAssertEqual(NowPlayingDevices.subline(d(.web)), "Slopify")
     }
 }
 
 final class NowPlayingFromTests: XCTestCase {
-    func testImmediateContexts() {
-        XCTAssertEqual(NowPlayingFrom.immediate(nil), NowPlayingFrom(kind: "PLAYING FROM", name: "Your Library"))
-        XCTAssertEqual(NowPlayingFrom.immediate("liked")?.name, "Liked Songs")
-        XCTAssertEqual(NowPlayingFrom.immediate("radar")?.name, "Release Radar")
-        XCTAssertEqual(NowPlayingFrom.immediate("genre:Jazz"), NowPlayingFrom(kind: "PLAYING FROM GENRE", name: "Jazz"))
-        XCTAssertNil(NowPlayingFrom.immediate("al123"))
-        XCTAssertEqual(NowPlayingFrom.itemId("artist:ar1"), "ar1")
-        XCTAssertEqual(NowPlayingFrom.itemId("mix:ar2"), "ar2")
-        XCTAssertEqual(NowPlayingFrom.itemId("al1"), "al1")
+    private func ctx(_ kind: PlayContext.Kind, _ name: String? = nil) -> PlayContext { PlayContext(kind: kind, id: "x", name: name) }
+
+    func testTheContextNamesItself() {
+        let fallback = NowPlayingFrom(kind: "PLAYING FROM", name: "Your Library")
+        XCTAssertEqual(NowPlayingFrom.named(nil), fallback)
+        XCTAssertEqual(NowPlayingFrom.named(ctx(.library)), fallback)
+        XCTAssertEqual(NowPlayingFrom.named(ctx(.liked)), NowPlayingFrom(kind: "PLAYING FROM PLAYLIST", name: "Liked Songs"))
+        XCTAssertEqual(NowPlayingFrom.named(ctx(.album, "OK Computer")), NowPlayingFrom(kind: "PLAYING FROM ALBUM", name: "OK Computer"))
+        XCTAssertEqual(NowPlayingFrom.named(ctx(.artist, "Radiohead")), NowPlayingFrom(kind: "PLAYING FROM ARTIST", name: "Radiohead"))
+        XCTAssertEqual(NowPlayingFrom.named(ctx(.playlist, "Mix")), NowPlayingFrom(kind: "PLAYING FROM PLAYLIST", name: "Mix"))
+        XCTAssertEqual(NowPlayingFrom.named(ctx(.radio, "Creep Radio"))?.name, "Creep Radio")
+        XCTAssertEqual(NowPlayingFrom.named(ctx(.radio))?.name, "Playlist")
+        XCTAssertEqual(NowPlayingFrom.named(ctx(.tracks, "Daily Mix 1")), NowPlayingFrom(kind: "PLAYING FROM PLAYLIST", name: "Daily Mix 1"))
+        XCTAssertEqual(NowPlayingFrom.named(ctx(.tracks)), fallback, "a list without a name never gets one")
+    }
+
+    /// An album just picked has no name until the server answers: the header keeps what it showed.
+    func testHeaderWaitsForTheName() {
+        let before = NowPlayingFrom(kind: "PLAYING FROM ARTIST", name: "Radiohead")
+        XCTAssertNil(NowPlayingFrom.named(ctx(.album)))
+        XCTAssertEqual(NowPlayingFrom.resolve(ctx(.album), previous: before), before)
+        XCTAssertEqual(NowPlayingFrom.resolve(ctx(.album, "Kid A"), previous: before).name, "Kid A")
+        XCTAssertEqual(NowPlayingFrom.resolve(ctx(.album, ""), previous: before), before)
     }
 
     func testModeCycles() {
-        XCTAssertEqual(Player.Shuffle.off.nowPlayingNext, .on)
-        XCTAssertEqual(Player.Shuffle.on.nowPlayingNext, .smart)
-        XCTAssertEqual(Player.Shuffle.smart.nowPlayingNext, .off)
-        XCTAssertEqual(Player.Repeat.all.nowPlayingNext, .one)
-        XCTAssertEqual(Player.Repeat.one.nowPlayingGlyph, .one)
-        XCTAssertEqual(Player.Shuffle.smart.nowPlayingGlyph, .smart)
+        XCTAssertEqual(Session.Shuffle.off.nowPlayingNext, .on)
+        XCTAssertEqual(Session.Shuffle.on.nowPlayingNext, .smart)
+        XCTAssertEqual(Session.Shuffle.smart.nowPlayingNext, .off)
+        XCTAssertEqual(Session.Repeat.all.nowPlayingNext, .one)
+        XCTAssertEqual(Session.Repeat.one.nowPlayingGlyph, .one)
+        XCTAssertEqual(Session.Shuffle.smart.nowPlayingGlyph, .smart)
+        XCTAssertEqual(Session.Shuffle.unknown("x").nowPlayingGlyph, .off)
+    }
+
+    func testSleepState() {
+        XCTAssertNil(NowPlayingMenus.sleepState(nil))
+        XCTAssertEqual(NowPlayingMenus.sleepState(.at(5000))?.at, 5000)
+        XCTAssertEqual(NowPlayingMenus.sleepState(.afterCurrent)?.endOfTrack, true)
     }
 }

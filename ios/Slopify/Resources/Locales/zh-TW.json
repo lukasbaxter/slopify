@@ -1,5 +1,7 @@
 {
  "\"{song}\" is already in {name}.": "「{song}」已在{name}中。",
+ "Removed from queue": "已從佇列中移除",
+ "Undo": "還原",
  "{app} is free software under the <a>GNU AGPL v3</a>.": "{app} 是採用 <a>GNU AGPL v3</a> 授權的自由軟體。",
  "{done} of {total} songs": "{done}/{total} 首歌曲",
  "{done} of 1 song": "{done}/1 首歌曲",

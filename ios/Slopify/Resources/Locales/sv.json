@@ -1,5 +1,7 @@
 {
  "\"{song}\" is already in {name}.": "\"{song}\" finns redan i {name}.",
+ "Removed from queue": "Borttagen från kön",
+ "Undo": "Ångra",
  "{app} is free software under the <a>GNU AGPL v3</a>.": "{app} är fri programvara under <a>GNU AGPL v3</a>.",
  "{done} of {total} songs": "{done} av {total} låtar",
  "{done} of 1 song": "{done} av 1 låt",

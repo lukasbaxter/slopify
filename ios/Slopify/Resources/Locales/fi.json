@@ -1,5 +1,7 @@
 {
  "\"{song}\" is already in {name}.": "\"{song}\" on jo kohteessa {name}.",
+ "Removed from queue": "Poistettu jonosta",
+ "Undo": "Kumoa",
  "{app} is free software under the <a>GNU AGPL v3</a>.": "{app} on vapaata ohjelmistoa <a>GNU AGPL v3</a> -lisenssillä.",
  "{done} of {total} songs": "{done}/{total} kappaletta",
  "{done} of 1 song": "{done}/1 kappaletta",

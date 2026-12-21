@@ -1,9 +1,9 @@
 import Foundation
 import CoreGraphics
 
-/// Pure rules behind the player screens (UI.md 3.1-3.3), kept apart so they are testable.
+/// Pure rules behind the player screens, kept apart so they are testable.
 enum NowPlayingMath {
-    /// `fmt` (FullScreen.jsx:18): `m:ss`, minutes unbounded, bad input = 0:00.
+    /// `m:ss`, minutes unbounded, bad input = 0:00.
     static func time(_ seconds: Double) -> String {
         guard seconds.isFinite, seconds >= 0 else { return "0:00" }
         let m = Int(seconds / 60)
@@ -30,8 +30,14 @@ enum NowPlayingMath {
         return min(d, max(0, Double(x / width) * d))
     }
 
-    /// How long the scrubbed value is held after release so the thumb does not snap back.
-    static func scrubHold(mirroring: Bool) -> Double { mirroring ? 1.5 : 0.25 }
+    /// After release the thumb stays where the finger left it until the player's own position
+    /// has caught up with the seek (the engine still reports the old place for a moment), so it
+    /// never jumps back. `scrubHoldMax`: it lets go by then whatever happens (the seek failed,
+    /// or ran into the next song).
+    static let scrubHoldMax = 1.5
+    static func scrubSettled(position: Double, target: Double) -> Bool {
+        position >= target - 0.5 && position <= target + 2
+    }
 
     // MARK: Swipe to skip (mini player, now playing art) and swipe up (mini player)
 
@@ -72,8 +78,8 @@ enum NowPlayingMath {
     static func swipeDown(lyricsShowing: Bool) -> SwipeDown { lyricsShowing ? .showCover : .close }
 
     // MARK: Lyrics backdrop
-    // The web uses blur(60px) brightness(.32) saturate(1.3) (mobile-nowplaying.css:83). Native is
-    // brighter on purpose so more of the cover shows; a scrim then caps light covers.
+    // Brighter than the web's blur(60px) brightness(.32) saturate(1.3) on purpose, so more of the
+    // cover shows; a scrim then caps light covers.
 
     static let lyricsBackdropBrightness = 0.42
     static let lyricsBackdropSaturation = 1.4
@@ -107,7 +113,7 @@ enum NowPlayingMath {
         return RGB(min(255, r / n), min(255, g / n), min(255, b / n))
     }
 
-    // MARK: Queue reorder (RightPanel.jsx:170-207)
+    // MARK: Queue reorder
 
     /// Target slot `pos + round(dy / rowHeight)`, clamped to the upcoming rows `[current+1, count-1]`.
     static func reorderTarget(from pos: Int, dy: CGFloat, rowHeight: CGFloat, current: Int, count: Int) -> Int {
@@ -125,7 +131,7 @@ enum NowPlayingMath {
         return 0
     }
 
-    // MARK: Sleep timer label (FullScreen.jsx:44-60)
+    // MARK: Sleep timer label
 
     /// `at` and `now` in ms.
     static func sleepLabel(at: Double?, endOfTrack: Bool, now: Double) -> String {
@@ -135,34 +141,5 @@ enum NowPlayingMath {
         if left < 60 { return L("Sleep timer: {m} min left", ["m": left]) }
         let h = left / 60, m = left % 60
         return m == 0 ? L("Sleep timer: {h} h left", ["h": h]) : L("Sleep timer: {h} h {m} min left", ["h": h, "m": m])
-    }
-    // MARK: Speaker volume (DevicePicker.jsx:64-108)
-
-    /// `round(clamp01((x - left) / width) * 100)`.
-    static func volumeValue(x: CGFloat, width: CGFloat) -> Double {
-        guard width > 0 else { return 0 }
-        return (min(1, max(0, Double(x / width))) * 100).rounded()
-    }
-
-    /// One send per `interval`, keeping the latest value for a trailing send (`useThrottledVolume`).
-    struct Throttle: Equatable {
-        enum Decision: Equatable { case send(Double), wait(Double) }
-        var interval: Double
-        var lastSent: Double = -.infinity
-        var pending: Double?
-
-        /// `now` in seconds. `.wait(d)`: arm one timer for `d` s, then call `flush`.
-        mutating func offer(_ v: Double, now: Double) -> Decision {
-            if now - lastSent >= interval { lastSent = now; pending = nil; return .send(v) }
-            pending = v
-            return .wait(interval - (now - lastSent))
-        }
-
-        /// The pending value, if any (timer fired or release).
-        mutating func flush(now: Double) -> Double? {
-            guard let p = pending else { return nil }
-            pending = nil; lastSent = now
-            return p
-        }
     }
 }

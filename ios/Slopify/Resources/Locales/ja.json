@@ -1,5 +1,7 @@
 {
  "\"{song}\" is already in {name}.": "「{song}」はすでに{name}にあります。",
+ "Removed from queue": "キューから削除しました",
+ "Undo": "元に戻す",
  "{app} is free software under the <a>GNU AGPL v3</a>.": "{app} は <a>GNU AGPL v3</a> のもとで提供されるフリーソフトウェアです。",
  "{done} of {total} songs": "{total} 曲中 {done} 曲",
  "{done} of 1 song": "1 曲中 {done} 曲",

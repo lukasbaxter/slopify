@@ -1,5 +1,7 @@
 {
  "\"{song}\" is already in {name}.": "\"{song}\" đã có trong {name}.",
+ "Removed from queue": "Đã xóa khỏi danh sách chờ",
+ "Undo": "Hoàn tác",
  "{app} is free software under the <a>GNU AGPL v3</a>.": "{app} là phần mềm tự do theo giấy phép <a>GNU AGPL v3</a>.",
  "{done} of {total} songs": "{done}/{total} bài hát",
  "{done} of 1 song": "{done}/1 bài hát",

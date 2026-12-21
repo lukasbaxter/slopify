@@ -1,5 +1,7 @@
 {
  "\"{song}\" is already in {name}.": "\"{song}\" er allerede i {name}.",
+ "Removed from queue": "Fjernet fra køen",
+ "Undo": "Fortryd",
  "{app} is free software under the <a>GNU AGPL v3</a>.": "{app} er fri software under <a>GNU AGPL v3</a>.",
  "{done} of {total} songs": "{done} af {total} sange",
  "{done} of 1 song": "{done} af 1 sang",

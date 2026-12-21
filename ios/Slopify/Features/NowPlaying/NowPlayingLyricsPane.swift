@@ -1,11 +1,13 @@
 import SwiftUI
 
-/// The now playing Lyrics tab body (RightPanel.jsx `Lyrics`; UI.md 3.2.5, 3.4).
+/// The now playing Lyrics tab body: the lines follow the song (also when another device plays
+/// it), stop following the moment the list is scrolled by hand, and pick up again from the
+/// Sync button, a tapped line or the next song.
 struct NowPlayingLyricsPane: View {
     let track: Track?
 
     @Environment(Player.self) private var player
-    @Environment(SessionClient.self) private var session
+    @Environment(Connectivity.self) private var connectivity
     @Environment(\.theme) private var theme
     @Environment(\.apiClient) private var api
 
@@ -23,12 +25,10 @@ struct NowPlayingLyricsPane: View {
     /// The line lit when this song's lyrics loaded: following starts from the next one.
     @State private var loadIndex: Int?
 
-    private var jobs: LyricJobStore { LyricJobStore.shared }
-    private var revision: Int { track.map { jobs.revision[$0.id] ?? 0 } ?? 0 }
     /// The top fade dims the first line, so it only shows once there is something above.
     private var topFade: Bool { NowPlayingLyrics.showsTopFade(scrollOffset: scrolled, activeIndex: activeIndex) }
 
-    private var loadKey: String { "\(track?.id ?? "")#\(revision)" }
+    private var loadKey: String { track?.id ?? "" }
 
     private static let topAnchor = "lyrics-top"
 
@@ -66,6 +66,7 @@ struct NowPlayingLyricsPane: View {
                             .background(theme.fg, in: Capsule())
                     }
                     .buttonStyle(.pressFade)
+                    .accessibilityIdentifier("lyrics-sync")
                     .padding(.bottom, 16)
                     .transition(.opacity.combined(with: .offset(y: 6)))
                 }
@@ -89,32 +90,21 @@ struct NowPlayingLyricsPane: View {
 
     @ViewBuilder
     private func content(_ proxy: ScrollViewProxy) -> some View {
-        let job = jobs.job(track?.id)
         switch state {
         case .loading:
             note(L("Loading lyrics..."))
         case .idle:
             note(L("Play something to see lyrics."))
         case .none:
-            if let job { SyncBanner(job: job) }
-            else if Connectivity.shared.offline { note(L("Lyrics aren’t available offline for this song.")) }
-            else {
-                VStack(alignment: .leading, spacing: 12) {
-                    note(L("Looks like we don’t have the lyrics for this song."))
-                    pill(L("Find and sync lyrics"), size: 14, v: 8, h: 16) { askSync() }
-                }
-            }
+            if connectivity.offline { note(L("Lyrics aren’t available offline for this song.")) }
+            else { note(L("Looks like we don’t have the lyrics for this song.")) }
         case .ok:
             let synced = NowPlayingLyrics.isSynced(lines)
             VStack(alignment: .leading, spacing: 22) {
-                if let job { SyncBanner(job: job).padding(.bottom, 14 - 22) }
-                if !synced && job == nil {
-                    HStack(spacing: 12) {
-                        Text(L("These lyrics aren’t synced to the song yet.")).font(.system(size: 13)).foregroundStyle(theme.fgSub)
-                            .fixedSize(horizontal: false, vertical: true)
-                        pill(L("Sync them"), size: 13, v: 4, h: 12) { askSync() }
-                    }
-                    .padding(.bottom, 12 - 22)
+                if !synced {
+                    Text(L("These lyrics aren’t synced to the song yet.")).font(.system(size: 13)).foregroundStyle(theme.fgSub)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.bottom, 12 - 22)
                 }
                 ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
                     Text(l.text)
@@ -134,6 +124,9 @@ struct NowPlayingLyricsPane: View {
                         }
                         .id(i)
                         .accessibilityAddTraits(l.start != nil ? .isButton : [])
+                        .accessibilityIdentifier("lyric-\(i)")
+                        // Which line is lit, for VoiceOver and the UI tests.
+                        .accessibilityValue(synced && i == activeIndex ? "now" : "")
                 }
             }
             .padding(.bottom, 32)
@@ -145,38 +138,27 @@ struct NowPlayingLyricsPane: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
-    private func pill(_ title: String, size: CGFloat, v: CGFloat, h: CGFloat, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title).font(.system(size: size, weight: .bold)).foregroundStyle(theme.fg)
-                .padding(.vertical, v).padding(.horizontal, h)
-                .overlay(Capsule().strokeBorder(theme.fg(0.3), lineWidth: 1))
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.pressFade)
-    }
-
-    private func askSync() {
-        guard let track, let api else { return }
-        Task { await LyricJobStore.shared.sync(trackId: track.id, title: track.title, api: api) }
-    }
-
-    /// Fetch with 2/4/8 s retries; a 404 is "none" at once.
+    /// A failed ask (timeout, no connection) is not "no lyrics": asked again 2, 4, 8 s later.
+    /// Only the server saying it has none (404) ends it at once.
     private func load() async {
         guard let id = track?.id, let api else { state = .idle; lines = []; return }
         state = .loading
         var attempt = 0
         while !Task.isCancelled {
             do {
-                let l = try await api.lyrics(id)
+                let l = try await api.call(Routes.lyrics, params: .init(id: id))
                 guard !Task.isCancelled else { return }
-                lines = l.map { NowPlayingLyrics.phoneLines(NowPlayingLyrics.lines($0)) } ?? []
+                lines = NowPlayingLyrics.phoneLines(NowPlayingLyrics.lines(l))
                 state = lines.isEmpty ? .none : .ok
                 let lit = pick()
                 if reset.loaded(trackId: id) { loadIndex = lit; jump = Jump() }
                 activeIndex = lit
                 return
             } catch {
-                guard let d = NowPlayingLyrics.retryDelay(attempt: attempt) else {
+                guard !Task.isCancelled else { return }
+                let gone = (error as? APIError)?.status == 404
+                guard !gone, !connectivity.offline, let d = NowPlayingLyrics.retryDelay(attempt: attempt) else {
+                    lines = []
                     state = .none
                     if reset.loaded(trackId: id) { jump = Jump() }
                     return
@@ -198,8 +180,8 @@ struct NowPlayingLyricsPane: View {
 
     private func pick() -> Int {
         guard state == .ok else { return -1 }
-        // What is heard, not what the engine has played (RightPanel.jsx:346).
-        let at = NowPlayingLyrics.lookupTime(playhead: player.positionNow() - player.outputLag(), speakerDelay: NowPlayingSession(player: player, session: session).speakerDelay)
+        // What is heard, not what the engine has played.
+        let at = NowPlayingLyrics.lookupTime(playhead: player.positionNow(), outputLag: player.outputLag())
         return NowPlayingLyrics.activeIndex(lines, at: at)
     }
 }
@@ -207,38 +189,4 @@ struct NowPlayingLyricsPane: View {
 private struct LyricsScrollKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
-}
-
-/// `.lyrics-syncing`: spinner, **Syncing these lyrics** · {label}.
-private struct SyncBanner: View {
-    let job: LyricJob
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Spinner()
-            (Text(L("Syncing these lyrics")).bold().foregroundStyle(theme.fg) + Text(verbatim: " · " + LyricJobStore.label(job)))
-                .font(.system(size: 14)).foregroundStyle(theme.fgDim)
-        }
-    }
-}
-
-/// 14 pt ring, 2 pt `rgba(fg,.2)` with an `--accent` top segment, one turn per 0.8 s.
-private struct Spinner: View {
-    @Environment(\.theme) private var theme
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var spin = false
-
-    var body: some View {
-        ZStack {
-            Circle().stroke(theme.fg(0.2), lineWidth: 2)
-            Circle().trim(from: 0, to: 0.25).stroke(theme.accent, lineWidth: 2)
-                .rotationEffect(.degrees(spin ? 360 : 0))
-        }
-        .frame(width: 14, height: 14)
-        .onAppear {
-            guard !reduceMotion else { return }
-            withAnimation(.linear(duration: 0.8).repeatForever(autoreverses: false)) { spin = true }
-        }
-    }
 }

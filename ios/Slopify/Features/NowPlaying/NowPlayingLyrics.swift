@@ -8,15 +8,15 @@ struct NowPlayingLyricLine: Hashable, Sendable {
     var gap = false
 }
 
-/// Lyric rules (RightPanel.jsx:264-330; UI.md 3.4).
+/// Lyric rules.
 enum NowPlayingLyrics {
     static let gapSeconds = 5.0
     /// Lyrics appear slightly early (`LEAD_SECONDS`).
     static let lead = 0.25
 
-    /// Server lines (`start` in ms, API.md §10) to seconds.
+    /// Server lines (`startMs`) to seconds.
     static func lines(_ l: Lyrics) -> [NowPlayingLyricLine] {
-        l.lines.map { NowPlayingLyricLine(text: $0.text, start: $0.start.map { Double($0) / 1000 }) }
+        l.lines.map { NowPlayingLyricLine(text: $0.text, start: $0.startMs.map { Double($0) / 1000 }) }
     }
 
     /// `phoneLines`: blanks dropped; synced gaps longer than `max(5, 2.5 x median spacing)` get a "♪".
@@ -46,8 +46,9 @@ enum NowPlayingLyrics {
 
     static func isSynced(_ lines: [NowPlayingLyricLine]) -> Bool { lines.contains { $0.start != nil } }
 
-    /// The time used to pick the line: `playhead - speakerDelay + 0.25`.
-    static func lookupTime(playhead: Double, speakerDelay: Double) -> Double { playhead - speakerDelay + lead }
+    /// The time used to pick the line: what is heard (`outputLag`: Bluetooth), a little early.
+    /// A lyric a hair early reads as in time; the same error late reads as lagging.
+    static func lookupTime(playhead: Double, outputLag: Double = 0) -> Double { playhead - outputLag + lead }
 
     /// The last line with `start <= at`; -1 before the first.
     static func activeIndex(_ lines: [NowPlayingLyricLine], at: Double) -> Int {

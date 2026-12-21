@@ -219,8 +219,9 @@ export const libraryRoutes = {
     // Public so <img> can load it without a token. The id is the SHA-256 of
     // the picture, so it cannot be guessed or used to list the library.
     access: 'public',
-    summary: 'A picture, as stored',
+    summary: 'A picture: as stored, or with ?size= as a square JPEG of at least that many pixels (64, 160, 320, 640 or 1280)',
     params: z.object({ id: z.string() }),
+    query: z.object({ size: z.coerce.number().int().min(1).max(4096).optional() }),
     produces: 'image/*',
     response: z.unknown(),
   }),

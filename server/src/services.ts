@@ -50,7 +50,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const now = options.now ?? Date.now;
   const log = options.log ?? ((message: string) => console.log(message));
   const db = openDb(options.dbFile ?? path.join(config.dataDir, 'slopify.db'));
-  const artwork = new Artwork(db, config.dataDir);
+  const artwork = new Artwork(db, config.dataDir, config.cacheDir);
   const accounts = new Accounts(db, config, now);
   const scanner = new Scanner({
     db,

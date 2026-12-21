@@ -14,8 +14,8 @@ export function registerLibraryRoutes(implement: Implement, { library, artwork, 
   implement(routes.track, ({ params }) => library.track(params.id));
   implement(routes.search, ({ query }) => library.search(query.q, query.limit));
 
-  implement(routes.art, ({ params, reply }) => {
-    const found = artwork.find(params.id);
+  implement(routes.art, async ({ params, query, reply }) => {
+    const found = query.size ? await artwork.sized(params.id, query.size) : artwork.find(params.id);
     if (!found) throw notFound('picture');
     // The address is the hash of the bytes, so what it shows can never change.
     reply.header('cache-control', 'public, max-age=31536000, immutable').type(found.mime);

@@ -43,6 +43,8 @@ version is on `main`.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.
+- Pictures in sizes: `/art/<id>?size=320` is a square JPEG made on first
+  request and kept in the cache folder.
 - Lyrics: a `.lrc` beside the song, the song's own tags, then an LRCLIB
   server; line-timed and word- or character-timed (karaoke). What is looked
   up is saved beside the song.

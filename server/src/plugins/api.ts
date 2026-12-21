@@ -20,8 +20,8 @@
 // plugins folder of the data directory (PLUGINS_DIR). A plugin runs inside
 // the server with all its rights: add only ones you trust.
 
-/** A value an admin fills in. */
-export type Value = string | number | boolean;
+/** A value an admin fills in. A list is the value of an `order` setting. */
+export type Value = string | number | boolean | string[];
 
 /** A knob an admin sets in the app. A `secret` (a password, an API key) is stored but never shown again. */
 export type Setting = { key: string; label: string; help?: string } & (
@@ -30,6 +30,12 @@ export type Setting = { key: string; label: string; help?: string } & (
   | { type: 'toggle'; default: boolean }
   | { type: 'text'; default: string; placeholder?: string; maxLength?: number }
   | { type: 'secret' }
+  /**
+   * A ranking: things the admin puts in order and can leave out, such as
+   * the sources a plugin asks. The value is the ones that are in, first
+   * choice first.
+   */
+  | { type: 'order'; options: { value: string; label: string; help?: string }[]; default: string[] }
 );
 
 export interface Answer {
@@ -43,7 +49,7 @@ export interface Answer {
 /** What Slopify gives a plugin to work with. */
 export interface Host {
   /** A setting's value now: the admin's, or the default. A secret that was never set is ''. */
-  setting<T extends string | number | boolean = string>(key: string): T;
+  setting<T extends Value = string>(key: string): T;
   /** An http(s) request with a time limit and Slopify's name as the user agent. Throws when no answer came. */
   fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<Answer>;
   log(message: string): void;
@@ -89,7 +95,7 @@ export interface Action {
   label: string;
   help?: string;
   /** What to ask for before it runs. */
-  input?: Exclude<Setting, { type: 'secret' }>[];
+  input?: Exclude<Setting, { type: 'secret' } | { type: 'order' }>[];
   /** Does it, and returns one line saying what happened. What it throws is shown to the admin as it is. */
   run(host: Host, values: Record<string, Value>, provides: Provides): Promise<string>;
 }

@@ -86,9 +86,8 @@ version is on `main`.
   once half the song or four minutes were heard.
 - Pictures in sizes: `/art/<id>?size=320` is a square JPEG made on first
   request and kept in the cache folder.
-- Lyrics: a `.lrc` beside the song, the song's own tags, then an LRCLIB
-  server; line-timed and word- or character-timed (karaoke). What is looked
-  up is saved beside the song.
+- Lyrics: a `.lrc` beside the song, the song's own tags, then the lyrics
+  plugin's sources. What is found is saved beside the song.
 - Per account: liked songs, saved albums, followed artists, playlists, the
   play log with Home, top songs of each year and listening statistics, and
   settings shared between devices, and Your Library in the person's own
@@ -168,8 +167,9 @@ that does (looking up lyrics and pictures, and more to come) is a plugin,
 switched on and set up by an admin in the app.
 
 - The plugins that come with the server are in [`plugins/`](plugins).
-  `open` (lyrics from LRCLIB) is on from the start; switch it off and the
-  server talks to nobody. `smtp` sends mail through a mailbox you name.
+  `lyrics` (from LRCLIB, and from your Mooi server if you have one, in the
+  order you rank them) is on from the start; switch it off and the server
+  talks to nobody. `smtp` sends mail through a mailbox you name.
 - Your own go in the plugins folder of the data directory: one folder
   each, holding a `plugin.ts` or `plugin.js`. They are read at start.
 - What a plugin is and can do is one short file:

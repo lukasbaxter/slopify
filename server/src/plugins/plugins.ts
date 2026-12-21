@@ -4,14 +4,19 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { TaskSetting } from '@slopify/contract';
+import type { PluginSetting, TaskSetting } from '@slopify/contract';
 import type { z } from 'zod';
 import type { Db } from '../core/db.ts';
 import { badRequest, notFound } from '../core/errors.ts';
 import { parseSetting } from '../tasks/scheduler.ts';
-import type { Answer, Capability, Host, Plugin, Provides, Setting } from './api.ts';
+import type { Answer, Capability, Host, Plugin, Provides, Setting, Value } from './api.ts';
 
-type Value = string | number | boolean;
+/** An order as given, fitted to the setting: known things only, each once. Undefined when it is not a list. */
+function parseOrder(def: Extract<Setting, { type: 'order' }>, value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const known = new Set(def.options.map((o) => o.value));
+  return [...new Set(value.filter((v): v is string => typeof v === 'string' && known.has(v)))];
+}
 const CAPABILITIES: Capability[] = ['lyrics', 'albumCover', 'artistPicture', 'artistBackdrop', 'sendMail'];
 const TIMEOUT_MS = 15_000;
 const MAX_BYTES = 30 * 1024 * 1024;
@@ -91,6 +96,7 @@ export class Plugins {
 
   private value(def: Setting, saved: Record<string, unknown>): Value {
     if (def.type === 'secret') return typeof saved[def.key] === 'string' ? (saved[def.key] as string) : '';
+    if (def.type === 'order') return parseOrder(def, saved[def.key]) ?? def.default;
     return (saved[def.key] === undefined ? undefined : parseSetting(def, saved[def.key])) ?? def.default;
   }
 
@@ -166,7 +172,7 @@ export class Plugins {
       settings: (l.plugin.settings ?? []).map((def) =>
         def.type === 'secret'
           ? { key: def.key, label: def.label, ...(def.help && { help: def.help }), type: 'secret' as const, set: this.value(def, saved) !== '' }
-          : ({ ...def, value: this.value(def, saved) } as z.infer<typeof TaskSetting>)),
+          : ({ ...def, value: this.value(def, saved) } as z.infer<typeof PluginSetting>)),
     };
   }
 
@@ -189,7 +195,7 @@ export class Plugins {
         else settings[key] = given;
         continue;
       }
-      const value = parseSetting(def, given);
+      const value = def.type === 'order' ? parseOrder(def, given) : Array.isArray(given) ? undefined : parseSetting(def, given);
       if (value === undefined) throw badRequest(`"${def.label}" is not valid`);
       settings[key] = value;
     }
@@ -210,7 +216,7 @@ export class Plugins {
     if (!this.enabled(l)) throw badRequest('Switch the plugin on first');
     const values: Record<string, Value> = {};
     for (const def of action.input ?? []) {
-      const value = given[def.key] === undefined ? def.default : parseSetting(def, given[def.key]);
+      const value = given[def.key] === undefined || Array.isArray(given[def.key]) ? def.default : parseSetting(def, given[def.key]);
       if (value === undefined) throw badRequest(`"${def.label}" is not valid`);
       values[def.key] = value;
     }

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import type { Plugin } from '../src/plugins/api.ts';
-import open from '../../plugins/open/plugin.ts';
+import lyricsPlugin from '../../plugins/lyrics/plugin.ts';
 import { testServer } from './helpers.ts';
 
 /** What the pretend internet answers, by path. */
@@ -93,21 +93,25 @@ test('plugins are found in a folder: each subfolder with a plugin file; one that
   assert.equal(s.logs.filter((l) => /was not loaded/.test(l)).length, 2);
 });
 
-test('the open-sources plugin: lyrics from LRCLIB, the exact recording first, else the nearest in length', async () => {
+test('the lyrics plugin: its sources are asked in the order the admin ranks them', async () => {
   const calls: { url: string; agent: string | undefined }[] = [];
   let routes: Record<string, { status: number; body?: unknown }> = {};
   const s = await testServer({}, { pluginFetch: (url, init) => internet(routes, calls)(url, init) });
-  await s.services.plugins.add(open, true);
+  await s.services.plugins.add(lyricsPlugin, true);
   const token = await s.login('admin', 'first-password');
+  const set = async (values: Record<string, unknown>) => (await s.call('PUT', '/plugins/lyrics', { token, body: { values } })).body;
   const [listed] = (await s.call('GET', '/plugins', { token })).body;
-  assert.deepEqual([listed.id, listed.builtIn, listed.enabled, listed.provides], ['open', true, true, ['lyrics']]);
+  assert.deepEqual([listed.id, listed.builtIn, listed.enabled, listed.provides], ['lyrics', true, true, ['lyrics']]);
+  assert.deepEqual(listed.settings[0].value, ['mooi', 'lrclib']);
   const ask = () => s.services.plugins.providers('lyrics')[0]!.ask({ title: 'Song', artist: 'Band', album: 'LP', durationMs: 200_400 });
+  const asked = () => calls.splice(0).map((c) => new URL(c.url).host + new URL(c.url).pathname);
 
+  // LRCLIB: the exact recording first, else the nearest in length. (Mooi has no address yet: not asked.)
   routes = { '/api/get': { status: 200, body: { duration: 200, instrumental: false, syncedLyrics: '[00:01.00]hi', plainLyrics: 'hi' } } };
   assert.deepEqual(await ask(), { synced: '[00:01.00]hi', plain: 'hi' });
   assert.equal(calls[0]!.url, 'https://lrclib.net/api/get?track_name=Song&artist_name=Band&album_name=LP&duration=200');
-  assert.match(calls[0]!.agent!, /^Slopify\/\S+ \(open plugin\)$/);
-
+  assert.match(calls[0]!.agent!, /^Slopify\/\S+ \(lyrics plugin\)$/);
+  assert.deepEqual(asked(), ['lrclib.net/api/get']);
   routes = { '/api/search': { status: 200, body: [
     { duration: 240, instrumental: false, syncedLyrics: '[00:01.00]the live version', plainLyrics: null },
     { duration: 202, instrumental: false, syncedLyrics: null, plainLyrics: 'plain but right' },
@@ -119,15 +123,35 @@ test('the open-sources plugin: lyrics from LRCLIB, the exact recording first, el
   routes = {};
   assert.equal(await ask(), null);
   routes = { '/api/get': { status: 503 } };
-  await assert.rejects(ask(), /503/);
+  await assert.rejects(ask(), /LRCLIB answered 503/);
 
-  // Pointed at a mirror; emptied, lyrics are not looked up at all.
-  routes = { '/api/get': { status: 200, body: { duration: 200, instrumental: false, syncedLyrics: null, plainLyrics: 'words' } } };
-  await s.call('PUT', '/plugins/open', { token, body: { values: { lrclib: 'https://lyrics.home.example/' } } });
-  await ask();
-  assert.ok(calls.at(-1)!.url.startsWith('https://lyrics.home.example/api/get?'));
-  const none = (await s.call('PUT', '/plugins/open', { token, body: { values: { lrclib: '' } } })).body;
-  assert.deepEqual(none.provides, []);
+  // With a Mooi server named, it is asked first, as ranked; what it lacks, the next has.
+  await set({ mooi: 'http://mooi.home.example:8080/' });
+  asked();
+  routes = { '/v1/lyrics': { status: 200, body: { synced: '[00:03.00]from mooi', plain: null } }, '/api/get': { status: 200, body: { duration: 200, instrumental: false, syncedLyrics: null, plainLyrics: 'from lrclib' } } };
+  assert.deepEqual(await ask(), { synced: '[00:03.00]from mooi', plain: null });
+  assert.deepEqual(asked(), ['mooi.home.example:8080/v1/lyrics']);
+  delete routes['/v1/lyrics'];
+  assert.deepEqual(await ask(), { synced: null, plain: 'from lrclib' });
+  assert.deepEqual(asked(), ['mooi.home.example:8080/v1/lyrics', 'lrclib.net/api/get']);
+  // Mooi is down: the next source still answers.
+  routes['/v1/lyrics'] = { status: 500 };
+  assert.deepEqual(await ask(), { synced: null, plain: 'from lrclib' });
+  // ... and when nobody has it, the outage is not taken for "no lyrics".
+  routes = { '/v1/lyrics': { status: 500 } };
+  await assert.rejects(ask(), /Mooi answered 500/);
+
+  // Ranked the other way round; then one left out; nonsense in the list is dropped.
+  routes = { '/v1/lyrics': { status: 200, body: { plain: 'from mooi' } }, '/api/get': { status: 200, body: { duration: 200, instrumental: false, syncedLyrics: null, plainLyrics: 'from lrclib' } } };
+  assert.deepEqual((await set({ sources: ['lrclib', 'mooi'] })).settings[0].value, ['lrclib', 'mooi']);
+  assert.deepEqual(await ask(), { synced: null, plain: 'from lrclib' });
+  assert.deepEqual((await set({ sources: ['mooi', 'nonsense', 'mooi'] })).settings[0].value, ['mooi']);
+  asked();
+  assert.deepEqual(await ask(), { synced: null, plain: 'from mooi' });
+  assert.deepEqual(asked(), ['mooi.home.example:8080/v1/lyrics']);
+  assert.equal((await s.call('PUT', '/plugins/lyrics', { token, body: { values: { sources: 'lrclib' } } })).status, 400);
+  // Nothing left to ask: lyrics are not looked up at all.
+  assert.deepEqual((await set({ sources: [] })).provides, []);
 });
 
 test('what a plugin finds for a song becomes its lyrics', async () => {
@@ -137,8 +161,8 @@ test('what a plugin finds for a song becomes its lyrics', async () => {
   const token = await s.login('admin', 'first-password');
   const id = s.services.db.get<{ id: string }>('SELECT id FROM tracks')!.id;
   assert.equal((await s.call('GET', `/tracks/${id}/lyrics`, { token })).status, 404);
-  await s.services.plugins.add(open, true);
+  await s.services.plugins.add(lyricsPlugin, true);
   s.clock.now += 25 * 3_600_000; // a song found to have none is looked up again a day later
   const lyrics = await s.call('GET', `/tracks/${id}/lyrics`, { token });
-  assert.deepEqual([lyrics.status, lyrics.body.kind, lyrics.body.source, lyrics.body.lines.map((l: any) => l.text)], [200, 'synced', 'open', ['hello', 'there']]);
+  assert.deepEqual([lyrics.status, lyrics.body.kind, lyrics.body.source, lyrics.body.lines.map((l: any) => l.text)], [200, 'synced', 'lyrics', ['hello', 'there']]);
 });

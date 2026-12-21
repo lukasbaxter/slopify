@@ -3,9 +3,17 @@ import { route } from './route.ts';
 import { TaskSetting } from './tasks.ts';
 
 /** A knob of a plugin. A secret (a password, an API key) is never shown: only whether one is set. */
-const PluginSetting = z.union([
+export const PluginSetting = z.union([
   TaskSetting,
   z.object({ key: z.string(), label: z.string(), help: z.string().optional(), type: z.literal('secret'), set: z.boolean() }),
+  z
+    .object({
+      key: z.string(), label: z.string(), help: z.string().optional(), type: z.literal('order'),
+      options: z.array(z.object({ value: z.string(), label: z.string(), help: z.string().optional() })),
+      default: z.array(z.string()),
+      value: z.array(z.string()),
+    })
+    .describe('A ranking to drag into order: `value` is the options that are in, first choice first; the rest are left out'),
 ]);
 
 export const Plugin = z
@@ -25,7 +33,7 @@ export const Plugin = z
   })
   .meta({ id: 'Plugin' });
 
-const Values = z.record(z.string(), z.union([z.string().max(2000), z.number(), z.boolean()]));
+const Values = z.record(z.string(), z.union([z.string().max(2000), z.number(), z.boolean(), z.array(z.string().max(100)).max(50)]));
 
 export const pluginRoutes = {
   plugins: route({

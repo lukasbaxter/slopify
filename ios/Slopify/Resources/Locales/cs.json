@@ -294,7 +294,7 @@
  "Downloaded, but not found in your library": "Staženo, ale v knihovně nenalezeno",
  "Downloading": "Stahování",
  "Downloading {have} of {total}": "Stahování {have} z {total}",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "Stahování skladeb: {n}. Nech Slopify otevřené, dokud se to nedokončí.",
+ "Downloading {n} songs": "Stahování skladeb: {n}",
  "Downloading {name}": "Stahování: {name}",
  "Downloading {version}": "Stahování verze {version}",
  "Downloading the rest": "Stahování zbytku",

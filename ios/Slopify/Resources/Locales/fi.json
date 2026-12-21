@@ -294,7 +294,7 @@
  "Downloaded, but not found in your library": "Ladattu, mutta ei löydy kirjastostasi",
  "Downloading": "Ladataan",
  "Downloading {have} of {total}": "Ladataan {have}/{total}",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "Ladataan kappaleita: {n}. Pidä Slopify auki, kunnes lataus on valmis.",
+ "Downloading {n} songs": "Ladataan kappaleita: {n}",
  "Downloading {name}": "Ladataan: {name}",
  "Downloading {version}": "Ladataan versiota {version}",
  "Downloading the rest": "Ladataan loput",

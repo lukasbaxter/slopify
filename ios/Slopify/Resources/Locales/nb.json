@@ -294,7 +294,7 @@
  "Downloaded, but not found in your library": "Lastet ned, men ikke funnet i biblioteket ditt",
  "Downloading": "Laster ned",
  "Downloading {have} of {total}": "Laster ned {have} av {total}",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "Laster ned {n} sanger. Hold Slopify åpen til det er ferdig.",
+ "Downloading {n} songs": "Laster ned {n} sanger",
  "Downloading {name}": "Laster ned {name}",
  "Downloading {version}": "Laster ned {version}",
  "Downloading the rest": "Laster ned resten",

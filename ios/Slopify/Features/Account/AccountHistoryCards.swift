@@ -1,6 +1,6 @@
 import SwiftUI
 
-/// Sticky-less section head (`.sf-section-head`): h2 24/700, description 14 `--fg-sub` one line.
+/// A section head: title 24/700, description 14 `--fg-sub` one line.
 struct AccountHistorySectionHead: View {
     let title: String
     let description: String
@@ -48,13 +48,14 @@ private struct AccountHistoryCardPress: ButtonStyle {
 }
 
 private struct AccountHistorySquare: View {
-    let source: CoverSource?
+    /// The picture's id; nil leaves the `--card` square.
+    let art: String?
     var round = false
     @Environment(\.theme) private var theme
     var body: some View {
         ZStack {
             theme.card
-            if let source { CoverImage(source, size: 160, shape: round ? .circle : .rounded(0), placeholder: .none) }
+            if art != nil { CoverImage(.art(art), size: 160, shape: round ? .circle : .rounded(0), placeholder: .none) }
         }
         .frame(width: 160, height: 160)
         .clipShape(round ? AnyShape(Circle()) : AnyShape(Rectangle()))
@@ -63,42 +64,48 @@ private struct AccountHistorySquare: View {
 
 struct AccountHistoryTrackCard: View {
     let index: Int
-    let track: HistoryStats.TopTrack
+    let top: ListeningStats.TopTrack
     let locale: Locale
     var onOpen: () -> Void
-    var onArtist: () -> Void
+    var onArtist: (String) -> Void
     @Environment(\.theme) private var theme
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             Button(action: onOpen) {
                 VStack(alignment: .leading, spacing: 8) {
-                    AccountHistorySquare(source: (track.albumId ?? track.id).map { .album(id: $0, art: nil) })
-                    Text("\(index + 1). \(track.name)").font(.system(size: 18, weight: .bold)).foregroundStyle(theme.fg)
+                    AccountHistorySquare(art: top.track.art)
+                    Text("\(index + 1). \(top.track.title)").font(.system(size: 18, weight: .bold)).foregroundStyle(theme.fg)
                         .lineLimit(2).multilineTextAlignment(.leading)
                 }
             }
             .buttonStyle(AccountHistoryCardPress())
             Text(meta).font(.system(size: 14, weight: .medium)).foregroundStyle(theme.fgSub).lineLimit(2)
                 .tint(theme.fgSub)
-                .environment(\.openURL, OpenURLAction { _ in onArtist(); return .handled })
+                .environment(\.openURL, OpenURLAction { url in
+                    if let id = AccountHistoryLogic.artistId(url) { onArtist(id) }
+                    return .handled
+                })
                 .padding(.top, 4)
         }
     }
 
-    /// `{n} minutes • {n} streams • artist`, the artist a link when it has an id.
+    /// `{n} minutes • {n} streams • artists`, each artist a link to their page.
     private var meta: AttributedString {
-        var a = AttributedString(AccountHistoryLogic.minutes(seconds: track.seconds, locale: locale) + " • " + AccountHistoryLogic.streams(track.count, locale: locale) + " • ")
-        var artist = AttributedString(track.artist ?? "")
-        if track.artistId != nil { artist.link = URL(string: "slopify-artist:open") }
-        a += artist
+        var a = AttributedString(AccountHistoryLogic.minutes(seconds: Double(top.seconds), locale: locale) + " • " + AccountHistoryLogic.streams(top.count, locale: locale) + " • ")
+        for (i, artist) in top.track.artists.enumerated() {
+            if i > 0 { a += AttributedString(", ") }
+            var name = AttributedString(artist.name)
+            name.link = AccountHistoryLogic.artistLink(artist.id)
+            a += name
+        }
         return a
     }
 }
 
 struct AccountHistoryArtistCard: View {
     let index: Int
-    let artist: HistoryStats.TopArtist
+    let top: ListeningStats.TopArtist
     let locale: Locale
     var onOpen: () -> Void
     @Environment(\.theme) private var theme
@@ -106,15 +113,15 @@ struct AccountHistoryArtistCard: View {
     var body: some View {
         Button(action: onOpen) {
             VStack(spacing: 8) {
-                if let id = artist.artistId {
-                    AccountHistorySquare(source: .artist(id: id, image: nil), round: true)
+                if top.artist.art != nil {
+                    AccountHistorySquare(art: top.artist.art, round: true)
                 } else {
                     Circle().fill(theme.card).frame(width: 160, height: 160)
-                        .overlay { Text(AccountProfileLogic.initial(artist.name)).font(.system(size: 48)).foregroundStyle(theme.fgSub) }
+                        .overlay { Text(AccountProfileLogic.initial(top.artist.name)).font(.system(size: 48)).foregroundStyle(theme.fgSub) }
                 }
-                Text("\(index + 1). \(artist.name)").font(.system(size: 18, weight: .bold)).foregroundStyle(theme.fg)
+                Text("\(index + 1). \(top.artist.name)").font(.system(size: 18, weight: .bold)).foregroundStyle(theme.fg)
                     .lineLimit(2).multilineTextAlignment(.center)
-                Text(AccountHistoryLogic.minutes(seconds: artist.seconds, locale: locale) + " • " + AccountHistoryLogic.streams(artist.count, locale: locale))
+                Text(AccountHistoryLogic.minutes(seconds: Double(top.seconds), locale: locale) + " • " + AccountHistoryLogic.streams(top.count, locale: locale))
                     .font(.system(size: 14, weight: .medium)).foregroundStyle(theme.fgSub).lineLimit(2).multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
@@ -125,7 +132,7 @@ struct AccountHistoryArtistCard: View {
 
 struct AccountHistoryAlbumCard: View {
     let index: Int
-    let album: HistoryStats.TopAlbum
+    let top: ListeningStats.TopAlbum
     let locale: Locale
     var onOpen: () -> Void
     @Environment(\.theme) private var theme
@@ -133,10 +140,10 @@ struct AccountHistoryAlbumCard: View {
     var body: some View {
         Button(action: onOpen) {
             VStack(alignment: .leading, spacing: 8) {
-                AccountHistorySquare(source: album.albumId.map { .album(id: $0, art: nil) })
-                Text("\(index + 1). \(album.name)").font(.system(size: 18, weight: .bold)).foregroundStyle(theme.fg)
+                AccountHistorySquare(art: top.album.art)
+                Text("\(index + 1). \(top.album.title)").font(.system(size: 18, weight: .bold)).foregroundStyle(theme.fg)
                     .lineLimit(2).multilineTextAlignment(.leading)
-                Text(AccountHistoryLogic.minutes(seconds: album.seconds, locale: locale) + " • " + AccountHistoryLogic.streams(album.count, locale: locale))
+                Text(AccountHistoryLogic.minutes(seconds: Double(top.seconds), locale: locale) + " • " + AccountHistoryLogic.streams(top.count, locale: locale))
                     .font(.system(size: 14, weight: .medium)).foregroundStyle(theme.fgSub).lineLimit(1)
             }
         }
@@ -146,7 +153,7 @@ struct AccountHistoryAlbumCard: View {
 
 /// One recent stream: 48 cover, title, `artist • album`, relative time, divider. Tap opens the album.
 struct AccountHistoryRecentRow: View {
-    let entry: HistoryPage.Entry
+    let entry: ListHistoryResponseItem
     var onOpen: () -> Void
     @Environment(\.theme) private var theme
 

@@ -1,19 +1,21 @@
 import SwiftUI
 import PhotosUI
 
-/// Phone Profile (UI.md 7.4; web Library.jsx:1029-1109, App.jsx:938-955): grey hero with the
-/// 128 pt avatar (tap to change it), Edit + ⋯, then top artists, top tracks and playlists.
+/// Profile (UI.md 7.4): grey hero with the 128 pt avatar (tap to change it), Edit + ⋯, then
+/// this month's top artists and top tracks (the server's count of the last four weeks) and
+/// the account's playlists.
 struct ProfileView: View {
     @Environment(AppModel.self) private var app
     @Environment(Account.self) private var account
     @Environment(Navigator.self) private var nav
     @Environment(Player.self) private var player
+    @Environment(Playlists.self) private var playlistStore
     @Environment(\.theme) private var theme
 
     @State private var loading = true
+    @State private var error: String?
     @State private var tracks: [Track] = []
-    @State private var artists: [AccountProfileLogic.TopArtist] = []
-    @State private var playlists: [Playlist] = []
+    @State private var artists: [ArtistSummary] = []
     @State private var showAllTracks = false
     @State private var pickerOpen = false
     @State private var picked: PhotosPickerItem?
@@ -23,11 +25,14 @@ struct ProfileView: View {
 
     private var name: String { account.user?.name.isEmpty == false ? account.user!.name : L("You") }
 
+    private var playlists: [PlaylistSummary] { playlistStore.list }
+
     var body: some View {
         DetailScaffold(title: name, heroColor: Theme.Fixed.profileHero) {
-            AccountProfileHero(name: name, userId: account.user?.id, playlistCount: playlists.count) { pickerOpen = true }
+            AccountProfileHero(name: name, art: account.user?.avatar, playlistCount: playlists.count) { pickerOpen = true }
             actions
             VStack(alignment: .leading, spacing: 0) {
+                if let error { ErrorBanner(message: error).padding(.horizontal, Spacing.gutter).padding(.top, 8) }
                 if !artists.isEmpty { artistsSection(first: true) }
                 if !tracks.isEmpty { tracksSection(first: artists.isEmpty) }
                 if !playlists.isEmpty { playlistsSection(first: artists.isEmpty && tracks.isEmpty) }
@@ -39,11 +44,15 @@ struct ProfileView: View {
         .onChange(of: picked) { _, item in
             guard let item else { return }
             picked = nil
-            Task { await upload(item) }
+            Task { await AccountProfileActions.upload(try? await item.loadTransferable(type: Data.self), account: account) }
         }
         .overlayCover(item: Binding(get: { menuOpen ? AccountProfileMenuToken() : nil }, set: { menuOpen = $0 != nil })) { _, dismiss in
             SheetHost(dismiss: dismiss) {
-                AccountProfileMenu(name: name, onPhoto: { pickerOpen = true }, onSettings: { nav.push(.settings) })
+                AccountProfileMenu(name: name, hasPhoto: account.user?.avatar != nil,
+                                   onPhoto: { pickerOpen = true },
+                                   onRemovePhoto: { Task { await AccountProfileActions.removePhoto(account: account) } },
+                                   onRename: { nameDialog = AccountProfileActions.renameDialog(account: account) },
+                                   onSettings: { nav.push(.settings) })
             }
         }
         .contextMenuSheet($trackMenu)
@@ -55,13 +64,7 @@ struct ProfileView: View {
 
     private var actions: some View {
         HStack(spacing: 8) {
-            Button { pickerOpen = true } label: {
-                Text(L("Edit")).font(.system(size: 13, weight: .bold)).foregroundStyle(theme.fg)
-                    .padding(.horizontal, 16).frame(minHeight: 32)
-                    .overlay(Capsule().strokeBorder(theme.fgFaint, lineWidth: 1))
-                    .contentShape(Capsule())
-            }
-            .buttonStyle(.pressFade)
+            AccountPill(L("Edit")) { pickerOpen = true }
             Button { menuOpen = true } label: {
                 IconView(.dots, size: 24).foregroundStyle(theme.fgDim).frame(width: 32, height: 32)
             }
@@ -92,7 +95,7 @@ struct ProfileView: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 LazyHStack(alignment: .top, spacing: 12) {
                     ForEach(artists) { a in
-                        MediaCard(.artist(id: a.id, image: nil), title: a.name, subtitle: L("Artist"), round: true, artSize: 120) {
+                        MediaCard(.init(a), title: a.name, subtitle: L("Artist"), round: true, artSize: 120) {
                             nav.push(.artist(id: a.id))
                         }
                         .frame(width: 120)
@@ -108,22 +111,15 @@ struct ProfileView: View {
         return VStack(alignment: .leading, spacing: 0) {
             head(L("Top tracks this month"), first: first, sub: true)
             ForEach(Array(shown.enumerated()), id: \.element.id) { i, t in
-                TrackRow(track: t, showArt: true, isCurrent: player.current?.id == t.id,
-                         isPlaying: player.current?.id == t.id && player.isPlaying,
-                         onTap: { player.play(tracks, startAt: i, context: "profile") },
+                TrackRow(track: t, showArt: true, isCurrent: player.isCurrent(t),
+                         isPlaying: player.isCurrent(t) && player.isPlaying,
+                         onTap: { player.play(tracks: tracks, startAt: i, name: L("Top tracks this month")) },
                          onMore: { trackMenu = TrackMenuBuilder(app: app) { nameDialog = $0 }.sheet(t) },
                          onTouchDown: { player.prewarm(t) })
             }
             if tracks.count > 5 {
-                Button { showAllTracks.toggle() } label: {
-                    Text(showAllTracks ? L("See less") : L("See all"))
-                        .font(.system(size: 13, weight: .bold)).foregroundStyle(theme.fg)
-                        .padding(.horizontal, 16).frame(minHeight: 32)
-                        .overlay(Capsule().strokeBorder(theme.fgFaint, lineWidth: 1))
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.pressFade)
-                .padding(.top, 8).padding(.horizontal, Spacing.gutter)
+                AccountPill(showAllTracks ? L("See less") : L("See all")) { showAllTracks.toggle() }
+                    .padding(.top, 8).padding(.horizontal, Spacing.gutter)
             }
         }
     }
@@ -148,29 +144,16 @@ struct ProfileView: View {
     // MARK: data
 
     private func load() async {
-        let api = account.api
-        async let home = try? api.home()
-        async let lists = try? api.playlists()
-        let top = Array(((await home)?.topTracks ?? []).prefix(60))
-        tracks = Array(top.prefix(10))
-        artists = AccountProfileLogic.topArtists(top)
-        playlists = (await lists) ?? []
-        loading = false
-    }
-
-    private func upload(_ item: PhotosPickerItem) async {
-        guard let raw = try? await item.loadTransferable(type: Data.self), let jpeg = AccountProfilePhoto.jpeg(raw) else {
-            ToastCenter.shared.show(L("Could not upload: {error}", ["error": L("not an image")]))
-            return
-        }
+        if !playlistStore.loaded { Task { await playlistStore.refresh() } }
         do {
-            let _: OK = try await account.api.upload("api/users/me/avatar", data: jpeg, contentType: "image/jpeg")
-            if let id = account.user?.id { ImageLoader.shared.evict(account.api.avatarURL(userId: id)) }
-            AccountAvatarVersion.shared.bumped()
-            ToastCenter.shared.show(L("Profile picture updated"))
+            let stats = try await account.api.call(Routes.historyStats, query: .init(range: ._4w, tzOffset: AccountProfileLogic.tzOffset()))
+            tracks = stats.topTracks.prefix(10).map(\.track)
+            artists = stats.topArtists.prefix(16).map(\.artist)
+            error = nil
         } catch {
-            ToastCenter.shared.show(L("Could not upload: {error}", ["error": AccountProfilePhoto.message(error)]))
+            self.error = error.localizedDescription
         }
+        loading = false
     }
 }
 
@@ -179,7 +162,7 @@ private struct AccountProfileMenuToken: Identifiable { var id: Int { 0 } }
 /// The 7.4.1 hero: flat #4a4a4a fading into `--bg-base`, dark tokens on light themes.
 private struct AccountProfileHero: View {
     var name: String
-    var userId: String?
+    var art: String?
     var playlistCount: Int
     var onAvatar: () -> Void
     @Environment(\.theme) private var theme
@@ -188,7 +171,7 @@ private struct AccountProfileHero: View {
     var body: some View {
         VStack(spacing: 12) {
             Button(action: onAvatar) {
-                AccountAvatar(userId: userId, name: name, size: 128, background: theme.sheet,
+                AccountAvatar(art: art, name: name, size: 128, background: theme.sheet,
                               initialSize: 56, initialWeight: .heavy, initialColor: theme.fg)
                     .shadow(color: .black.opacity(0.5), radius: 12, y: 8)
             }
@@ -216,10 +199,14 @@ private struct AccountProfileHero: View {
     }
 }
 
-/// The ⋯ sheet: initial disc header, Change photo, Settings.
+/// The ⋯ sheet: initial disc header, Change photo, Remove photo (when there is one), Change
+/// name, Settings.
 private struct AccountProfileMenu: View {
     var name: String
+    var hasPhoto: Bool
     var onPhoto: () -> Void
+    var onRemovePhoto: () -> Void
+    var onRename: () -> Void
     var onSettings: () -> Void
     @Environment(\.theme) private var theme
     @Environment(\.closeSheet) private var closeSheet
@@ -245,24 +232,11 @@ private struct AccountProfileMenu: View {
                 .accessibilityElement(children: .combine)
                 MenuList(header: nil, items: [
                     MenuItem(L("Change photo"), icon: .photo, action: onPhoto),
+                    hasPhoto ? MenuItem(L("Remove photo"), icon: .trash, action: onRemovePhoto) : nil,
+                    MenuItem(L("Change name"), icon: .edit, action: onRename),
                     MenuItem(L("Settings"), icon: .gear, action: onSettings),
-                ]) { item in closeSheet { item.action?() } }
+                ].compactMap { $0 }) { item in closeSheet { item.action?() } }
             }
         }
     }
-}
-
-/// Photo bytes for the avatar upload: any picked image re-encoded as JPEG, at most 1024 px
-/// (the server keeps one 512 px rendition, API.md §3.3; HEIC is not among its types).
-enum AccountProfilePhoto {
-    static func jpeg(_ data: Data, maxSide: CGFloat = 1024) -> Data? {
-        guard let img = UIImage(data: data), img.size.width > 0, img.size.height > 0 else { return nil }
-        let scale = min(1, maxSide / max(img.size.width * img.scale, img.size.height * img.scale))
-        let target = CGSize(width: (img.size.width * img.scale * scale).rounded(), height: (img.size.height * img.scale * scale).rounded())
-        let fmt = UIGraphicsImageRendererFormat.default(); fmt.scale = 1
-        let out = UIGraphicsImageRenderer(size: target, format: fmt).image { _ in img.draw(in: CGRect(origin: .zero, size: target)) }
-        return out.jpegData(compressionQuality: 0.9)
-    }
-
-    static func message(_ e: Error) -> String { e.localizedDescription }
 }

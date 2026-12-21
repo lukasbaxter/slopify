@@ -294,7 +294,7 @@
  "Downloaded, but not found in your library": "Diunduh, tetapi tidak ditemukan di koleksimu",
  "Downloading": "Mengunduh",
  "Downloading {have} of {total}": "Mengunduh {have} dari {total}",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "Mengunduh {n} lagu. Biarkan Slopify tetap terbuka sampai selesai.",
+ "Downloading {n} songs": "Mengunduh {n} lagu",
  "Downloading {name}": "Mengunduh {name}",
  "Downloading {version}": "Mengunduh {version}",
  "Downloading the rest": "Mengunduh sisanya",

@@ -294,7 +294,7 @@
  "Downloaded, but not found in your library": "İndirildi ama kitaplığında bulunamadı",
  "Downloading": "İndiriliyor",
  "Downloading {have} of {total}": "{have}/{total} indiriliyor",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "{n} şarkı indiriliyor. Bitene kadar Slopify'ı açık tut.",
+ "Downloading {n} songs": "{n} şarkı indiriliyor",
  "Downloading {name}": "İndiriliyor: {name}",
  "Downloading {version}": "İndiriliyor: {version}",
  "Downloading the rest": "Kalanlar indiriliyor",

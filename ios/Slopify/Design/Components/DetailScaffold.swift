@@ -140,7 +140,8 @@ private struct BarIsland: ViewModifier {
 
 private struct ScrollTopKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
-    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+    // A page with a sideways scroller in it also reports the default: that must not win.
+    static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = max(value, nextValue()) }
 }
 
 struct HeroHeightKey: PreferenceKey {

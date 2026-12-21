@@ -294,7 +294,7 @@
  "Downloaded, but not found in your library": "已下載，但在你的音樂庫中找不到",
  "Downloading": "下載中",
  "Downloading {have} of {total}": "正在下載 {have}/{total}",
- "Downloading {n} songs. Keep Slopify open until it finishes.": "正在下載 {n} 首歌曲。完成前請保持 Slopify 開啟。",
+ "Downloading {n} songs": "正在下載 {n} 首歌曲",
  "Downloading {name}": "正在下載 {name}",
  "Downloading {version}": "正在下載 {version}",
  "Downloading the rest": "正在下載其餘項目",

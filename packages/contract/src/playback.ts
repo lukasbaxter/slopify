@@ -7,6 +7,13 @@ const Audio = { ticket: true, produces: 'audio/*', response: z.unknown() } as co
 const Playlist = { ticket: true, produces: 'application/vnd.apple.mpegurl', response: z.unknown() } as const;
 
 /** A stream quality: "aac-96", "aac-160", "aac-320", or "alac" (lossless). */
+/**
+ * Volume normalisation applied by the server, for players that cannot scale
+ * audio themselves: "track" levels each song, "album" keeps an album's own
+ * balance. Lossless streams are never changed.
+ */
+export const Normalize = z.enum(['track', 'album']).meta({ id: 'Normalize' });
+
 export const StreamProfile = z.enum(['aac-96', 'aac-160', 'aac-320', 'alac']).meta({ id: 'StreamProfile' });
 
 export const playbackRoutes = {
@@ -85,7 +92,7 @@ export const playbackRoutes = {
     access: 'user',
     summary: 'Adaptive stream: starts at the lowest quality and climbs to `max` as the connection allows',
     params: TrackParams,
-    query: z.object({ max: StreamProfile.default('aac-320') }),
+    query: z.object({ max: StreamProfile.default('aac-320'), norm: Normalize.optional() }),
     ...Playlist,
   }),
   hlsPlaylist: route({
@@ -117,6 +124,7 @@ export const playbackRoutes = {
     access: 'user',
     summary: 'One quality as a single .m4a file, for keeping offline. Not for lossless.',
     params: z.object({ id: z.string(), variant: z.string().max(24) }),
+    query: z.object({ norm: Normalize.optional() }),
     ...Audio,
   }),
   warm: route({
@@ -128,6 +136,7 @@ export const playbackRoutes = {
     body: z.object({
       ids: z.array(z.string()).max(10),
       profile: StreamProfile.optional().describe('Default: what this account last streamed at'),
+      norm: Normalize.nullable().optional().describe('Default: as this account last streamed'),
     }),
     response: z.object({ queued: z.number().int(), active: z.number().int() }),
   }),

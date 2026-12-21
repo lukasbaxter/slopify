@@ -22,6 +22,7 @@ import { registerAuthRoutes } from './routes/auth.ts';
 import type { Audit } from '../auth/audit.ts';
 import type { Events } from '../core/events.ts';
 import type { FfmpegPool } from '../playback/ffmpeg.ts';
+import type { Loudness } from '../playback/loudness.ts';
 import type { Sources } from '../playback/sources.ts';
 import type { Tickets } from '../playback/tickets.ts';
 import type { Transcoder } from '../playback/transcoder.ts';
@@ -53,6 +54,7 @@ export interface Services {
   transcoder: Transcoder;
   tickets: Tickets;
   pool: FfmpegPool;
+  loudness: Loudness;
   likes: Likes;
   playlists: Playlists;
   plays: Plays;

@@ -21,6 +21,9 @@ version is on `main`.
 - Streaming: the original file with byte ranges, adaptive HLS (AAC 96/160/320
   and lossless ALAC), a live MP3 encode for speakers, one-file AAC for
   offline, and downloads. Transcodes are kept in a cache with one size limit.
+- Volume normalisation: every song is measured once (EBU R128); tracks
+  carry their gain, and streams can be encoded with it for players that
+  cannot scale audio themselves.
 - Per account: liked songs, saved albums, followed artists, playlists, the
   play log with Home, top songs of each year and listening statistics, and
   settings shared between devices, and Your Library in the person's own

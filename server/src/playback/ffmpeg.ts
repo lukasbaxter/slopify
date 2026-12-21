@@ -90,7 +90,8 @@ export class FfmpegPool {
  * slow down a song someone is waiting for.
  */
 export function ffmpeg(args: string[], options: { nice?: boolean; output?: 'pipe' | 'ignore'; cwd?: string } = {}): ChildProcess {
-  const all = ['-v', 'error', '-nostdin', ...args];
+  // Quiet unless the caller chose a log level itself.
+  const all = [...(args[0] === '-v' ? [] : ['-v', 'error']), '-nostdin', ...args];
   const stdio: ['ignore', 'pipe' | 'ignore', 'pipe'] = ['ignore', options.output ?? 'ignore', 'pipe'];
   return options.nice
     ? spawn('nice', ['-n', '10', 'ffmpeg', ...all], { stdio, cwd: options.cwd })

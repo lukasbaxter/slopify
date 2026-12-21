@@ -34,6 +34,12 @@ export const Track = z
     art: ArtId,
     format: AudioFormat,
     addedAt: Timestamp,
+    gain: z
+      .object({
+        track: z.number().nullable().describe('Levels this song against every other song'),
+        album: z.number().nullable().describe('Levels its album as a whole, keeping the balance between its songs'),
+      })
+      .describe('Volume normalisation in dB, for players that scale the audio themselves. Null: not measured yet.'),
   })
   .meta({ id: 'Track' });
 export type Track = z.infer<typeof Track>;

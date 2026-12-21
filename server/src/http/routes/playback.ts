@@ -5,9 +5,10 @@ import { HttpError, notFound } from '../../core/errors.ts';
 import { Busy, ffmpeg } from '../../playback/ffmpeg.ts';
 import { AUDIO_MIME, chunkSize, sendRanged } from '../../playback/files.ts';
 import {
-  isLossless, knownProfile, masterPlaylist, parseVariant, START_PROFILE,
-  syntheticPlaylist, withQuery,
+  isLossless, knownProfile, LADDER, masterPlaylist, parseVariant, START_PROFILE,
+  syntheticPlaylist, variantName, withQuery,
 } from '../../playback/profiles.ts';
+import type { GainMode } from '../../playback/loudness.ts';
 import type { Source } from '../../playback/sources.ts';
 import type { Implement, Services } from '../app.ts';
 
@@ -30,7 +31,7 @@ const DOWNLOAD_FORMATS = {
 };
 
 export function registerPlaybackRoutes(implement: Implement, services: Services) {
-  const { sources, transcoder, tickets, pool, log } = services;
+  const { sources, transcoder, tickets, pool, loudness, log } = services;
 
   const sourceOf = async (id: string): Promise<Source> => {
     const source = await sources.find(id);
@@ -42,8 +43,30 @@ export function registerPlaybackRoutes(implement: Implement, services: Services)
   // An encode may run three times the song's length (a minute at least)
   // before it is taken for stuck.
   const deadline = (source: Source) => Math.max(60_000, 3 * source.durationMs);
-  /** What each account last streamed at: what its upcoming songs are prepared in. */
-  const lastProfile = new Map<string, string>();
+  /** What each account last streamed at, and how levelled: what its upcoming songs are prepared in. */
+  const last = new Map<string, { profile: string; norm: GainMode | null }>();
+
+  /**
+   * Variants with a gain are made only at gains the server itself chose,
+   * so nobody can fill the cache with arbitrary ones. Chosen means: the
+   * song's track or album gain now, or one handed out in a master playlist
+   * a little earlier (a song measured again meanwhile must not turn the
+   * stream someone is listening to into a 404).
+   */
+  const handedOut = new Map<string, number>();
+  const handOut = (id: string, variant: string) => {
+    if (handedOut.size > 5000) handedOut.clear();
+    handedOut.set(`${id}/${variant}`, Date.now());
+  };
+  const gainAllowed = (id: string, variant: string, gain: number) => {
+    if (!gain) return true;
+    const g = loudness.gains(id);
+    if (g && (gain === g.track || gain === g.album)) return true;
+    return Date.now() - (handedOut.get(`${id}/${variant}`) ?? 0) < 6 * 3_600_000;
+  };
+  /** The variant to encode for a song at a quality: with its gain when levelling is on and the song is measured. */
+  const variantFor = (id: string, profile: string, norm: GainMode | null) =>
+    norm && !isLossless(profile) ? variantName(profile, loudness.gainFor(id, norm)) : profile;
 
   implement(routes.streamTicket, ({ tokenId }) => tickets.issue(tokenId));
 
@@ -125,18 +148,22 @@ export function registerPlaybackRoutes(implement: Implement, services: Services)
 
   implement(routes.hlsMaster, async ({ params, query, user, req, reply }) => {
     await sourceOf(params.id);
-    lastProfile.set(user.id, query.max);
+    const norm = isLossless(query.max) ? null : (query.norm ?? null);
+    last.set(user.id, { profile: query.max, norm });
+    const gain = norm ? loudness.gainFor(params.id, norm) : 0;
+    // Not measured yet: it plays as it is now, and is measured for next time.
+    if (norm && gain === null) loudness.measureSoon(params.id);
+    if (gain) for (const [profile] of LADDER) handOut(params.id, variantName(profile, gain));
     reply.header('cache-control', 'no-store').type('application/vnd.apple.mpegurl');
-    return reply.send(masterPlaylist(query.max, null, ticketQuery(req)));
+    return reply.send(masterPlaylist(query.max, gain, ticketQuery(req)));
   });
 
   implement(routes.hlsPlaylist, async ({ params, query, user, req, reply }) => {
     const variant = parseVariant(params.variant);
-    // Gain variants are handed out by the server only (loudness, not built yet).
-    if (!variant || variant.gain) throw notFound('quality');
+    if (!variant || !gainAllowed(params.id, params.variant, variant.gain)) throw notFound('quality');
     const source = await sourceOf(params.id);
     // A step down inside an adaptive stream is not the quality they chose.
-    if (!query.abr && knownProfile(params.variant)) lastProfile.set(user.id, params.variant);
+    if (!query.abr && !query.pre && knownProfile(params.variant)) last.set(user.id, { profile: params.variant, norm: null });
     // A song being waited for is one asked for by a player at the quality
     // every start lands on (or lossless, its only quality). A client
     // preparing ahead (?pre) and the climb to a higher quality run at low
@@ -184,12 +211,14 @@ export function registerPlaybackRoutes(implement: Implement, services: Services)
     return reply.send((await fsp.open(file)).createReadStream());
   });
 
-  implement(routes.streamWhole, async ({ params, req, reply }) => {
-    const variant = parseVariant(params.variant);
-    if (!variant || variant.gain) throw notFound('quality');
+  implement(routes.streamWhole, async ({ params, query, req, reply }) => {
+    const asked = parseVariant(params.variant);
+    if (!asked || !gainAllowed(params.id, params.variant, asked.gain)) throw notFound('quality');
     // Lossless is fragmented MP4 segments; the one-file join is for AAC.
-    if (isLossless(variant.profile)) throw notFound('single file for lossless');
+    if (isLossless(asked.profile)) throw notFound('single file for lossless');
     const source = await sourceOf(params.id);
+    // "?norm=" on a plain quality: the server picks the gain.
+    if (query.norm && !asked.gain) params = { ...params, variant: variantFor(params.id, asked.profile, query.norm) };
     let file: string;
     try {
       // Asked for ahead of time (the next song): never a foreground place.
@@ -208,12 +237,20 @@ export function registerPlaybackRoutes(implement: Implement, services: Services)
   });
 
   implement(routes.warm, ({ body, user }) => {
-    const profile = body.profile ?? lastProfile.get(user.id) ?? 'aac-320';
+    const before = last.get(user.id);
+    const profile = body.profile ?? before?.profile ?? 'aac-320';
+    const norm = isLossless(profile) ? null : body.norm !== undefined ? body.norm : (before?.norm ?? null);
     // The starting quality of every song first (that is what a skip lands
     // on), then the quality each one climbs to.
     const steps = profile === START_PROFILE || isLossless(profile) ? [profile] : [START_PROFILE, profile];
     const ids = body.ids.filter((id) => /^[\w-]{16}$/.test(id));
-    transcoder.warm(steps.flatMap((variant) => ids.map((id) => ({ id, variant }))));
+    const prepare = (list: string[]) =>
+      transcoder.warm(steps.flatMap((step) => list.map((id) => ({ id, variant: variantFor(id, step, norm) }))));
+    // A song not measured yet is measured first, then prepared at its gain:
+    // prepared without, it would be made twice.
+    const ready = norm ? ids.filter((id) => loudness.isMeasured(id)) : ids;
+    for (const id of ids) if (!ready.includes(id)) loudness.measureSoon(id, () => prepare([id]));
+    prepare(ready);
     return transcoder.warmLoad;
   });
 }

@@ -12,6 +12,7 @@ import { Library } from './library/library.ts';
 import { Scanner } from './library/scanner.ts';
 import { readTags, type TagReader } from './library/tags.ts';
 import { FfmpegPool } from './playback/ffmpeg.ts';
+import { Loudness } from './playback/loudness.ts';
 import { Sources } from './playback/sources.ts';
 import { Tickets } from './playback/tickets.ts';
 import { Transcoder } from './playback/transcoder.ts';
@@ -63,9 +64,11 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const library = new Library(db);
   const playlists = new Playlists(db, library, artwork, now);
   const likes = new Likes(db, library, now);
+  const loudness = new Loudness({ db, sources, pool, now, log });
   const scheduler = new Scheduler(db, now, log);
-  addBuiltinTasks(scheduler, { config, scanner, transcoder });
+  addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness });
   return {
+    loudness,
     scheduler,
     config,
     db,

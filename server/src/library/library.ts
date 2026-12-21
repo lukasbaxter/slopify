@@ -1,5 +1,6 @@
 // Reading the library. Every query here returns rows already shaped like
 // the contract, so the routes have nothing to do but pass them on.
+import { gainSql } from '../playback/loudness.ts';
 import type { AlbumSummary, ArtistSummary, Track } from '@slopify/contract';
 import type { Db } from '../core/db.ts';
 import { notFound } from '../core/errors.ts';
@@ -28,7 +29,10 @@ const TRACK = `
     'art', COALESCE(t.art, al.art),
     'format', json_object('codec', t.codec, 'bitrate', t.bitrate, 'sampleRate', t.sample_rate,
                           'bitDepth', t.bit_depth, 'channels', t.channels),
-    'addedAt', t.added_at
+    'addedAt', t.added_at,
+    'gain', json_object(
+      'track', ${gainSql('t.loudness', 't.true_peak')},
+      'album', COALESCE(${gainSql('al.loudness', 'al.true_peak')}, ${gainSql('t.loudness', 't.true_peak')}))
   )`;
 const TRACKS_FROM = `FROM tracks t JOIN albums al ON al.id = t.album_id`;
 const PRESENT = `t.missing_since IS NULL`;

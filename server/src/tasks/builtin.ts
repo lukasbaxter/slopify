@@ -1,12 +1,13 @@
 // The tasks the server ships with. Each feature adds its own here.
 import type { Config } from '../core/config.ts';
 import type { Scanner } from '../library/scanner.ts';
+import type { Loudness } from '../playback/loudness.ts';
 import type { Transcoder } from '../playback/transcoder.ts';
 import type { Scheduler } from './scheduler.ts';
 
 const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
-export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder }) {
+export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder; loudness: Loudness }) {
   scheduler.add({
     id: 'scan',
     name: 'Scan library',
@@ -36,6 +37,37 @@ export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scann
       await o.transcoder.load();
       const { bytes, variants } = o.transcoder.usage;
       return `${variants} prepared streams, ${gb(bytes)} of ${gb(o.config.cacheMaxBytes)}`;
+    },
+  });
+
+  scheduler.add({
+    id: 'loudness',
+    name: 'Measure loudness',
+    description:
+      'Measures every song once, so playback can even out the volume between songs. ' +
+      'Songs about to play are measured on the spot; this goes through the rest. About a second per song.',
+    schedule: { mode: 'interval', hours: 1 },
+    alongside: true,
+    settings: [{ key: 'workers', label: 'Songs at once', type: 'number', min: 1, max: 4, default: 2 }],
+    info: () => {
+      const left = o.loudness.pending().length;
+      return left ? `${left.toLocaleString('en')} songs to measure` : 'Every song is measured';
+    },
+    async run(ctx) {
+      const ids = o.loudness.pending();
+      if (!ids.length) return 'Every song is measured';
+      let done = 0;
+      let failed = 0;
+      let next = 0;
+      const worker = async () => {
+        while (next < ids.length) {
+          if (await o.loudness.measure(ids[next++]!)) done++;
+          else failed++;
+          if ((done + failed) % 25 === 0) ctx.step(`${done + failed} of ${ids.length}`, (done + failed) / ids.length);
+        }
+      };
+      await Promise.all(Array.from({ length: ctx.setting<number>('workers') }, worker));
+      return `${done} measured${failed ? `, ${failed} could not be measured` : ''}`;
     },
   });
 }

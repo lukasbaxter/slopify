@@ -2,10 +2,12 @@
 // Commands run beside the server, e.g. inside its container:
 //   slopify reset-password [name]   new temporary password for an account
 //   slopify users                   list the accounts
+//   slopify import-old <file>       bring accounts, likes, playlists and plays over from an old Slopify database
 //   slopify openapi                 print the API contract
 import { loadConfig } from './core/config.ts';
 import { HttpError } from './core/errors.ts';
 import { buildApp } from './http/app.ts';
+import { importOld } from './importold.ts';
 import { createServices } from './services.ts';
 
 const [command, ...args] = process.argv.slice(2);
@@ -29,6 +31,33 @@ async function main(): Promise<number> {
       services.db.close();
       return 0;
     }
+    case 'import-old': {
+      if (!args[0]) {
+        console.error('Usage: slopify import-old <path to the old slopify.db>');
+        return 2;
+      }
+      const services = createServices(config);
+      try {
+        const r = importOld(services.db, config, args[0], Date.now());
+        services.genres.ensure();
+        console.log(`Songs:            ${r.songs.matched} of ${r.songs.old} found in this library`);
+        console.log(`Accounts:         ${r.accounts.added} added, ${r.accounts.existing} already here (same name)`);
+        console.log(`Liked songs:      ${r.likes}`);
+        console.log(`Saved albums:     ${r.savedAlbums}`);
+        console.log(`Followed artists: ${r.followedArtists}`);
+        console.log(`Hidden songs:     ${r.hidden}`);
+        console.log(`Playlists:        ${r.playlists.added} with ${r.playlists.songs} songs (${r.playlists.songsNotFound} songs not found)`);
+        console.log(`Plays:            ${r.plays.added}, and ${r.plays.keptAside} kept aside for songs not here`);
+        console.log(`Library folders:  ${r.folders}`);
+        console.log(`Share links:      ${r.shares}`);
+        console.log(`Last.fm links:    ${r.lastfm}`);
+        for (const note of r.notes) console.log(`Note: ${note}`);
+        console.log('People sign in with the passwords they had.');
+      } finally {
+        services.db.close();
+      }
+      return 0;
+    }
     case 'openapi': {
       const services = createServices(config, { dbFile: ':memory:' });
       const app = await buildApp(services);
@@ -38,7 +67,7 @@ async function main(): Promise<number> {
       return 0;
     }
     default:
-      console.error('Usage: slopify <reset-password [name] | users | openapi>');
+      console.error('Usage: slopify <reset-password [name] | users | import-old <file> | openapi>');
       return command ? 2 : 0;
   }
 }

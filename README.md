@@ -52,6 +52,10 @@ version is on `main`.
 - Keeping music on a device: per-song versions so an app knows what to
   download again, plays made offline handed in later (and still scrobbled),
   an album or playlist as one zip with a playlist file.
+- Moving from the old Slopify: `slopify import-old <old slopify.db>` brings
+  accounts (with their passwords), likes, playlists, listening history,
+  hidden songs, share links and Your Library's order. Run it after the
+  first scan; running it again adds nothing twice.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.

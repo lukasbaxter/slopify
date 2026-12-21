@@ -1,5 +1,5 @@
 import { routes } from '@slopify/contract';
-import { HttpError, badRequest, tooMany } from '../../core/errors.ts';
+import { HttpError, badRequest, notFound, tooMany } from '../../core/errors.ts';
 import { RateLimit } from '../../core/limits.ts';
 import type { Implement, Services } from '../app.ts';
 
@@ -64,6 +64,19 @@ export function registerAuthRoutes(implement: Implement, { accounts, audit, artw
 
   implement(routes.signInMethods, () => ({ password: true, passkeys: passkeys.enabled, mail: mail.enabled }));
 
+  implement(routes.quickConnect, ({ body, req }) => pairing.quickStart(body?.device ?? '', body?.kind ?? 'tv', req.from));
+  implement(routes.finishQuickConnect, ({ body, req }) => {
+    const result = pairing.quickFinish(body.secret);
+    if (!result) throw notFound('device waiting');
+    if (result.approved) audit.record({ event: 'login.quick-connect', actor: result.user, target: result.user.name, address: req.from });
+    return result;
+  });
+  implement(routes.lookQuickConnect, ({ user, params }) => pairing.quickLook(user.id, params.code));
+  implement(routes.approveQuickConnect, ({ user, params, req }) => {
+    const approved = pairing.quickApprove(user.id, params.code);
+    audit.record({ event: 'quick-connect.approved', actor: user, target: user.name, address: req.from, details: approved });
+    return approved;
+  });
   implement(routes.startPairing, ({ user }) => pairing.start(user.id));
   implement(routes.finishPairing, ({ body, req }) => {
     try {

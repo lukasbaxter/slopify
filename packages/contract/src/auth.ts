@@ -71,6 +71,7 @@ const MailSettings = z
     username: z.string(), passwordSet: z.boolean(), from: z.string(),
   })
   .meta({ id: 'MailSettings' });
+const QuickDevice = z.object({ device: z.string(), kind: DeviceKind, address: z.string() }).meta({ id: 'QuickConnectDevice' });
 const Code = z.string().trim().min(6).max(24);
 const RecoveryCodes = z
   .object({ recoveryCodes: z.array(z.string()).describe('Each works once in place of a code. Shown only now.') })
@@ -175,6 +176,32 @@ export const authRoutes = {
       passkeys: z.boolean(),
       mail: z.boolean().describe('The server sends mail: a forgotten password can be replaced by a mailed code, and a mailed code signs in'),
     }),
+  }),
+  quickConnect: route({
+    id: 'startQuickConnect', method: 'POST', path: '/auth/quick-connect', access: 'public',
+    summary:
+      'A new device asks to be let in without a password: it shows the six digits and keeps asking `/auth/quick-connect/finish` ' +
+      'with the secret (every few seconds, for up to ten minutes) until someone signed in elsewhere approves the digits.',
+    body: z.object({ device: z.string().max(80).default(''), kind: SignInKind.default('tv') }).nullish(),
+    response: z.object({ code: z.string(), secret: z.string(), expiresAt: Timestamp }),
+  }),
+  finishQuickConnect: route({
+    id: 'finishQuickConnect', method: 'POST', path: '/auth/quick-connect/finish', access: 'public',
+    summary: 'The waiting device asks whether it was approved. `approved: false`: ask again. 404: it took too long, start again.',
+    body: z.object({ secret: z.string().min(20).max(100) }),
+    response: z.object({ approved: z.boolean(), token: z.string().optional(), user: User.optional() }),
+  }),
+  lookQuickConnect: route({
+    id: 'lookQuickConnect', method: 'GET', path: '/auth/quick-connect/:code', access: 'user',
+    summary: 'Which device is showing these digits, and where it is calling from: to show before asking "let it in?"',
+    params: z.object({ code: z.string().max(12) }),
+    response: QuickDevice,
+  }),
+  approveQuickConnect: route({
+    id: 'approveQuickConnect', method: 'POST', path: '/auth/quick-connect/:code/approve', access: 'user',
+    summary: 'Let the device showing these digits sign in to this account',
+    params: z.object({ code: z.string().max(12) }),
+    response: QuickDevice,
   }),
   startPairing: route({
     id: 'startPairing', method: 'POST', path: '/auth/pair', access: 'user',

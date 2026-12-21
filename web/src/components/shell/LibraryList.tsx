@@ -67,17 +67,13 @@ export function LibraryList({ view, naming, onNaming, onCreate }: Props) {
           items={libraryMenu(menu.target, { pinned, togglePin, renameFolder: (f) => onNaming({ kind: 'rename', id: f.id, name: f.name }) })} />
       )}
 
-      {none && count != null && !q && (!filter || filter === 'playlist') && (mobile ? (
+      {none && count != null && !q && (!filter || filter === 'playlist') && mobile && (
         <div className="libempty">
           <b>{t('Create your first playlist')}</b>
           <p>{t("It's easy, we'll help you.")}</p>
           <button onClick={onCreate}>{t('Create playlist')}</button>
         </div>
-      ) : (
-        <p className="devicemenu-empty">
-          {t('Create your first playlist with the + button.')}
-        </p>
-      ))}
+      )}
       {q && !showLiked && !rows.length && (
         <div className="libempty">
           <b>{t('Couldn’t find “{query}”', { query: view.query.trim() })}</b>

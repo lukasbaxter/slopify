@@ -2,12 +2,12 @@
 // lost their phone, and invites for new ones.
 import type { Role } from '@slopify/contract';
 import { type FormEvent, useRef, useState } from 'react';
-import { type Answer, call, routes } from '../../../api/client.ts';
-import { ContextMenu } from '../../../components/ui/ContextMenu.tsx';
-import { t } from '../../../lib/i18n.ts';
-import { me } from '../../../state/auth.ts';
-import { notify } from '../../../state/ui.ts';
-import { Section, ago, copyText, useLoad, useRun } from '../parts.tsx';
+import { type Answer, call, routes } from '../../api/client.ts';
+import { ContextMenu } from '../../components/ui/ContextMenu.tsx';
+import { t } from '../../lib/i18n.ts';
+import { me } from '../../state/auth.ts';
+import { notify } from '../../state/ui.ts';
+import { Section, ago, copyText, useLoad, useRun } from '../settings/parts.tsx';
 
 type AdminUser = Answer<typeof routes.listUsers>[number];
 

@@ -2,10 +2,10 @@
 // settings, and a button to start it now. Above them, the library scan.
 import type { Schedule } from '@slopify/contract';
 import { type CSSProperties, type ReactElement, useEffect, useRef, useState } from 'react';
-import { type Answer, call, routes } from '../../../api/client.ts';
-import { N_, t } from '../../../lib/i18n.ts';
-import { notify } from '../../../state/ui.ts';
-import { Section, SettingField, type SettingValue, ago, fmtN, useLoad, useRun } from '../parts.tsx';
+import { type Answer, call, routes } from '../../api/client.ts';
+import { N_, t } from '../../lib/i18n.ts';
+import { notify } from '../../state/ui.ts';
+import { Section, SettingField, type SettingValue, ago, fmtN, useLoad, useRun } from '../settings/parts.tsx';
 
 type Task = Answer<typeof routes.tasks>[number];
 
@@ -100,7 +100,7 @@ const meta = (task: Task) => {
   return last ? `${last.ok ? '' : `${t('failed')} · `}${ago(last.startedAt)}${last.summary ? ` · ${last.summary}` : ''}` : t('never run');
 };
 
-export function Library() {
+function Library() {
   const { value: scan, setValue, error } = useLoad(() => call(routes.scanStatus), 5000);
   const { busy, run } = useRun();
   const last = scan?.last;
@@ -126,7 +126,7 @@ export function Library() {
   );
 }
 
-export function Tasks() {
+function Tasks() {
   const { busy, run } = useRun();
   const [tasks, setTasks] = useState<Task[] | null>(null);
   // Every accepted change bumps the seq; a poll that left before the change
@@ -170,5 +170,15 @@ export function Tasks() {
         ))}
       </ul>
     </Section>
+  );
+}
+
+/** The Library tab: the scan, then the chores. */
+export function LibraryTab() {
+  return (
+    <>
+      <Library />
+      <Tasks />
+    </>
   );
 }

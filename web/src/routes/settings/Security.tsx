@@ -1,4 +1,4 @@
-import { Devices, QuickConnect } from './Devices.tsx';
+import { Devices } from './Devices.tsx';
 import { Passkeys } from './Passkeys.tsx';
 import { TwoStep } from './TwoStep.tsx';
 
@@ -9,7 +9,6 @@ export function Security() {
       <TwoStep />
       <Passkeys />
       <Devices />
-      <QuickConnect />
     </>
   );
 }

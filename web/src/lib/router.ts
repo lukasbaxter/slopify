@@ -67,4 +67,6 @@ export const to = {
   history: () => '/history',
   downloads: () => '/downloads',
   settings: () => '/settings',
+  dashboard: (tab?: string) => (tab ? `/dashboard/${tab}` : '/dashboard'),
+  quickConnect: () => '/quick-connect',
 };

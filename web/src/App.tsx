@@ -113,6 +113,8 @@ function Shell() {
               <button onClick={() => go(to.profile())}>{t('Profile')}</button>
               <button onClick={() => go(to.history())}>{t('History')}</button>
               <button onClick={() => go(to.settings())}>{t('Settings')}</button>
+              {user.role === 'admin' && <button onClick={() => go(to.dashboard())}>{t('Dashboard')}</button>}
+              <button onClick={() => go(to.quickConnect())}>{t('Quick Connect')}</button>
               <div className="ctxmenu-sep" />
               <button onClick={() => window.location.reload()}>{t('Reload')}</button>
               <button onClick={() => void signOut()}>{t('Log out')}</button>
@@ -145,6 +147,8 @@ function Shell() {
                 <button onClick={() => go(to.history())}><MenuIco d="M12 8v4l3 2M21 12a9 9 0 1 1-3-6.7M21 3v5h-5" /><span className="phone-only">{t('Listening history')}</span><span className="desktop-only">{t('History')}</span></button>
                 <button onClick={() => go(to.downloads())}><MenuIco d="M12 3v12m0 0-4.5-4.5M12 15l4.5-4.5M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2" />{t('Downloads')}</button>
                 <button onClick={() => go(to.settings())}><MenuIco d={GEAR} />{t('Settings')}</button>
+                {user.role === 'admin' && <button onClick={() => go(to.dashboard())}><MenuIco d="M4 4h6v8H4zM14 4h6v4h-6zM14 12h6v8h-6zM4 16h6v4H4z" />{t('Dashboard')}</button>}
+                <button onClick={() => go(to.quickConnect())}><MenuIco d="M13 2 3 14h7l-1 8 10-12h-7l1-8z" />{t('Quick Connect')}</button>
                 <button onClick={() => void signOut()}><MenuIco d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4M16 17l5-5-5-5M21 12H9" />{t('Log out')}</button>
               </div>
             )}

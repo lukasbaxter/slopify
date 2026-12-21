@@ -75,6 +75,14 @@ const TemporaryPassword = z
 
 const SignedIn = z.object({ token: z.string(), user: User }).meta({ id: 'SignedIn' });
 
+const BlockingSettings = z
+  .object({
+    auto: z.boolean().describe('Off: no address is blocked by itself; blocks made by hand still hold'),
+    attempts: z.number().int().min(2).max(1000).describe('Failed sign-ins from one address that get it blocked'),
+    minutes: z.number().int().min(1).max(1440).describe('Within how long those failures count together'),
+  })
+  .meta({ id: 'BlockingSettings' });
+
 export const authRoutes = {
   login: route({
     id: 'login',
@@ -423,6 +431,40 @@ export const authRoutes = {
     id: 'listBlockedAddresses', method: 'GET', path: '/admin/blocked', access: 'admin',
     summary: 'Addresses that are answered nothing after too many failed sign-ins, newest first',
     response: z.array(z.object({ address: z.string(), blockedAt: Timestamp, reason: z.string() })),
+  }),
+  blockAddress: route({
+    id: 'blockAddress', method: 'POST', path: '/admin/blocked', access: 'admin',
+    summary: 'Block an address by hand. Refused for the address the request comes from.',
+    body: z.object({ address: z.string().trim().min(2).max(64), reason: z.string().max(200).default('') }),
+    response: z.object({ address: z.string(), blockedAt: Timestamp, reason: z.string() }),
+  }),
+  allowedAddresses: route({
+    id: 'listAllowedAddresses', method: 'GET', path: '/admin/allowed', access: 'admin',
+    summary: 'Addresses that are never blocked, newest first',
+    response: z.array(z.object({ address: z.string(), addedAt: Timestamp, note: z.string() })),
+  }),
+  allowAddress: route({
+    id: 'allowAddress', method: 'POST', path: '/admin/allowed', access: 'admin',
+    summary: 'Name an address that is never blocked. A block on it is lifted.',
+    body: z.object({ address: z.string().trim().min(2).max(64), note: z.string().max(200).default('') }),
+    response: z.object({ address: z.string(), addedAt: Timestamp, note: z.string() }),
+  }),
+  disallowAddress: route({
+    id: 'disallowAddress', method: 'DELETE', path: '/admin/allowed/:address', access: 'admin',
+    summary: 'Take an address off the never-blocked list',
+    params: z.object({ address: z.string().max(64) }),
+    response: Ok,
+  }),
+  blocking: route({
+    id: 'getBlocking', method: 'GET', path: '/admin/blocking', access: 'admin',
+    summary: 'Whether addresses are blocked by themselves after failed sign-ins, and after how many within how long',
+    response: BlockingSettings,
+  }),
+  setBlocking: route({
+    id: 'setBlocking', method: 'PUT', path: '/admin/blocking', access: 'admin',
+    summary: 'Change the automatic blocking',
+    body: BlockingSettings.partial(),
+    response: BlockingSettings,
   }),
   unblockAddress: route({
     id: 'unblockAddress', method: 'DELETE', path: '/admin/blocked/:address', access: 'admin',

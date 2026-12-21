@@ -2,10 +2,10 @@
 // through one of them. Each can be switched on or off, has its own settings,
 // and may offer buttons ("Send a test message").
 import { useState } from 'react';
-import { type Answer, call, routes } from '../../../api/client.ts';
-import { t } from '../../../lib/i18n.ts';
-import { notify } from '../../../state/ui.ts';
-import { Hint, Section, SettingField, type SettingValue, Toggle, useLoad, useRun } from '../parts.tsx';
+import { type Answer, call, routes } from '../../api/client.ts';
+import { t } from '../../lib/i18n.ts';
+import { notify } from '../../state/ui.ts';
+import { Hint, Section, SettingField, type SettingValue, Toggle, useLoad, useRun } from '../settings/parts.tsx';
 
 type Plugin = Answer<typeof routes.plugins>[number];
 type Action = Plugin['actions'][number];

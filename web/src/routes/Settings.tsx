@@ -1,4 +1,4 @@
-// Settings: one page of sections. The address can name one of them
+// Settings: one page of sections, all about your own account. The address can name one of them
 // (/settings/passkeys) and the page opens there; on a phone the longer ones
 // are pages of their own behind a row.
 import { useEffect } from 'react';
@@ -15,18 +15,14 @@ import { Playback } from './settings/Playback.tsx';
 import { Scrobbling } from './settings/Scrobbling.tsx';
 import { Security } from './settings/Security.tsx';
 import { Shares } from './settings/Shares.tsx';
-import { Plugins } from './settings/admin/Plugins.tsx';
-import { Server } from './settings/admin/Server.tsx';
-import { Library, Tasks } from './settings/admin/Tasks.tsx';
-import { Users } from './settings/admin/Users.tsx';
 
 /** The address of one section of Settings. */
 export const settingsPath = (section?: string) => (section ? `/settings/${section}` : '/settings');
 
 // Names an address may use for a group of sections: it opens at the group's first.
-const FIRST_OF: Record<string, string> = { profile: 'account', security: 'two-step', accounts: 'users' };
+const FIRST_OF: Record<string, string> = { profile: 'account', security: 'two-step' };
 
-function DesktopSettings({ section, admin }: { section?: string; admin: boolean }) {
+function DesktopSettings({ section }: { section?: string }) {
   // Sections that read from the server grow once they have, so the one asked
   // for is brought into view again a moment later.
   useEffect(() => {
@@ -49,15 +45,6 @@ function DesktopSettings({ section, admin }: { section?: string; admin: boolean 
         <PasswordSection />
         <Security />
         <Shares />
-        {admin && (
-          <>
-            <Library />
-            <Tasks />
-            <Users />
-            <Plugins />
-            <Server />
-          </>
-        )}
         <Help />
         <About />
       </div>
@@ -69,5 +56,5 @@ export function Settings({ section }: { section?: string }) {
   const mobile = isMobile.use();
   const user = me.use();
   if (!user) return null;
-  return mobile ? <PhoneSettings section={section} /> : <DesktopSettings section={section} admin={user.role === 'admin'} />;
+  return mobile ? <PhoneSettings section={section} /> : <DesktopSettings section={section} />;
 }

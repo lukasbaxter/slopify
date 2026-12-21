@@ -1,3 +1,4 @@
+import { plainAddress } from '../../core/proxy.ts';
 import { routes } from '@slopify/contract';
 import { HttpError, badRequest, notFound, tooMany } from '../../core/errors.ts';
 import { RateLimit } from '../../core/limits.ts';
@@ -241,6 +242,33 @@ export function registerAuthRoutes(implement: Implement, { accounts, audit, artw
   });
 
   implement(routes.blockedAddresses, () => blocklist.list());
+  implement(routes.blockAddress, ({ user, body, req }) => {
+    const plain = plainAddress(body.address);
+    if (!plain) throw new HttpError(400, 'bad_request', 'That is not an address. Give one like 203.0.113.7');
+    // Blocking the address you are at would shut you out with no way back in from here.
+    if (plain === req.from) throw new HttpError(400, 'own_address', 'That is the address you are at now');
+    blocklist.block(plain, body.reason);
+    audit.record({ event: 'address.blocked', actor: user, target: plain, address: req.from });
+    return blocklist.list().find((b) => b.address === plain)!;
+  });
+  implement(routes.allowedAddresses, () => blocklist.listAllowed());
+  implement(routes.allowAddress, ({ user, body, req }) => {
+    const plain = blocklist.allow(body.address, body.note);
+    if (!plain) throw new HttpError(400, 'bad_request', 'That is not an address. Give one like 203.0.113.7');
+    audit.record({ event: 'address.allowed', actor: user, target: plain, address: req.from });
+    return blocklist.listAllowed().find((a) => a.address === plain)!;
+  });
+  implement(routes.disallowAddress, ({ user, params, req }) => {
+    if (!blocklist.disallow(params.address)) throw new HttpError(404, 'not_found', 'That address is not on the list');
+    audit.record({ event: 'address.disallowed', actor: user, target: params.address, address: req.from });
+    return { ok: true as const };
+  });
+  implement(routes.blocking, () => blocklist.settings());
+  implement(routes.setBlocking, ({ user, body, req }) => {
+    const next = blocklist.setSettings(body);
+    audit.record({ event: 'blocking.changed', actor: user, address: req.from, details: { ...next } });
+    return next;
+  });
   implement(routes.unblockAddress, ({ user, params, req }) => {
     if (!blocklist.unblock(params.address)) throw new HttpError(404, 'not_found', 'That address is not blocked');
     audit.record({ event: 'address.unblocked', actor: user, target: params.address, address: req.from });

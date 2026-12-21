@@ -1,9 +1,8 @@
-// What this server is, how it is reached, and who it has shut out.
+// What this server is and how it is reached.
 import type { ReactNode } from 'react';
-import { call, routes } from '../../../api/client.ts';
-import { t } from '../../../lib/i18n.ts';
-import { Hint, Section, ago, useLoad, useRun } from '../parts.tsx';
-import { Audit, Reports } from './Activity.tsx';
+import { call, routes } from '../../api/client.ts';
+import { t } from '../../lib/i18n.ts';
+import { Hint, Section, useLoad, useRun } from '../settings/parts.tsx';
 
 const Row = ({ label, value }: { label: string; value: ReactNode }) => <div className="admin-stat"><span>{label}</span><b>{value}</b></div>;
 
@@ -44,7 +43,7 @@ function ConnectionCheck() {
         </div>
       )}
       {check?.warnings.map((w) => <div key={w.code} className="settings-hint logs-error">{w.message}</div>)}
-      {check && !check.warnings.length && <div className="settings-hint logs-sent">{t('Nothing looks wrong.')}</div>}
+      {check && !check.warnings.length && <div className="settings-hint logs-sent">{t('Healthy')}</div>}
       <div className="settings-actions">
         <button type="button" className="btn-secondary" disabled={busy} onClick={() => void run(t('Could not check'), reload)}>{t('Check again')}</button>
       </div>
@@ -52,39 +51,11 @@ function ConnectionCheck() {
   );
 }
 
-function Blocked() {
-  const { value: list, reload } = useLoad(() => call(routes.blockedAddresses));
-  const { busy, run } = useRun();
-  return (
-    <Section id="blocked" title={t('Blocked addresses')} admin>
-      <Hint gap>{t('An address that fails to sign in too many times is answered nothing from then on. Lift a block here.')}</Hint>
-      {list && !list.length && <Hint>{t('No address is blocked.')}</Hint>}
-      {!!list?.length && (
-        <ul className="admin-list">
-          {list.map((b) => (
-            <li key={b.address}>
-              <b>{b.address}</b>
-              <span>{t('blocked {when}', { when: ago(b.blockedAt) })}{b.reason ? ` · ${b.reason}` : ''}</span>
-              <span className="admin-list-actions">
-                <button type="button" className="btn-secondary" disabled={busy}
-                  onClick={() => void run(t('Could not unblock'), async () => { await call(routes.unblockAddress, { params: { address: b.address } }); await reload(); }, t('{address} unblocked', { address: b.address }))}>{t('Unblock')}</button>
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </Section>
-  );
-}
-
-export function Server() {
+export function Overview() {
   return (
     <>
       <ServerInfo />
       <ConnectionCheck />
-      <Blocked />
-      <Audit />
-      <Reports />
     </>
   );
 }

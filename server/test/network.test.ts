@@ -125,3 +125,45 @@ test('a problem report reaches the admin', async () => {
   for (let i = 0; i < 10; i++) last = (await s.ask('POST', '/reports', { body: { message: 'again' } })).statusCode;
   assert.equal(last, 429);
 });
+
+test('an admin blocks and unblocks by hand, names addresses that are never blocked, and sets or switches off the automatic blocking', async () => {
+  const s = await setup({ loginBlockAfter: 3, loginBlockMinutes: 10 });
+  const fail = (from: string) => s.ask('POST', '/auth/login', { from, token: null, body: { username: 'admin', password: 'wrong-guess' } });
+  const health = async (from: string) => (await s.ask('GET', '/health', { from, token: null })).statusCode;
+  assert.deepEqual((await s.ask('GET', '/admin/blocking')).json(), { auto: true, attempts: 3, minutes: 10 });
+
+  // By hand: any address, with a reason; not something that is no address, and not the one you are at.
+  const made = await s.ask('POST', '/admin/blocked', { body: { address: ' 203.0.113.9 ', reason: 'port scanner' } });
+  assert.deepEqual([made.statusCode, made.json().address, made.json().reason], [200, '203.0.113.9', 'port scanner']);
+  assert.equal(await health('203.0.113.9'), 403);
+  assert.equal((await s.ask('POST', '/admin/blocked', { body: { address: 'not an address' } })).statusCode, 400);
+  const own = await s.ask('POST', '/admin/blocked', { from: '198.51.100.77', body: { address: '198.51.100.77' } });
+  assert.deepEqual([own.statusCode, own.json().error], [400, 'own_address']);
+  assert.equal((await s.ask('POST', '/admin/blocked', { body: { address: '192.168.1.60' } })).json().reason, 'Blocked by an admin');
+  assert.equal(await health('192.168.1.60'), 403);
+
+  // Never blocked: failures do not count, and a block already on it is lifted.
+  assert.equal((await s.ask('POST', '/admin/allowed', { body: { address: '203.0.113.9', note: 'the office' } })).statusCode, 200);
+  assert.equal(await health('203.0.113.9'), 200);
+  for (let i = 0; i < 6; i++) assert.equal((await fail('203.0.113.9')).statusCode, 401);
+  assert.deepEqual((await s.ask('GET', '/admin/allowed')).json().map((a: any) => [a.address, a.note]), [['203.0.113.9', 'the office']]);
+  assert.deepEqual((await s.ask('GET', '/admin/blocked')).json().map((b: any) => b.address), ['192.168.1.60']);
+  // Off the list again: it is counted like any other.
+  assert.equal((await s.ask('DELETE', '/admin/allowed/203.0.113.9')).statusCode, 200);
+  assert.equal((await s.ask('DELETE', '/admin/allowed/203.0.113.9')).statusCode, 404);
+
+  // More attempts allowed; then switched off altogether. Blocks made by hand still hold.
+  assert.deepEqual((await s.ask('PUT', '/admin/blocking', { body: { attempts: 5 } })).json(), { auto: true, attempts: 5, minutes: 10 });
+  for (let i = 0; i < 4; i++) assert.equal((await fail('203.0.113.20')).statusCode, 401);
+  assert.equal(await health('203.0.113.20'), 200);
+  await fail('203.0.113.20');
+  assert.equal(await health('203.0.113.20'), 403);
+  assert.equal((await s.ask('PUT', '/admin/blocking', { body: { auto: false } })).json().auto, false);
+  for (let i = 0; i < 8; i++) assert.equal((await fail('203.0.113.21')).statusCode, 401);
+  assert.equal(await health('203.0.113.21'), 200);
+  assert.equal(await health('192.168.1.60'), 403);
+  assert.equal((await s.ask('PUT', '/admin/blocking', { body: { attempts: 1 } })).statusCode, 400);
+
+  const events = (await s.ask('GET', '/audit')).json().map((e: any) => e.event);
+  for (const e of ['address.blocked', 'address.allowed', 'address.disallowed', 'blocking.changed']) assert.ok(events.includes(e), e);
+});

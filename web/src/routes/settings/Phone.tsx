@@ -17,25 +17,18 @@ import { CROSSFADES, QUALITIES, type QualityId, crossfadeLabel } from './Playbac
 import { Scrobbling, scrobblingSummary, useScrobbling } from './Scrobbling.tsx';
 import { Security } from './Security.tsx';
 import { Shares } from './Shares.tsx';
-import { Plugins } from './admin/Plugins.tsx';
-import { Server } from './admin/Server.tsx';
-import { Library, Tasks } from './admin/Tasks.tsx';
-import { Users } from './admin/Users.tsx';
 import { Chev, SetRow, savePrefs } from './parts.tsx';
 
 // The pages behind a row, by the name the address gives them.
-const PAGES: Record<string, { title: string; admin?: boolean; page: () => ReactElement }> = {
+const PAGES: Record<string, { title: string; page: () => ReactElement }> = {
   scrobbling: { title: N_('Scrobbling'), page: () => <Scrobbling phone /> },
   account: { title: N_('Email and password'), page: () => <><EmailSection /><PasswordSection /></> },
   security: { title: N_('Sign-in and security'), page: () => <Security /> },
   shares: { title: N_('Shared links'), page: () => <Shares /> },
-  plugins: { title: N_('Plugins'), admin: true, page: () => <Plugins /> },
-  server: { title: N_('Server'), admin: true, page: () => <Server /> },
 };
 // A section that has no page of its own on a phone opens the page it is on.
 const PAGE_OF: Record<string, string> = {
-  email: 'account', password: 'account', 'two-step': 'security', passkeys: 'security', devices: 'security', 'quick-connect': 'security',
-  connection: 'server', blocked: 'server', audit: 'server', reports: 'server',
+  email: 'account', password: 'account', 'two-step': 'security', passkeys: 'security', devices: 'security',
 };
 const open = (page: string) => navigate(`/settings/${page}`);
 
@@ -141,17 +134,6 @@ function MainPage() {
         <SetRow title={t(PAGES.security!.title)} sub={user?.twoStep ? t('Two-step sign-in is on') : t('Two-step sign-in is off')} onClick={() => open('security')} />
         <SetRow title={t(PAGES.shares!.title)} sub={t('The links you made, and when they end')} onClick={() => open('shares')} />
 
-        {user?.role === 'admin' && (
-          <>
-            <Library />
-            <Tasks />
-            <Users phone />
-            <h2>{t('Server')}</h2>
-            <SetRow title={t('Plugins')} sub={t('Lyrics, covers, artist pictures, mail')} onClick={() => open('plugins')} />
-            <SetRow title={t('Server')} sub={t('Addresses, blocked addresses, activity, reports')} onClick={() => open('server')} />
-          </>
-        )}
-
         <h2>{t('Help')}</h2>
         <SetRow title={t('Logs')} sub={t('See what the app logged, report a problem')} onClick={() => setLogsOpen(true)} />
         {logsOpen && <LogsDialog onClose={() => setLogsOpen(false)} />}
@@ -164,8 +146,6 @@ function MainPage() {
 }
 
 export function PhoneSettings({ section }: { section?: string }) {
-  const admin = me.use((u) => u?.role === 'admin');
   const name = section && (PAGES[section] ? section : PAGE_OF[section]);
-  const def = name ? PAGES[name] : undefined;
-  return name && def && (!def.admin || admin) ? <SubPage name={name} /> : <MainPage />;
+  return name && PAGES[name] ? <SubPage name={name} /> : <MainPage />;
 }

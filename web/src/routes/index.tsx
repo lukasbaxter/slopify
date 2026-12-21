@@ -4,6 +4,7 @@ import { t } from '../lib/i18n.ts';
 import { matchPath, useLocation } from '../lib/router.ts';
 import { Album } from './Album.tsx';
 import { Artist } from './Artist.tsx';
+import { Dashboard } from './Dashboard.tsx';
 import { Genre } from './Genre.tsx';
 import { History } from './History.tsx';
 import { Home } from './Home.tsx';
@@ -11,6 +12,7 @@ import { Liked } from './Liked.tsx';
 import { Mix, TopSongs } from './Mix.tsx';
 import { Playlist } from './Playlist.tsx';
 import { Profile } from './Profile.tsx';
+import { QuickConnect } from './QuickConnect.tsx';
 import { Radio, type RadioKind } from './Radio.tsx';
 import { Search } from './Search.tsx';
 import { AllAlbums, AllArtists, TopArtists } from './SeeAll.tsx';
@@ -35,6 +37,9 @@ const pages: [pattern: string, page: PageOf][] = [
   ['/profile', () => <Profile />],
   ['/settings', () => <Settings />],
   ['/settings/:section', ({ section }) => <Settings section={section} />],
+  ['/dashboard', () => <Dashboard />],
+  ['/dashboard/:tab', ({ tab }) => <Dashboard tab={tab} />],
+  ['/quick-connect', () => <QuickConnect />],
 ];
 
 export function Page() {

@@ -9,6 +9,7 @@ import { language, t } from '../../lib/i18n.ts';
 import { me } from '../../state/auth.ts';
 import { type Prefs, updatePrefs } from '../../state/prefs.ts';
 import { notify } from '../../state/ui.ts';
+import { RankList } from './RankList.tsx';
 
 export type Setting = z.infer<typeof PluginSetting>;
 export type SettingValue = string | number | boolean | string[];
@@ -141,42 +142,29 @@ export function SetRow({ title, sub, chev = true, disabled, onClick }: { title: 
 
 const small = { padding: '5px 10px', fontSize: 12 } as const;
 
-// A ranking: what is in, first choice first, each with up, down and remove;
-// under it what was left out, to add back. Rows can be dragged too.
+// A ranking: what is in, first choice first, dragged into order by the grip
+// on each line; under it what was left out, to add back.
 function OrderField({ s, onSave }: { s: Extract<Setting, { type: 'order' }>; onSave: (key: string, value: SettingValue) => void }) {
-  const [dragged, setDragged] = useState<string | null>(null);
-  const option = (value: string) => s.options.find((o) => o.value === value);
+  const used = s.value.map((value) => s.options.find((o) => o.value === value) ?? { value, label: value });
   const out = s.options.filter((o) => !s.value.includes(o.value));
-  const move = (from: number, to: number) => {
-    if (to < 0 || to >= s.value.length || from === to) return;
-    const next = [...s.value];
-    next.splice(to, 0, ...next.splice(from, 1));
-    onSave(s.key, next);
-  };
   return (
-    <div className="task-set task-set-text" style={{ cursor: 'default' }}>
+    <div className="task-set task-set-text rank">
       <span><b>{s.label}</b>{s.help && <small>{s.help}</small>}</span>
-      {s.value.map((value, i) => (
-        <div key={value} className="task-set" style={{ cursor: 'grab', opacity: dragged === value ? 0.4 : 1 }} draggable
-          onDragStart={() => setDragged(value)} onDragEnd={() => setDragged(null)} onDragOver={(e) => e.preventDefault()}
-          onDrop={(e) => { e.preventDefault(); if (dragged) move(s.value.indexOf(dragged), i); setDragged(null); }}>
-          <span><b>{i + 1}. {option(value)?.label ?? value}</b>{option(value)?.help && <small>{option(value)?.help}</small>}</span>
-          <span className="task-set-num">
-            <button type="button" className="btn-secondary" style={small} disabled={i === 0} aria-label={t('Move up')} title={t('Move up')} onClick={() => move(i, i - 1)}>↑</button>
-            <button type="button" className="btn-secondary" style={small} disabled={i === s.value.length - 1} aria-label={t('Move down')} title={t('Move down')} onClick={() => move(i, i + 1)}>↓</button>
-            <button type="button" className="btn-secondary" style={small} onClick={() => onSave(s.key, s.value.filter((v) => v !== value))}>{t('Remove')}</button>
-          </span>
-        </div>
-      ))}
+      <RankList items={used} onChange={(next) => onSave(s.key, next)} />
       {!s.value.length && <small>{t('Nothing is in use.')}</small>}
-      {out.map((o) => (
-        <div key={o.value} className="task-set" style={{ cursor: 'default', opacity: 0.7 }}>
-          <span><b>{o.label}</b>{o.help && <small>{o.help}</small>}</span>
-          <span className="task-set-num">
-            <button type="button" className="btn-secondary" style={small} onClick={() => onSave(s.key, [...s.value, o.value])}>{t('Add')}</button>
-          </span>
-        </div>
-      ))}
+      {!!out.length && (
+        <>
+          <small className="rank-rest">{t('Not used')}</small>
+          <ul className="rank-list">
+            {out.map((o) => (
+              <li key={o.value} className="rank-item out">
+                <span className="rank-text"><b>{o.label}</b>{o.help && <small>{o.help}</small>}</span>
+                <button type="button" className="btn-secondary rank-btn" onClick={() => onSave(s.key, [...s.value, o.value])}>{t('Add')}</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   );
 }

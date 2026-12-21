@@ -14,6 +14,7 @@ import path from 'node:path';
 import type { Db } from '../core/db.ts';
 import { newId } from '../core/ids.ts';
 import { nameKey, sortKey } from '../core/match.ts';
+import { creditParts, settleCredits, upsertArtist } from './credits.ts';
 import type { Artwork } from './artwork.ts';
 import type { FileTags, TagReader } from './tags.ts';
 
@@ -227,8 +228,11 @@ export class Scanner {
     }
     if (note) log(`scan: ${note}`);
 
-    // 5. Counts, covers and search follow from the tracks.
-    if (counts.added || counts.changed || counts.moved || counts.removed) {
+    // 5. Credits that name several artists go to their primary artist.
+    const settled = settleCredits(db, log);
+
+    // 6. Counts, covers and search follow from the tracks.
+    if (counts.added || counts.changed || counts.moved || counts.removed || settled) {
       db.transaction(() => {
         refreshCounts(db);
         rebuildSearch(db);
@@ -272,8 +276,16 @@ export class Scanner {
     const id = here?.id ?? moved?.id ?? newId();
 
     db.transaction(() => {
-      const artistIds = tags.artists.map((name) => upsertArtist(db, name));
-      const albumArtistId = upsertArtist(db, tags.albumArtist);
+      // A credit that was settled to be several people (see credits.ts): the
+      // album is the first one's, and the others are on its songs too.
+      const people = (credit: string) => creditParts(db, credit) ?? [credit];
+      const albumCredit = people(tags.albumArtist);
+      const names: string[] = [];
+      for (const name of [...tags.artists.flatMap(people), ...albumCredit.slice(1)]) {
+        if (!names.some((n) => nameKey(n) === nameKey(name))) names.push(name);
+      }
+      const artistIds = names.map((name) => upsertArtist(db, name));
+      const albumArtistId = upsertArtist(db, albumCredit[0]!);
       const albumId = upsertAlbum(db, tags.album, albumArtistId, tags.year, now());
       const fields = [
         rel, Math.floor(stat.mtimeMs), stat.size, hash, tags.title, nameKey(tags.title), albumId,
@@ -350,15 +362,6 @@ class CoverFinder {
     }
     return null;
   }
-}
-
-function upsertArtist(db: Db, name: string): string {
-  const key = nameKey(name);
-  const found = db.get<{ id: string }>('SELECT id FROM artists WHERE name_key = ?', key);
-  if (found) return found.id;
-  const id = newId();
-  db.run('INSERT INTO artists (id, name, name_key, sort_name) VALUES (?, ?, ?, ?)', id, name, key, sortKey(name));
-  return id;
 }
 
 function upsertAlbum(db: Db, title: string, artistId: string, year: number | null, now: number): string {

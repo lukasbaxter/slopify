@@ -466,6 +466,15 @@ export class Accounts {
     return { user: toAccount(this.mustFind(id)), temporaryPassword: password };
   }
 
+  /** A new name for an account: what it signs in with and what others see. Sign-ins stay. */
+  rename(id: string, name: string): Account {
+    const row = this.mustFind(id);
+    // Another account's name, in any capitals; changing the capitals of your own is fine.
+    if (this.db.get('SELECT 1 FROM users WHERE name = ? AND id != ?', name, id)) throw conflict('That name is taken');
+    this.db.run('UPDATE users SET name = ? WHERE id = ?', name, id);
+    return toAccount({ ...row, name });
+  }
+
   setRole(id: string, role: Role): Account {
     const row = this.mustFind(id);
     if (row.role === 'admin' && role !== 'admin') this.refuseIfLastAdmin();

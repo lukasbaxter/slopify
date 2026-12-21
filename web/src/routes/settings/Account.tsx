@@ -10,6 +10,14 @@ export function ProfileSection() {
   const user = me.use();
   const { busy, run } = useRun();
   const picture = artUrl(user?.avatar, 320);
+  const [renaming, setRenaming] = useState<string | null>(null);
+  const rename = (e: FormEvent) => {
+    e.preventDefault();
+    void run(t('Could not change the name'), async () => {
+      me.set(await call(routes.rename, { body: { name: (renaming ?? '').trim() } }));
+      setRenaming(null);
+    }, t('Name changed'));
+  };
   return (
     <Section id="account" title={t('Profile')}>
       <div className="settings-row">
@@ -20,6 +28,19 @@ export function ProfileSection() {
         </label>
         <div>
           <div className="settings-name">{user?.name}</div>
+          {renaming === null ? (
+            <button type="button" className="btn-secondary" style={{ margin: '8px 0 12px' }} onClick={() => setRenaming(user?.name ?? '')}>{t('Change name')}</button>
+          ) : (
+            <form className="lb-form" style={{ margin: '8px 0 12px' }} onSubmit={rename}>
+              <Field label={t('Name')} hint={t('What you sign in with and what others see. No spaces or / \\ @ :')}>
+                <input className="settings-input" value={renaming} onChange={(e) => setRenaming(e.target.value)} autoFocus maxLength={64} autoComplete="username" autoCapitalize="none" spellCheck="false" />
+              </Field>
+              <div className="settings-actions">
+                <button type="submit" className="primary" disabled={busy || !renaming.trim() || renaming.trim() === user?.name}>{t('Save')}</button>
+                <button type="button" className="btn-secondary" onClick={() => setRenaming(null)}>{t('Cancel')}</button>
+              </div>
+            </form>
+          )}
           <div className="settings-hint">{t('Profile picture is stored on your account and shows on every device.')}</div>
           {user?.avatar && (
             <button type="button" className="btn-secondary" style={{ marginTop: 12 }} disabled={busy}

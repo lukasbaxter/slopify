@@ -120,6 +120,12 @@ export const authRoutes = {
     summary: 'The signed-in account',
     response: User,
   }),
+  rename: route({
+    id: 'renameMe', method: 'PUT', path: '/auth/name', access: 'user',
+    summary: "Change the account's name: what it signs in with and what others see",
+    body: z.object({ name: Username }),
+    response: User,
+  }),
   changePassword: route({
     id: 'changePassword',
     method: 'POST',
@@ -517,6 +523,13 @@ export const authRoutes = {
     summary: 'Make an account an admin or a normal user',
     params: UserIdParams,
     body: z.object({ role: Role }),
+    response: User,
+  }),
+  renameUser: route({
+    id: 'renameUser', method: 'PUT', path: '/users/:id/name', access: 'admin',
+    summary: "Change an account's name",
+    params: UserIdParams,
+    body: z.object({ name: Username }),
     response: User,
   }),
   resetUserPassword: route({

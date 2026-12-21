@@ -223,6 +223,17 @@ export function registerAuthRoutes(implement: Implement, { accounts, audit, artw
     return made;
   });
 
+  implement(routes.rename, ({ user, body, req }) => {
+    const changed = accounts.rename(user.id, body.name);
+    audit.record({ event: 'user.renamed', actor: user, target: changed.name, address: req.from, details: { from: user.name } });
+    return changed;
+  });
+  implement(routes.renameUser, ({ user, params, body, req }) => {
+    const before = accounts.listUsers().find((u) => u.id === params.id)?.name;
+    const changed = accounts.rename(params.id, body.name);
+    audit.record({ event: 'user.renamed', actor: user, target: changed.name, address: req.from, details: { from: before } });
+    return changed;
+  });
   implement(routes.setUserRole, ({ user, params, body, req }) => {
     const changed = accounts.setRole(params.id, body.role);
     audit.record({ event: 'user.role', actor: user, target: changed.name, address: req.from, details: { role: body.role } });

@@ -50,6 +50,16 @@ export function Users({ phone = false }: { phone?: boolean }) {
     if (!window.confirm(t("Remove {name}'s account? Their likes, playlists and history go with it.", { name: u.name }))) return;
     void run(t('Could not remove'), async () => { await call(routes.deleteUser, { params: { id: u.id } }); await reload(); }, t('{name} removed', { name: u.name }));
   };
+  const rename = (u: AdminUser) => {
+    const typed = window.prompt(t('New name for {name}. It is what they sign in with.', { name: u.name }), u.name)?.trim();
+    if (!typed || typed === u.name) return;
+    void run(t('Could not change the name'), async () => {
+      const changed = await call(routes.renameUser, { params: { id: u.id }, body: { name: typed } });
+      if (u.id === self?.id) me.set(await call(routes.me));
+      await reload();
+      notify(t('{old} is {name} now', { old: u.name, name: changed.name }));
+    });
+  };
   const setEmail = (u: AdminUser) => {
     const typed = window.prompt(t('Email address for {name}. Leave empty for none. No confirming mail is sent.', { name: u.name }), u.email ?? '');
     if (typed === null) return;
@@ -109,6 +119,7 @@ export function Users({ phone = false }: { phone?: boolean }) {
       {menu && (
         <ContextMenu x={menu.x} y={menu.y} onClose={() => setMenu(null)} header={{ title: menu.user.name, sub: menu.user.role === 'admin' ? t('Admin') : t('User') }}
           items={[
+            { label: t('Rename…'), onClick: () => rename(menu.user) },
             { label: t('Set email address…'), onClick: () => setEmail(menu.user) },
             menu.user.twoStep && { label: t('Turn off two-step sign-in'), onClick: () => resetTwoStep(menu.user) },
             { label: t('Remove passkeys'), onClick: () => removePasskeys(menu.user) },

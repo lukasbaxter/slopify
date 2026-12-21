@@ -166,3 +166,26 @@ test('the OpenAPI document lists every route', async () => {
   const ids = Object.values(doc.paths).flatMap((p) => Object.values(p as object).map((o) => o.operationId));
   for (const route of Object.values(routes)) assert.ok(ids.includes(route.id), route.id);
 });
+
+test('an account changes its own name and signs in with it; an admin renames anyone; a taken name is refused', async () => {
+  const s = await testServer();
+  const admin = await s.login('admin', 'first-password');
+  await s.call('POST', '/users', { token: admin, body: { name: 'sam' } });
+
+  const renamed = await s.call('PUT', '/auth/name', { token: admin, body: { name: 'lukasbaxter' } });
+  assert.deepEqual([renamed.status, renamed.body.name, renamed.body.role], [200, 'lukasbaxter', 'admin']);
+  // The sign-in it was made with still works, and the new name signs in; the old one does not.
+  assert.equal((await s.call('GET', '/auth/me', { token: admin })).body.name, 'lukasbaxter');
+  assert.equal((await s.call('POST', '/auth/login', { body: { username: 'lukasbaxter', password: 'first-password' } })).status, 200);
+  assert.equal((await s.call('POST', '/auth/login', { body: { username: 'admin', password: 'first-password' } })).status, 401);
+  // Only its capitals: fine. Someone else's name in any capitals, or one with a space: no.
+  assert.equal((await s.call('PUT', '/auth/name', { token: admin, body: { name: 'LukasBaxter' } })).body.name, 'LukasBaxter');
+  assert.equal((await s.call('PUT', '/auth/name', { token: admin, body: { name: 'SAM' } })).status, 409);
+  assert.equal((await s.call('PUT', '/auth/name', { token: admin, body: { name: 'two words' } })).status, 400);
+
+  const sam = (await s.call('GET', '/users', { token: admin })).body.find((u: any) => u.name === 'sam');
+  assert.equal((await s.call('PUT', `/users/${sam.id}/name`, { token: admin, body: { name: 'samantha' } })).body.name, 'samantha');
+  assert.equal((await s.call('PUT', `/users/${sam.id}/name`, { token: admin, body: { name: 'lukasbaxter' } })).status, 409);
+  const events = (await s.call('GET', '/audit', { token: admin })).body.filter((e: any) => e.event === 'user.renamed');
+  assert.equal(events.length, 3);
+});

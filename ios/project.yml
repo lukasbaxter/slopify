@@ -29,7 +29,6 @@ targets:
         # this list when that folder compiles against the new core.
         excludes:
           - "Features/Account/Old/**"
-          - "Features/Home/Old/**"
           - "Features/Library/Old/**"
           - "Features/SignIn/Old/**"
       - path: Shared
@@ -72,7 +71,6 @@ targets:
         # Tests of folders that are still excluded from the app target.
         excludes:
           - "Account/**"
-          - "Home/**"
           - "Library/**"
           - "SignIn/**"
     dependencies: [{ target: Slopify }]

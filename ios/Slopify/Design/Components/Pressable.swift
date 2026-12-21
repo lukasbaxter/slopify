@@ -92,15 +92,33 @@ extension View {
     }
 
     /// Long-press menu on a `Button` (cards, tiles): the tap stays the button's.
-    func buttonLongPressMenu(_ action: (() -> Void)?) -> some View {
-        simultaneousGesture(LongPressGesture(minimumDuration: Gestures.longPressDuration, maximumDistance: Gestures.longPressSlop).onEnded { _ in
-            guard let action else { return }
-            Haptics.tick(); action()
-        }, including: action == nil ? .subviews : .all)
-    }
+    func buttonLongPressMenu(_ action: (() -> Void)?) -> some View { modifier(ButtonLongPressMenu(action: action)) }
 
     /// Card art: brightness .8 while the enclosing button is pressed.
     func pressDim() -> some View { modifier(PressDim()) }
+}
+
+private struct ButtonLongPressMenu: ViewModifier {
+    var action: (() -> Void)?
+    /// True from the moment the long press is recognised until the finger lifts (or the touch is taken away).
+    @GestureState private var held = false
+
+    func body(content: Content) -> some View {
+        let press = LongPressGesture(minimumDuration: Gestures.longPressDuration, maximumDistance: Gestures.longPressSlop)
+            .sequenced(before: DragGesture(minimumDistance: 0))
+            .updating($held) { value, held, _ in
+                if case .second = value { held = true }
+            }
+        content
+            // The button must not take the same touch as a tap when the finger lifts: the
+            // menu would open and the page behind it too.
+            .disabled(held)
+            .simultaneousGesture(press, including: action == nil ? .subviews : .all)
+            .onChange(of: held) { _, now in
+                guard now, let action else { return }
+                Haptics.tick(); action()
+            }
+    }
 }
 
 private struct PressDim: ViewModifier {

@@ -11,6 +11,8 @@ final class AppModel {
     let likes = Likes()
     let hidden = HiddenTracks()
     let playlists = Playlists()
+    /// What Home shows, kept between visits; the mix pages read their header from it.
+    let home = HomeStore()
     /// Songs kept on this device ("Download for offline").
     let offline: OfflineStore
     let themeStore: ThemeStore
@@ -136,6 +138,7 @@ final class AppModel {
         likes.reset()
         hidden.reset()
         playlists.reset()
+        home.reset()
         prefs.reset()
         offline.detach()
         connectivity.reset()

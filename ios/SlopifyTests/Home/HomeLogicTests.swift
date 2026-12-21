@@ -1,50 +1,42 @@
 import XCTest
 @testable import Slopify
 
-func homeTrack(_ id: String, artists: [(String, String)], plays: Int? = nil, album: String = "al", ms: Int = 1000) -> Track {
-    Track(id: id, title: "T\(id)", artist: artists.map(\.0).joined(separator: ", "), artists: artists.map(\.0), artistIds: artists.map(\.1),
-          albumId: album, album: "Album", albumArtist: artists.first?.0 ?? "", trackNo: nil, discNo: nil, year: nil, genres: nil,
-          durationMs: ms, codec: nil, bitrate: nil, cover: nil, format: nil, gain: nil, addedAt: nil, plays: plays)
+func homeAlbum(_ id: String, title: String? = nil) -> AlbumSummary {
+    AlbumSummary(id: id, title: title ?? "Album \(id)", artist: ArtistRef(id: "x", name: "X"), year: nil, art: nil, trackCount: 1, durationMs: 1, addedAt: 0)
 }
 
-func homeAlbum(_ id: String, _ name: String = "A") -> Album {
-    Album(id: id, name: name, artist: "X", artistId: nil, year: nil, trackCount: nil, durationMs: nil, cover: nil, addedAt: nil, likedAt: nil)
+func homePlaylist(_ id: String, name: String? = nil) -> PlaylistSummary {
+    PlaylistSummary(id: id, name: name ?? "Playlist \(id)", art: nil, trackCount: 1, durationMs: 1, createdAt: 0, updatedAt: 0)
 }
 
-func homePlaylist(_ id: String) -> Playlist {
-    Playlist(id: id, name: "P\(id)", userId: nil, created: nil, updated: nil, trackCount: nil, cover: nil, aiPrompt: nil)
+func homeMix(_ id: String, kind: Mix.Kind, title: String = "", description: String = "", art: String? = nil, artists: [String] = []) -> Mix {
+    Mix(id: id, kind: kind, title: title, description: description, art: art, artists: artists, count: 50, day: "2026-12-21")
 }
 
 @MainActor
 final class HomeLogicTests: XCTestCase {
     override func setUp() { Localizer.shared.setUserPick("en") }
 
-    func testRankTopArtistsScoresOnePlusPlaysAndKeepsTieOrder() {
-        let tracks = [
-            homeTrack("1", artists: [("A", "a"), ("B", "b")], plays: 2),   // a 3, b 3
-            homeTrack("2", artists: [("C", "c")], plays: 5),               // c 6
-            homeTrack("3", artists: [("B", "b"), ("Nameless", "")]),        // b 4; empty id skipped
-            homeTrack("4", artists: [("D", "d")], plays: 2),               // d 3 (ties a, after it)
-        ]
-        let r = HomeLogic.rankTopArtists(tracks)
-        XCTAssertEqual(r.map(\.id), ["c", "b", "a", "d"])
-        XCTAssertEqual(r.map(\.score), [6, 4, 3, 3])
-        XCTAssertEqual(r.first?.name, "C")
+    private func top(_ id: String, _ artists: [(id: String, name: String)], plays: Int) -> GetHomeResponse.TopTrack {
+        .init(plays: plays, track: makeTrack(id, artists: artists))
     }
 
-    func testRecentArtistsNeedsADate() {
-        let tracks = [homeTrack("1", artists: [("A", "a")]), homeTrack("2", artists: [("B", "b")])]
-        XCTAssertTrue(HomeLogic.recentArtists(tracks) { _ in nil }.isEmpty)
-        let dates = ["1": "2026-01-01", "2": "2026-02-01"]
-        XCTAssertEqual(HomeLogic.recentArtists(tracks) { dates[$0.id] }.map(\.id), ["b", "a"])
+    func testTopArtistsScoreOnePlusPlaysPerSongAndTiesKeepTheirOrder() {
+        let ranked = HomeLogic.rankTopArtists([
+            top("1", [("a", "A")], plays: 2),
+            top("2", [("b", "B"), ("c", "C")], plays: 5),
+            top("3", [("a", "A")], plays: 2),
+        ])
+        // a: 3 + 3, b: 6, c: 6. Equal scores stay in the order they were first seen.
+        XCTAssertEqual(ranked.map(\.id), ["a", "b", "c"])
+        XCTAssertEqual(HomeLogic.rankTopArtists([top("1", [("a", "A")], plays: 0), top("2", [("b", "B")], plays: 9)]).map(\.id), ["b", "a"])
     }
 
-    func testRecentArtistsKeepsTheLatestDateAndCapsAt16() {
-        let many = (0..<20).map { homeTrack("\($0)", artists: [("N\($0)", "id\($0)")]) }
-        XCTAssertEqual(HomeLogic.recentArtists(many) { _ in "2026" }.count, 16)
-        let t = [homeTrack("1", artists: [("A", "a")]), homeTrack("2", artists: [("A", "a"), ("B", "b")])]
-        let lp = ["1": "2026-03", "2": "2026-01"]
-        XCTAssertEqual(HomeLogic.recentArtists(t) { lp[$0.id] }.map(\.id), ["a", "b"])
+    func testJumpBackInIsWhoeverWasPlayedLastOnceEach() {
+        let plays = [makeTrack("1", artists: [("b", "B")]), makeTrack("2", artists: [("a", "A"), ("b", "B")]), makeTrack("3", artists: [("c", "C")])]
+        XCTAssertEqual(HomeLogic.lastPlayedArtists(plays).map(\.id), ["b", "a", "c"])
+        let many = (0..<40).map { makeTrack("\($0)", artists: [("a\($0)", "N")]) }
+        XCTAssertEqual(HomeLogic.lastPlayedArtists(many).count, 16)
     }
 
     func testTileTitleStripsSuffixes() {
@@ -57,129 +49,101 @@ final class HomeLogicTests: XCTestCase {
         XCTAssertEqual(HomeLogic.tileTitle("(Remastered)"), "(Remastered)")
     }
 
-    func testShortcutsOrderAndCap() {
-        // What was picked and played from (owner, 11-14), newest first: an album, an artist,
-        // a playlist; then playlists and library albums not yet there.
-        func pick(_ kind: String, _ id: String) -> HomePick { HomePick(kind: kind, id: id, name: "N\(id)") }
-        let picks = [pick("album", "r1"), pick("artist", "a1"), pick("playlist", "p2")]
-        let pls = [homePlaylist("p1"), homePlaylist("p2")]
-        let lib = [homeAlbum("r1"), homeAlbum("l1"), homeAlbum("l2"), homeAlbum("l3"), homeAlbum("l4")]
-        let s = HomeLogic.shortcuts(picks: picks, playlists: pls, albums: lib)
-        XCTAssertEqual(s.map(\.id), ["__liked__", "al:r1", "ar:a1", "pl:p2", "pl:p1", "al:l1", "al:l2", "al:l3"])
-        // A picked playlist is the library's own row (its real name), not the bare pick.
-        if case .playlist(let p) = s[3] { XCTAssertEqual(p.name, "Pp2") } else { XCTFail("a playlist") }
-        XCTAssertEqual(HomeLogic.shortcuts(picks: [], playlists: [], albums: []).map(\.id), ["__liked__"])
-        let ten = (0..<10).map { pick("album", "x\($0)") }
-        XCTAssertEqual(HomeLogic.shortcuts(picks: ten, playlists: pls, albums: lib).count, 8)
+    func testShortcutsOrderFillAndCap() {
+        // What was picked and played from, newest first; then playlists and library albums not yet there.
+        let artist = ArtistSummary(id: "a1", name: "Artist", art: nil, albumCount: 1, trackCount: 1)
+        let recents: [HomeShortcut] = [.album(homeAlbum("r1")), .artist(artist), .playlist(homePlaylist("p2", name: "Old name")), .unknown("show")]
+        let playlists = [homePlaylist("p1"), homePlaylist("p2", name: "New name")]
+        let got = HomeLogic.shortcuts(recents: recents, playlists: playlists, albums: [homeAlbum("r1"), homeAlbum("l1")])
+        XCTAssertEqual(got.map(\.id), ["__liked__", "al:r1", "ar:a1", "pl:p2", "pl:p1", "al:l1"])
+        // A playlist shows as the account's own list has it.
+        XCTAssertEqual(got[3].title, "New name")
+        XCTAssertEqual(got[2].route, .artist(id: "a1"))
+
+        let full = HomeLogic.shortcuts(recents: [], playlists: [], albums: (0..<20).map { homeAlbum("\($0)") })
+        XCTAssertEqual(full.count, 8)
+        XCTAssertEqual(HomeLogic.shortcuts(recents: [], playlists: [], albums: []), [.liked])
     }
 
-    func testTopSongsColoursStartCyanThenYellowWithDarkLabels() {
-        XCTAssertEqual(Theme.Fixed.topPalette[HomeLogic.mixColorIndex(0)], RGB(hex: 0x22d3ee))
-        XCTAssertEqual(Theme.Fixed.topPalette[HomeLogic.mixColorIndex(9)], RGB(hex: 0xfde047))
-        XCTAssertTrue(Theme.Fixed.topPalette.allSatisfy { $0.luminance > 0.28 })    // dark labels
-        XCTAssertTrue(Theme.Fixed.mixPalette.allSatisfy { $0.luminance <= 0.28 })   // Daily Mix keeps white
-    }
-
-    func testMixSeedsFallBackToLibraryArtists() {
-        let top = (0..<8).map { HomeLogic.RankedArtist(id: "t\($0)", name: "T") }
-        XCTAssertEqual(HomeLogic.mixSeeds(topArtists: top, libraryArtists: []).map(\.id), (0..<6).map { "t\($0)" })
-        let lib = [Artist(id: "l1", name: "L", image: "hash")]
-        let seeds = HomeLogic.mixSeeds(topArtists: [], libraryArtists: lib)
-        XCTAssertEqual(seeds.map(\.id), ["l1"])
-        XCTAssertEqual(seeds.first?.image, "hash")
-    }
-
-    func testSectionsOrderFiltersAndHiddenMadeForYou() {
-        let full = HomeLogic.Counts(mixes: 6, stations: 3, topMixes: 2, years: 2, recentArtists: 4, radar: 5, topArtists: 6)
-        // The web's order: Made For You, Recommended Stations, Your top mixes, Jump back in, Release
-        // Radar, Your top artists, then Your Top Songs last. No Recently played.
-        XCTAssertEqual(HomeLogic.sections(filter: .all, counts: full),
-                       [.shortcuts, .madeForYou, .stations, .topMixes, .jumpBackIn, .radar, .topArtists, .topSongs])
-        XCTAssertEqual(HomeLogic.sections(filter: .music, counts: full), [.shortcuts, .madeForYou, .stations, .topMixes, .radar, .topSongs])
-        XCTAssertEqual(HomeLogic.sections(filter: .artists, counts: full), [.jumpBackIn, .topArtists])
-        // No mixes: no Made For You (DECISIONS), and empty lists hide their shelves.
+    func testSectionsFollowTheChipsAndHideEmptyShelves() {
+        let all = HomeLogic.Counts(mixes: 1, topMixes: 1, years: 1, recentArtists: 1, topArtists: 1)
+        XCTAssertEqual(HomeLogic.sections(filter: .all, counts: all), [.shortcuts, .madeForYou, .topMixes, .jumpBackIn, .topArtists, .topSongs])
+        XCTAssertEqual(HomeLogic.sections(filter: .music, counts: all), [.shortcuts, .madeForYou, .topMixes, .topSongs])
+        XCTAssertEqual(HomeLogic.sections(filter: .artists, counts: all), [.jumpBackIn, .topArtists])
         XCTAssertEqual(HomeLogic.sections(filter: .all, counts: .init()), [.shortcuts])
     }
 
-    func testMixColourIndexWraps() {
-        XCTAssertEqual(HomeLogic.mixColorIndex(0), 0)
-        XCTAssertEqual(HomeLogic.mixColorIndex(9), 1)
-        XCTAssertEqual(Theme.Fixed.mixPalette[HomeLogic.mixColorIndex(8)], RGB(hex: 0xe8115b))
+    func testDailyMixIsNumberedAndColouredByItsPlaceOnHome() {
+        let mix = homeMix("daily:ar9", kind: .daily, title: "Daily Mix", description: "Around X", artists: ["A", "B", "C"])
+        let made = HomeLogic.made(mix, place: 1, artistPicture: "photo")
+        XCTAssertEqual(made.title, "Daily Mix 2")
+        XCTAssertEqual(made.sub, "A, B, C and more")
+        XCTAssertEqual(made.color, Theme.Fixed.mixPalette[1])
+        // A mix without a picture of its own: the photo of the artist it is built around.
+        XCTAssertEqual(made.art, "photo")
+
+        var own = mix; own.art = "art1"
+        XCTAssertEqual(HomeLogic.made(own, place: 9, artistPicture: "photo"), .init(title: "Daily Mix 10", sub: "A, B, C and more", art: "art1", color: Theme.Fixed.mixPalette[1]))
+        // Not on Home (opened from a link): its own title, a colour that stays with its id.
+        XCTAssertEqual(HomeLogic.made(mix, place: -1).title, "Daily Mix")
+        XCTAssertEqual(HomeLogic.made(mix, place: -1).color, HomeLogic.seedColor("daily:ar9"))
     }
 
-    func testTopSongsSubtitleByYear() {
-        XCTAssertEqual(HomeLogic.topSongsSub(2026, currentYear: 2026), "Your most played songs of 2026 so far")
+    func testOtherMixesSayWhoIsInThemOrWhatTheyAre() {
+        XCTAssertEqual(HomeLogic.made(homeMix("genre:Rock", kind: .genre, title: "Rock Mix", description: "Rock", artists: ["A"]), place: -1).sub, "A and more")
+        XCTAssertEqual(HomeLogic.made(homeMix("genre:Rock", kind: .genre, title: "Rock Mix", description: "Rock"), place: -1).sub, "Rock")
+        XCTAssertEqual(HomeLogic.made(homeMix("decade:1990", kind: .decade, title: "90s Mix", description: "The nineties", artists: ["A"]), place: -1).sub, "The nineties")
+        XCTAssertEqual(HomeLogic.made(homeMix("decade:1990", kind: .decade, title: "90s Mix", artists: ["A"]), place: -1).sub, "A and more")
+        XCTAssertEqual(HomeLogic.dailySeed("daily:ar9"), "ar9")
+        XCTAssertNil(HomeLogic.dailySeed("genre:Rock"))
+    }
+
+    func testStationHeader() {
+        let tracks = [
+            makeTrack("t1", artists: [("a", "A")], albumId: "al1"), makeTrack("t2", artists: [("a", "A")], albumId: "al2"),
+            makeTrack("t3", artists: [("b", "B"), ("z", "Z")]), makeTrack("t4", artists: [("c", "C")]), makeTrack("t5", artists: [("d", "D")]),
+        ].enumerated().map { i, t in var t = t; t.art = "art\(i + 1)"; return t }
+        let seed = RadioSeed(kind: .album, id: "al2")
+        let made = HomeLogic.radio(seed: seed, name: "Kid A", tracks: tracks, art: nil)
+        XCTAssertEqual(made.title, "Kid A Radio")
+        XCTAssertEqual(made.sub, "A, B, C and more")
+        XCTAssertEqual(made.color, HomeLogic.seedColor("al2"))
+        XCTAssertEqual(HomeLogic.radioTitle(nil), "")
+        // The cover is what the station is around.
+        XCTAssertEqual(HomeLogic.radioArt(seed: seed, tracks: tracks, artistPicture: nil, playlistPicture: nil), "art2")
+        XCTAssertEqual(HomeLogic.radioArt(seed: .init(kind: .track, id: "t3"), tracks: tracks, artistPicture: nil, playlistPicture: nil), "art3")
+        XCTAssertEqual(HomeLogic.radioArt(seed: .init(kind: .artist, id: "a"), tracks: tracks, artistPicture: "photo", playlistPicture: nil), "photo")
+        XCTAssertEqual(HomeLogic.radioArt(seed: .init(kind: .playlist, id: "p"), tracks: tracks, artistPicture: nil, playlistPicture: nil), "art1")
+    }
+
+    func testTopSongsOfAYear() {
+        let made = HomeLogic.topSongs(year: 2026, place: 9, art: "a", currentYear: 2026)
+        XCTAssertEqual(made, .init(title: "Top Songs 2026", sub: "Your most played songs of 2026 so far", art: "a", color: Theme.Fixed.topPalette[1]))
         XCTAssertEqual(HomeLogic.topSongsSub(2024, currentYear: 2026), "The songs you played most in 2024")
     }
 
     func testTotalShortAndMixStats() {
         XCTAssertEqual(HomeLogic.totalShort(ms: 579_400), "9min 39sec")
         XCTAssertEqual(HomeLogic.totalShort(ms: 11_220_000), "3h 7min")
-        XCTAssertEqual(HomeLogic.totalShort(ms: 499), "0min 0sec")
-        XCTAssertEqual(HomeLogic.totalShort(ms: 500), "0min 1sec")
         XCTAssertEqual(HomeLogic.mixStats(sub: "Daft Punk and more", totalMs: 9_060_000), "Daft Punk and more • 2h 31min")
         XCTAssertEqual(HomeLogic.mixStats(sub: "X and more", totalMs: 0), "X and more")
         XCTAssertEqual(HomeLogic.mixStats(sub: nil, totalMs: 60_000), "1min 0sec")
     }
 
-    func testRadarSubtitles() {
-        let r = Release(album_id: "m", title: "New", rtype: "EP", date: "2026-11-01", image: nil, artistId: "a", artistName: "Band")
-        XCTAssertEqual(HomeLogic.radarShelfSub(r), "Band • EP")
-        XCTAssertEqual(HomeLogic.radarOwnedSub(r), "Band • 2026-11-01")
-        XCTAssertEqual(HomeLogic.radarMissingTail(r), " • EP • 2026-11-01")
-        var noType = r; noType.rtype = nil
-        XCTAssertEqual(HomeLogic.radarShelfSub(noType), "Band • Album")
-        XCTAssertEqual(HomeLogic.radarMissingTail(noType), " • 2026-11-01")
-        XCTAssertNotEqual(r.id, Release(album_id: "m", title: "New", artistId: "b").id)
+    func testTimeZoneOffsetIsMinutesBehindUTC() {
+        XCTAssertEqual(HomeLogic.tzOffset(TimeZone(secondsFromGMT: 3600)!), -60)
+        XCTAssertEqual(HomeLogic.tzOffset(TimeZone(secondsFromGMT: -5 * 3600)!), 300)
     }
 
-    func testRequestStateAndLabels() {
-        XCTAssertEqual(HomeLogic.requestState(server: nil, mine: "queued"), "queued")
-        XCTAssertEqual(HomeLogic.requestState(server: "failed", mine: "queued"), "queued")
-        XCTAssertEqual(HomeLogic.requestState(server: "downloading", mine: "queued"), "downloading")
-        XCTAssertEqual(HomeLogic.requestState(server: "failed", mine: nil), "failed")
-        XCTAssertNil(HomeLogic.requestState(server: nil, mine: nil))
-        XCTAssertEqual(HomeLogic.requestUI(nil).label, "Request")
-        XCTAssertEqual(HomeLogic.requestUI("exists").label, "Requested")
-        XCTAssertTrue(HomeLogic.requestUI("downloading").busy)
-        XCTAssertEqual(HomeLogic.requestUI("failed").label, "Retry")
-        XCTAssertFalse(HomeLogic.requestUI("failed").busy)
-        XCTAssertEqual(HomeLogic.requestUI("error").label, "Failed")
-    }
-
-    func testDrawnTilesHaveNoBandAndNoTitle() {
-        let photo = CoverSource.artist(id: "a", image: nil)
-        let drawn = HomeLogic.dailyMixTile(label: "Daily Mix 1", sub: "Drake, Future and more", art: "art_" + String(repeating: "a", count: 40), photo: photo)
-        XCTAssertEqual(drawn.image, .drawn(id: "art_" + String(repeating: "a", count: 40)))
-        XCTAssertNil(drawn.band); XCTAssertNil(drawn.title); XCTAssertTrue(drawn.drawn)
-        XCTAssertEqual(drawn.sub, "Drake, Future and more")
-        // An older server (no art): today's look, photo + band + title.
-        let old = HomeLogic.dailyMixTile(label: "Daily Mix 1", sub: "Drake and more", art: nil, photo: photo)
-        XCTAssertEqual(old.image, photo); XCTAssertEqual(old.band, "Daily Mix 1"); XCTAssertEqual(old.title, "Daily Mix 1"); XCTAssertFalse(old.drawn)
-
-        let st = HomeLogic.stationTile(HomeStation(id: "a", name: "Drake", with: [.init(id: "b", name: "Future"), .init(id: "c", name: "Travis Scott")], color: "#e8115b", art: "art_s"))
-        XCTAssertEqual(st, .init(image: .drawn(id: "art_s"), band: nil, title: nil, sub: "With Future, Travis Scott and more"))
-        let tm = HomeLogic.topMixTile(HomeTopMix(genre: "Hip-Hop", name: "Hip-Hop Mix", artists: [.init(id: "a", name: "Drake"), .init(id: "b", name: "Future")], color: "#1e3264", art: "art_m", day: "2026-11-17"))
-        XCTAssertEqual(tm, .init(image: .drawn(id: "art_m"), band: nil, title: nil, sub: "Drake, Future and more"))
-        XCTAssertNil(HomeLogic.stationSub([]))
-        XCTAssertEqual(HomeLogic.color("#1e3264"), RGB(hex: 0x1e3264))
-        XCTAssertEqual(HomeLogic.color(nil), Theme.Fixed.mixPalette[0])
-    }
-
-    func testRadarShelfOnlyListsReleasesInTheLibrary() {
-        let owned = Release(album_id: "m1", title: "In", artist: nil, rtype: nil, year: nil, date: nil, image: nil, total_tracks: nil,
-                            inLibrary: "al1", localName: nil, artistId: nil, artistName: nil, requestStatus: nil)
-        var missing = owned; missing.album_id = "m2"; missing.inLibrary = nil
-        XCTAssertEqual(HomeLogic.radarShelf([missing, owned]).map(\.album_id), ["m1"])
-        XCTAssertEqual(HomeLogic.sections(filter: .all, counts: .init(radar: HomeLogic.radarShelf([missing]).count)), [.shortcuts])
-    }
-
-    func testRadarReleaseDecodesServerShape() throws {
-        let json = #"{"releases":[{"album_id":"mb1","artist":"Band","title":"New","rtype":"Single","year":2026,"date":"2026-10-30","image":"https://x.invalid/a.jpg","total_tracks":1,"secondary":[],"artistId":"a1","artistName":"Band","inLibrary":null,"localName":null,"requestStatus":"queued"}]}"#
-        struct R: Decodable { var releases: [Release] }
-        let r = try JSONDecoder().decode(R.self, from: Data(json.utf8)).releases
-        XCTAssertEqual(r.first?.artistName, "Band")
-        XCTAssertEqual(r.first?.requestStatus, "queued")
-        XCTAssertNil(r.first?.inLibrary)
+    func testAPageKnowsItsOwnPlayContext() {
+        let mine = PlayBody.Source.tracks(.init(ids: ["1"], name: "Daily Mix 1"))
+        XCTAssertTrue(HomeMixPage.isContext(PlayContext(kind: .tracks, id: nil, name: "Daily Mix 1"), source: mine))
+        XCTAssertFalse(HomeMixPage.isContext(PlayContext(kind: .tracks, id: nil, name: "Daily Mix 2"), source: mine))
+        XCTAssertFalse(HomeMixPage.isContext(nil, source: mine))
+        // A list without a name is nobody's.
+        XCTAssertFalse(HomeMixPage.isContext(PlayContext(kind: .tracks, id: nil, name: nil), source: .tracks(.init(ids: ["1"]))))
+        let station = PlayBody.Source.radio(.init(seed: .init(kind: .artist, id: "ar1")))
+        XCTAssertTrue(HomeMixPage.isContext(PlayContext(kind: .radio, id: "artist:ar1", name: "X Radio"), source: station))
+        XCTAssertFalse(HomeMixPage.isContext(PlayContext(kind: .radio, id: "track:ar1", name: nil), source: station))
     }
 }

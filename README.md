@@ -67,6 +67,9 @@ version is on `main`.
 - Your Library folders can hold folders, five levels deep.
 - A playlist file (.m3u8) into an account's playlists:
   `slopify import-m3u <account> <file> [--folder "A/B"] [--replace] [--dry-run]`.
+- Two-step sign-in: a code from any authenticator app after the password,
+  with recovery codes. Locked out: an admin turns it off for the account, or
+  `slopify reset-two-step <account>`.
 - Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
   Plays wait in a queue until the service has taken them; a play is sent
   once half the song or four minutes were heard.

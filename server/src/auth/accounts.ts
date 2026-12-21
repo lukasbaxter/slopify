@@ -4,9 +4,10 @@ import crypto from 'node:crypto';
 import type { DeviceKind, Role } from '@slopify/contract';
 import type { Config } from '../core/config.ts';
 import type { Db } from '../core/db.ts';
-import { badRequest, conflict, forbidden, notFound, tooMany, unauthorized } from '../core/errors.ts';
+import { badRequest, conflict, forbidden, HttpError, notFound, tooMany, unauthorized } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import { hashPassword, temporaryPassword, verifyPassword } from './passwords.ts';
+import { hashRecoveryCode, looksLikeRecoveryCode, newRecoveryCodes, newSecret, setupUri, verifyCode } from './totp.ts';
 
 export interface Account {
   id: string;
@@ -14,6 +15,8 @@ export interface Account {
   role: Role;
   mustChangePassword: boolean;
   avatar: string | null;
+  /** Signing in takes a code from an authenticator app as well. */
+  twoStep: boolean;
 }
 
 interface UserRow {
@@ -25,6 +28,10 @@ interface UserRow {
   created_at: number;
   last_seen_at: number | null;
   avatar: string | null;
+  totp_secret: string | null;
+  totp_pending: string | null;
+  totp_last_step: number;
+  email: string | null;
 }
 
 const toAccount = (r: UserRow): Account => ({
@@ -33,6 +40,7 @@ const toAccount = (r: UserRow): Account => ({
   role: r.role,
   mustChangePassword: r.must_change_password === 1,
   avatar: r.avatar ?? null,
+  twoStep: r.totp_secret != null,
 });
 
 const sha256 = (s: string) => crypto.createHash('sha256').update(s).digest('hex');
@@ -76,6 +84,8 @@ export class Accounts {
   async login(input: {
     username: string;
     password: string;
+    /** From the authenticator app, or a recovery code. */
+    code?: string | undefined;
     device: string;
     kind: DeviceKind;
     address: string;
@@ -90,6 +100,14 @@ export class Accounts {
     if (!row || !ok) {
       miss();
       throw unauthorized('Wrong username or password');
+    }
+    if (row.totp_secret) {
+      // Said only to someone who knows the password. Asking is not a failed try; a wrong code is.
+      if (!input.code?.trim()) throw new HttpError(401, 'code_required', 'Enter the code from your authenticator app');
+      if (!this.useCode(row, input.code)) {
+        miss();
+        throw new HttpError(401, 'code_wrong', 'That code is not right');
+      }
     }
     this.misses.delete(key);
 
@@ -239,6 +257,121 @@ export class Accounts {
     });
   }
 
+  // --- two-step sign-in --------------------------------------------------
+
+  /** True when the code is right. It is used up: the same one never works again. */
+  private useCode(row: UserRow, given: string): boolean {
+    const code = given.replace(/\s/g, '');
+    if (!row.totp_secret) return false;
+    if (looksLikeRecoveryCode(code)) {
+      return this.db.run('DELETE FROM recovery_codes WHERE user_id = ? AND code_hash = ?', row.id, hashRecoveryCode(code)) === 1;
+    }
+    const step = verifyCode(row.totp_secret, code, row.totp_last_step, this.now());
+    if (step === null) return false;
+    this.db.run('UPDATE users SET totp_last_step = ? WHERE id = ?', step, row.id);
+    return true;
+  }
+
+  private async mustKnowPassword(userId: string, password: string): Promise<UserRow> {
+    const row = this.mustFind(userId);
+    const key = `two-step|${userId}`;
+    const miss = this.attempt(key);
+    if (!(await verifyPassword(row.password_hash, password))) {
+      miss();
+      throw unauthorized('The password is wrong');
+    }
+    return row;
+  }
+
+  twoStep(userId: string) {
+    const row = this.mustFind(userId);
+    const left = this.db.get<{ n: number }>('SELECT COUNT(*) AS n FROM recovery_codes WHERE user_id = ?', userId)!.n;
+    return { enabled: row.totp_secret != null, recoveryCodesLeft: left };
+  }
+
+  /** First half of turning it on: a secret for the authenticator app. Nothing changes until a code from it is given. */
+  async startTwoStep(userId: string, password: string) {
+    const row = await this.mustKnowPassword(userId, password);
+    if (row.totp_secret) throw conflict('Two-step sign-in is on already');
+    const secret = newSecret();
+    this.db.run('UPDATE users SET totp_pending = ? WHERE id = ?', secret, userId);
+    return { secret, uri: setupUri(secret, row.name, this.config.serverName || 'Slopify') };
+  }
+
+  /** Second half: a code proves the app has the secret. Returns the recovery codes, shown this once. */
+  confirmTwoStep(userId: string, given: string): { recoveryCodes: string[] } {
+    const row = this.mustFind(userId);
+    if (row.totp_secret) throw conflict('Two-step sign-in is on already');
+    if (!row.totp_pending) throw badRequest('Start setting it up first');
+    const miss = this.attempt(`two-step|${userId}`);
+    const step = verifyCode(row.totp_pending, given.replace(/\s/g, ''), 0, this.now());
+    if (step === null) {
+      miss();
+      throw new HttpError(401, 'code_wrong', 'That code is not right');
+    }
+    return this.db.transaction(() => {
+      this.db.run('UPDATE users SET totp_secret = totp_pending, totp_pending = NULL, totp_last_step = ? WHERE id = ?', step, userId);
+      return { recoveryCodes: this.freshRecoveryCodes(userId) };
+    });
+  }
+
+  private freshRecoveryCodes(userId: string): string[] {
+    const codes = newRecoveryCodes();
+    this.db.run('DELETE FROM recovery_codes WHERE user_id = ?', userId);
+    for (const code of codes) this.db.run('INSERT INTO recovery_codes (user_id, code_hash) VALUES (?, ?)', userId, hashRecoveryCode(code));
+    return codes;
+  }
+
+  /** New recovery codes; the old ones stop working. */
+  async newRecoveryCodes(userId: string, password: string) {
+    const row = await this.mustKnowPassword(userId, password);
+    if (!row.totp_secret) throw badRequest('Two-step sign-in is not on');
+    return this.db.transaction(() => ({ recoveryCodes: this.freshRecoveryCodes(userId) }));
+  }
+
+  /** Off again, by the person: takes the password and a code. */
+  async stopTwoStep(userId: string, password: string, code: string) {
+    const row = await this.mustKnowPassword(userId, password);
+    if (!row.totp_secret) return;
+    if (!this.useCode(row, code)) {
+      this.attempt(`two-step|${userId}`)();
+      throw new HttpError(401, 'code_wrong', 'That code is not right');
+    }
+    this.clearTwoStep(userId);
+  }
+
+  /** Off, by an admin or the command line, for someone who lost phone and codes. They are signed out everywhere. */
+  resetTwoStep(id: string): Account {
+    const row = this.mustFind(id);
+    this.db.transaction(() => {
+      this.clearTwoStep(id);
+      this.db.run('DELETE FROM tokens WHERE user_id = ?', id);
+    });
+    return toAccount({ ...row, totp_secret: null });
+  }
+
+  resetTwoStepByName(name: string): Account {
+    const row = this.db.get<UserRow>('SELECT * FROM users WHERE name = ?', name);
+    if (!row) throw notFound('account');
+    return this.resetTwoStep(row.id);
+  }
+
+  private clearTwoStep(userId: string) {
+    this.db.run('UPDATE users SET totp_secret = NULL, totp_pending = NULL, totp_last_step = 0 WHERE id = ?', userId);
+    this.db.run('DELETE FROM recovery_codes WHERE user_id = ?', userId);
+  }
+
+  /** The account's address, which only an admin sets. Null: none. */
+  setEmail(id: string, email: string | null) {
+    this.mustFind(id);
+    const clean = email?.trim().toLowerCase() || null;
+    if (clean && this.db.get('SELECT 1 FROM users WHERE lower(email) = ? AND id != ?', clean, id)) {
+      throw conflict('Another account has that address');
+    }
+    this.db.run('UPDATE users SET email = ? WHERE id = ?', clean, id);
+    return this.listUsers().find((u) => u.id === id)!;
+  }
+
   listDevices(userId: string, currentTokenId: string) {
     return this.db
       .all<{ id: string; device: string; kind: DeviceKind; created_at: number; last_seen_at: number; expires_at: number }>(
@@ -280,6 +413,7 @@ export class Accounts {
       ...toAccount(r),
       createdAt: r.created_at,
       lastSeenAt: r.last_seen_at,
+      email: r.email ?? null,
     }));
   }
 

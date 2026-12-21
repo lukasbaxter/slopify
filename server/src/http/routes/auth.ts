@@ -9,7 +9,7 @@ export function registerAuthRoutes(implement: Implement, { accounts, audit, artw
     try {
       return await accounts.login({ ...body, address: req.from });
     } catch (err) {
-      if (err instanceof HttpError && err.status === 401) {
+      if (err instanceof HttpError && err.status === 401 && err.code !== 'code_required') {
         audit.record({ event: 'login.failed', target: body.username, address: req.from });
         if (blocklist.failed(req.from, body.username)) audit.record({ event: 'address.blocked', target: req.from, address: req.from });
       }
@@ -59,6 +59,34 @@ export function registerAuthRoutes(implement: Implement, { accounts, audit, artw
     await accounts.changePassword(user, tokenId, body.current, body.password);
     audit.record({ event: 'password.changed', actor: user, target: user.id, address: req.from });
     return OK;
+  });
+
+  implement(routes.twoStep, ({ user }) => accounts.twoStep(user.id));
+  implement(routes.startTwoStep, ({ user, body }) => accounts.startTwoStep(user.id, body.password));
+  implement(routes.enableTwoStep, ({ user, body, req }) => {
+    const codes = accounts.confirmTwoStep(user.id, body.code);
+    audit.record({ event: 'two-step.on', actor: user, target: user.name, address: req.from });
+    return codes;
+  });
+  implement(routes.disableTwoStep, async ({ user, body, req }) => {
+    await accounts.stopTwoStep(user.id, body.password, body.code);
+    audit.record({ event: 'two-step.off', actor: user, target: user.name, address: req.from });
+    return OK;
+  });
+  implement(routes.newRecoveryCodes, async ({ user, body, req }) => {
+    const codes = await accounts.newRecoveryCodes(user.id, body.password);
+    audit.record({ event: 'two-step.recovery-codes', actor: user, target: user.name, address: req.from });
+    return codes;
+  });
+  implement(routes.resetUserTwoStep, ({ user, params, req }) => {
+    const changed = accounts.resetTwoStep(params.id);
+    audit.record({ event: 'two-step.reset', actor: user, target: changed.name, address: req.from });
+    return changed;
+  });
+  implement(routes.setUserEmail, ({ user, params, body, req }) => {
+    const changed = accounts.setEmail(params.id, body.email);
+    audit.record({ event: 'user.email', actor: user, target: changed.name, address: req.from });
+    return changed;
   });
 
   implement(routes.devices, ({ user, tokenId }) => accounts.listDevices(user.id, tokenId));

@@ -3,6 +3,7 @@
 //   slopify reset-password [name]   new temporary password for an account
 //   slopify users                   list the accounts
 //   slopify import-old <file>       bring accounts, likes, playlists and plays over from an old Slopify database
+//   slopify reset-two-step <name>   turn two-step sign-in off for someone who lost phone and recovery codes
 //   slopify import-m3u <account> <file.m3u8> [--name N] [--folder "A/B"] [--replace] [--dry-run]
 //                                   a playlist file into that account's playlists
 //   slopify unblock [address]       list the addresses blocked after failed sign-ins, or let one in again
@@ -28,6 +29,17 @@ async function main(): Promise<number> {
       console.log(`Account:            ${user.name}`);
       console.log(`Temporary password: ${temporaryPassword}`);
       console.log('It is signed out everywhere and must choose a new password at the next sign-in.');
+      services.db.close();
+      return 0;
+    }
+    case 'reset-two-step': {
+      if (!args[0]) {
+        console.error('Usage: slopify reset-two-step <account>');
+        return 2;
+      }
+      const services = createServices(config);
+      const user = services.accounts.resetTwoStepByName(args[0]);
+      console.log(`${user.name} signs in with the password alone again, and is signed out everywhere.`);
       services.db.close();
       return 0;
     }

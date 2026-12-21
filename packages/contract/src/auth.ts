@@ -12,6 +12,7 @@ export const User = z
     role: Role,
     mustChangePassword: z.boolean(),
     avatar: z.string().nullable().describe('A picture id for /art, or null'),
+    twoStep: z.boolean().describe('Signing in takes a code from an authenticator app as well'),
   })
   .meta({ id: 'User' });
 export type User = z.infer<typeof User>;
@@ -42,6 +43,7 @@ export const Device = z
 export const AdminUser = User.extend({
   createdAt: Timestamp,
   lastSeenAt: Timestamp.nullable(),
+  email: z.string().nullable().describe('Set by an admin. Nothing is sent to it; single sign-on finds the account by it.'),
 }).meta({ id: 'AdminUser' });
 
 const Password = z.string().min(8).max(256);
@@ -52,6 +54,10 @@ const Username = z
   .max(64)
   .regex(/^[^\s/\\@:]+$/, 'No spaces or / \\ @ :');
 const UserIdParams = z.object({ id: z.string() });
+const Code = z.string().trim().min(6).max(24);
+const RecoveryCodes = z
+  .object({ recoveryCodes: z.array(z.string()).describe('Each works once in place of a code. Shown only now.') })
+  .meta({ id: 'RecoveryCodes' });
 
 /** A new or reset account comes with a temporary password the person must replace. */
 const TemporaryPassword = z
@@ -66,10 +72,14 @@ export const authRoutes = {
     method: 'POST',
     path: '/auth/login',
     access: 'public',
-    summary: 'Sign in. The token goes in the Authorization header: "Bearer <token>".',
+    summary:
+      'Sign in. The token goes in the Authorization header: "Bearer <token>". ' +
+      'An account with two-step sign-in answers 401 `code_required` to the right password: ask for the code and send all three again. ' +
+      'A wrong code is 401 `code_wrong`.',
     body: z.object({
       username: z.string().min(1).max(64),
       password: z.string().min(1).max(256),
+      code: Code.optional().describe('From the authenticator app, or a recovery code'),
       device: z.string().max(80).default('').describe('Name shown in the device list'),
       kind: SignInKind.default('web'),
     }),
@@ -139,6 +149,50 @@ export const authRoutes = {
     summary: 'Remove the profile picture',
     changes: 'profile',
     response: User,
+  }),
+  twoStep: route({
+    id: 'getTwoStep', method: 'GET', path: '/auth/two-step', access: 'user',
+    summary: 'Whether signing in to this account takes a code as well, and how many recovery codes are left',
+    response: z.object({ enabled: z.boolean(), recoveryCodesLeft: z.number().int() }),
+  }),
+  startTwoStep: route({
+    id: 'startTwoStep', method: 'POST', path: '/auth/two-step/setup', access: 'user',
+    summary:
+      'Begin turning two-step sign-in on: a secret for an authenticator app, as text and as the address a QR code holds. ' +
+      'Nothing changes until `/auth/two-step/enable` gets a code made from it.',
+    body: z.object({ password: z.string().min(1).max(256) }),
+    response: z.object({ secret: z.string(), uri: z.string() }),
+  }),
+  enableTwoStep: route({
+    id: 'enableTwoStep', method: 'POST', path: '/auth/two-step/enable', access: 'user', changes: 'profile',
+    summary: 'Turn two-step sign-in on, with a code from the app that was just set up. Answers the recovery codes.',
+    body: z.object({ code: Code }),
+    response: RecoveryCodes,
+  }),
+  disableTwoStep: route({
+    id: 'disableTwoStep', method: 'POST', path: '/auth/two-step/disable', access: 'user', changes: 'profile',
+    summary: 'Turn two-step sign-in off. Takes the password and a code (or a recovery code).',
+    body: z.object({ password: z.string().min(1).max(256), code: Code }),
+    response: Ok,
+  }),
+  newRecoveryCodes: route({
+    id: 'newRecoveryCodes', method: 'POST', path: '/auth/two-step/recovery-codes', access: 'user',
+    summary: 'New recovery codes. The old ones stop working.',
+    body: z.object({ password: z.string().min(1).max(256) }),
+    response: RecoveryCodes,
+  }),
+  resetUserTwoStep: route({
+    id: 'resetUserTwoStep', method: 'DELETE', path: '/users/:id/two-step', access: 'admin',
+    summary: 'Turn two-step sign-in off for someone who lost their phone and their recovery codes. They are signed out everywhere.',
+    params: UserIdParams,
+    response: User,
+  }),
+  setUserEmail: route({
+    id: 'setUserEmail', method: 'PUT', path: '/users/:id/email', access: 'admin',
+    summary: "An account's address, or null for none. Only admins see or set it.",
+    params: UserIdParams,
+    body: z.object({ email: z.email().max(254).nullable() }),
+    response: AdminUser,
   }),
   devices: route({
     id: 'listDevices',

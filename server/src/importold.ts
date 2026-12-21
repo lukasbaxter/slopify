@@ -152,7 +152,12 @@ function run(db: Db, config: Config, old: DatabaseSync, now: number): ImportRepo
           const t = track.get(id);
           if (t) report.hidden += db.run('INSERT OR IGNORE INTO track_dislikes (user_id, track_id, disliked_at) VALUES (?, ?, ?)', u, t, p.updated);
         }
-        const { dislikes: _, libraryOrder: __, ...rest } = prefs;
+        // The old server kept the account's address among the settings.
+        if (typeof prefs.email === 'string' && /^[^@\s]+@[^@\s]+$/.test(prefs.email.trim())) {
+          const email = prefs.email.trim().toLowerCase();
+          if (!db.get('SELECT 1 FROM users WHERE lower(email) = ?', email)) db.run('UPDATE users SET email = ? WHERE id = ? AND email IS NULL', email, u);
+        }
+        const { dislikes: _, libraryOrder: __, email: ___, ...rest } = prefs;
         db.run('INSERT OR IGNORE INTO prefs (user_id, json, updated_at) VALUES (?, ?, ?)', u, JSON.stringify(rest), p.updated);
       }
     }

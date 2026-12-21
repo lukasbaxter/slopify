@@ -86,10 +86,8 @@ export const readTags: TagReader = async (file) => {
   const c = meta.common;
   const f = meta.format;
   // Under a second, in a file too big for that: do not believe it.
-  if ((f.duration ?? 0) < 1 && (await fs.stat(file)).size > 64 * 1024) {
-    const seconds = await probedSeconds(file);
-    if (seconds) f.duration = seconds;
-  }
+  let seconds = f.duration ?? 0;
+  if (seconds < 1 && (await fs.stat(file)).size > 64 * 1024) seconds = (await probedSeconds(file)) ?? seconds;
   const artists = splitArtists(c.artists, c.artist);
   return {
     // A file with no tags is named after itself and filed under its folder.
@@ -101,7 +99,7 @@ export const readTags: TagReader = async (file) => {
     discNo: whole(c.discNumber),
     year: whole(c.year),
     genres: [...new Set((c.genres ?? []).map((g) => g.trim()).filter(Boolean))],
-    durationMs: Math.round((f.duration ?? 0) * 1000),
+    durationMs: Math.round(seconds * 1000),
     codec: f.codec ?? null,
     bitrate: whole(f.bitrate),
     sampleRate: whole(f.sampleRate),

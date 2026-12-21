@@ -4,6 +4,7 @@ import path from 'node:path';
 import { Accounts } from './auth/accounts.ts';
 import { Audit } from './auth/audit.ts';
 import { Events } from './core/events.ts';
+import { VERSION } from './core/version.ts';
 import type { Config } from './core/config.ts';
 import { openDb } from './core/db.ts';
 import type { Services } from './http/app.ts';
@@ -11,6 +12,8 @@ import { Artwork } from './library/artwork.ts';
 import { Library } from './library/library.ts';
 import { Scanner } from './library/scanner.ts';
 import { readTags, type TagReader } from './library/tags.ts';
+import { Lrclib } from './lyrics/lrclib.ts';
+import { Lyrics, type LyricsProvider } from './lyrics/lyrics.ts';
 import { FfmpegPool } from './playback/ffmpeg.ts';
 import { Loudness } from './playback/loudness.ts';
 import { Sources } from './playback/sources.ts';
@@ -30,6 +33,8 @@ export interface ServiceOptions {
   log?: (message: string) => void;
   /** Tests replace how a file's tags are read. */
   readTags?: TagReader;
+  /** Tests replace where lyrics are looked up. */
+  lyricsProviders?: LyricsProvider[];
 }
 
 export function createServices(config: Config, options: ServiceOptions = {}): Services {
@@ -65,9 +70,18 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const playlists = new Playlists(db, library, artwork, now);
   const likes = new Likes(db, library, now);
   const loudness = new Loudness({ db, sources, pool, now, log });
+  const lyrics = new Lyrics({
+    db,
+    musicDir: config.musicDir,
+    providers: options.lyricsProviders ?? (config.lrclibUrl ? [new Lrclib(config.lrclibUrl, `Slopify/${VERSION}`)] : []),
+    saveToLibrary: config.saveToLibrary,
+    now,
+    log,
+  });
   const scheduler = new Scheduler(db, now, log);
-  addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness });
+  addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics });
   return {
+    lyrics,
     loudness,
     scheduler,
     config,

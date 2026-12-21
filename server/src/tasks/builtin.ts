@@ -1,13 +1,14 @@
 // The tasks the server ships with. Each feature adds its own here.
 import type { Config } from '../core/config.ts';
 import type { Scanner } from '../library/scanner.ts';
+import type { Lyrics } from '../lyrics/lyrics.ts';
 import type { Loudness } from '../playback/loudness.ts';
 import type { Transcoder } from '../playback/transcoder.ts';
 import type { Scheduler } from './scheduler.ts';
 
 const gb = (bytes: number) => `${(bytes / 1024 ** 3).toFixed(1)} GB`;
 
-export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder; loudness: Loudness }) {
+export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scanner: Scanner; transcoder: Transcoder; loudness: Loudness; lyrics: Lyrics }) {
   scheduler.add({
     id: 'scan',
     name: 'Scan library',
@@ -68,6 +69,33 @@ export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scann
       };
       await Promise.all(Array.from({ length: ctx.setting<number>('workers') }, worker));
       return `${done} measured${failed ? `, ${failed} could not be measured` : ''}`;
+    },
+  });
+
+  scheduler.add({
+    id: 'lyrics',
+    name: 'Fetch lyrics',
+    description:
+      'Looks for the lyrics of songs that have none: a .lrc beside the song, the song\'s own tags, then the lyrics server. ' +
+      'A song with none is tried again daily for a week, then weekly.',
+    schedule: { mode: 'interval', hours: 6 },
+    settings: [
+      { key: 'online', label: 'Ask the lyrics server', help: 'Off: only files and tags are read.', type: 'toggle', default: true },
+      { key: 'perRun', label: 'Songs per run', type: 'number', min: 10, max: 100000, default: 2000 },
+    ],
+    info: () => {
+      const c = o.lyrics.counts();
+      return `${c.withLyrics.toLocaleString('en')} of ${c.songs.toLocaleString('en')} songs have lyrics, ${c.instrumental.toLocaleString('en')} are instrumental`;
+    },
+    async run(ctx) {
+      const ids = o.lyrics.pending(ctx.setting<number>('perRun'));
+      let found = 0;
+      for (const [i, id] of ids.entries()) {
+        const doc = await o.lyrics.get(id, { localOnly: !ctx.setting<boolean>('online') }).catch(() => null);
+        if (doc) found++;
+        if (i % 20 === 0) ctx.step(`${i} of ${ids.length}`, i / ids.length);
+      }
+      return ids.length ? `${found} of ${ids.length} songs got lyrics` : 'Nothing to look for';
     },
   });
 }

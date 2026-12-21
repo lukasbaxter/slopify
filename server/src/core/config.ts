@@ -14,8 +14,16 @@ export interface Config {
   cacheMaxBytes: number;
   /** Songs being prepared at once for someone waiting to hear them. */
   transcodeConcurrency: number;
-  /** The music library. Only read, never written. */
+  /** The music library. */
   musicDir: string;
+  /**
+   * Lyrics and pictures that were looked up are also saved beside the music
+   * (a .lrc next to the song), so other players have them too. Nothing that
+   * is already there is ever overwritten. Has no effect on a read-only library.
+   */
+  saveToLibrary: boolean;
+  /** An LRCLIB server to ask for lyrics. Empty: do not ask one. */
+  lrclibUrl: string;
   /** Files read at once during a scan. */
   scanConcurrency: number;
   /** Name of the first admin, created when there are no accounts. */
@@ -45,6 +53,8 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
     cacheMaxBytes: int(env.CACHE_MAX_GB, 60) * 1024 ** 3,
     transcodeConcurrency: int(env.TRANSCODE_CONCURRENCY, 2),
     musicDir: path.resolve(env.MUSIC_DIR ?? './music'),
+    saveToLibrary: (env.SAVE_TO_LIBRARY ?? '1') !== '0',
+    lrclibUrl: env.LRCLIB_URL ?? 'https://lrclib.net',
     scanConcurrency: int(env.SCAN_CONCURRENCY, 4),
     adminUser: env.ADMIN_USER ?? 'admin',
     adminPassword: env.ADMIN_PASSWORD ?? '',

@@ -24,6 +24,9 @@ version is on `main`.
 - Volume normalisation: every song is measured once (EBU R128); tracks
   carry their gain, and streams can be encoded with it for players that
   cannot scale audio themselves.
+- Lyrics: a `.lrc` beside the song, the song's own tags, then an LRCLIB
+  server; line-timed and word- or character-timed (karaoke). What is looked
+  up is saved beside the song.
 - Per account: liked songs, saved albums, followed artists, playlists, the
   play log with Home, top songs of each year and listening statistics, and
   settings shared between devices, and Your Library in the person's own
@@ -53,6 +56,8 @@ password is printed in the log once.
 | `DATA_DIR` | `./data` | The database and cover art live here |
 | `MUSIC_DIR` | `./music` | The music folder. Read, never written. |
 | `SCAN_CONCURRENCY` | `4` | Files read at once during a scan |
+| `SAVE_TO_LIBRARY` | `1` | Lyrics that were looked up are also saved beside the music as `.lrc`. Never overwrites. `0`: the library is never written. |
+| `LRCLIB_URL` | `https://lrclib.net` | The lyrics server to ask. Empty: none. |
 | `CACHE_DIR` | `DATA_DIR/cache` | Transcoded streams. Can be deleted at any time. Put it on a fast disk. |
 | `CACHE_MAX_GB` | `60` | The cache never grows past this; the least recently used goes first |
 | `TRANSCODE_CONCURRENCY` | `2` | Songs prepared at once for someone waiting to hear them |

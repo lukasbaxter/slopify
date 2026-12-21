@@ -21,12 +21,15 @@ import type { Scanner } from '../library/scanner.ts';
 import { registerAuthRoutes } from './routes/auth.ts';
 import type { Audit } from '../auth/audit.ts';
 import type { Events } from '../core/events.ts';
+import { VERSION } from '../core/version.ts';
+import type { Lyrics } from '../lyrics/lyrics.ts';
 import type { FfmpegPool } from '../playback/ffmpeg.ts';
 import type { Loudness } from '../playback/loudness.ts';
 import type { Sources } from '../playback/sources.ts';
 import type { Tickets } from '../playback/tickets.ts';
 import type { Transcoder } from '../playback/transcoder.ts';
 import { registerLibraryRoutes } from './routes/library.ts';
+import { registerLyricsRoutes } from './routes/lyrics.ts';
 import type { Scheduler } from '../tasks/scheduler.ts';
 import type { Likes } from '../user/likes.ts';
 import type { Playlists } from '../user/playlists.ts';
@@ -40,7 +43,7 @@ import { registerTaskRoutes } from './routes/tasks.ts';
 import { registerUserDataRoutes } from './routes/userdata.ts';
 import { registerSystemRoutes } from './routes/system.ts';
 
-export const VERSION = '0.2.0-dev';
+export { VERSION } from '../core/version.ts';
 
 /** The parts of the server a route handler may use. */
 export interface Services {
@@ -55,6 +58,7 @@ export interface Services {
   tickets: Tickets;
   pool: FfmpegPool;
   loudness: Loudness;
+  lyrics: Lyrics;
   likes: Likes;
   playlists: Playlists;
   plays: Plays;
@@ -230,6 +234,7 @@ export async function buildApp(services: Services) {
   registerListeningRoutes(implement, services);
   registerYourLibraryRoutes(implement, services);
   registerTaskRoutes(implement, services);
+  registerLyricsRoutes(implement, services);
 
   // The server must do everything the contract promises.
   const missing = Object.values(contractRoutes).filter((r) => !implemented.has(r.id));

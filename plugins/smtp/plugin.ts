@@ -25,9 +25,9 @@ export default {
         { value: 'none', label: 'None (port 25, a server on this machine)' },
       ],
     },
-    { key: 'username', label: 'Username', help: 'Empty: the server asks for no sign-in.', type: 'text', default: '', maxLength: 254 },
+    { key: 'username', label: 'Username', help: 'The mailbox Slopify signs into, and the address its mail comes from. Empty: the server asks for no sign-in.', type: 'text', default: '', placeholder: 'music@example.org', maxLength: 254 },
     { key: 'password', label: 'Password', type: 'secret' },
-    { key: 'from', label: 'Send from', help: 'The address the mail comes from.', type: 'text', default: '', placeholder: 'music@example.org', maxLength: 254 },
+    { key: 'from', label: 'Send from', help: 'Only when the mail comes from another address than the username.', type: 'text', default: '', maxLength: 254 },
   ],
   setup(host) {
     const server: MailServer = {
@@ -37,10 +37,10 @@ export default {
       username: host.setting('username'),
       password: host.setting('password'),
     };
-    const from = host.setting('from').trim();
+    const from = host.setting('from').trim() || server.username.trim();
     // Not set up yet: it sends nothing, and the server offers nothing that needs mail.
     if (!server.host || !from) return {};
-    if (!isAddress(from)) throw new Error('"Send from" is not an address');
+    if (!isAddress(from)) throw new Error(host.setting('from').trim() ? '"Send from" is not an address' : 'The username is not an address: fill in "Send from" too');
     return {
       sendMail: (message) => sendMail(server, { from, fromName: message.senderName, to: message.to, subject: message.subject, text: message.text }),
     };
@@ -49,14 +49,13 @@ export default {
     {
       id: 'test',
       label: 'Send a test message',
-      help: 'To see that mail arrives. What the mail server says when it does not is shown as it is.',
-      input: [{ key: 'to', label: 'To', type: 'text', default: '', placeholder: 'you@example.org', maxLength: 254 }],
-      async run(_host, values, provides) {
-        if (!provides.sendMail) throw new Error('Fill in the mail server and the address to send from first.');
-        const to = String(values.to ?? '').trim();
-        if (!isAddress(to)) throw new Error('That is not an address');
+      help: 'Slopify mails its own mailbox, to see that mail goes out. What the mail server says when it does not is shown as it is.',
+      async run(host, _values, provides) {
+        if (!provides.sendMail) throw new Error('Fill in the mail server and the username first.');
+        // To the mailbox itself: it is the one address known to exist.
+        const to = host.setting('from').trim() || host.setting('username').trim();
         await provides.sendMail({ to, senderName: 'Slopify', subject: 'Slopify: mail works', text: 'This is the test message you asked Slopify to send.\n\nMail from this server works.\n' });
-        return `Sent to ${to}.`;
+        return `Sent to ${to}. Look in that mailbox.`;
       },
     },
   ],

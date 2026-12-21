@@ -14,7 +14,7 @@ const column = { flexBasis: '100%', display: 'flex', flexDirection: 'column', ga
 
 // One of a plugin's buttons. What it asks for first is filled in beside it;
 // what the plugin answers is shown under it, in the plugin's own words.
-function PluginAction({ plugin, action }: { plugin: Plugin; action: Action }) {
+function PluginAction({ plugin, action, unsaved }: { plugin: Plugin; action: Action; unsaved: boolean }) {
   const { busy, run } = useRun();
   const [values, setValues] = useState<Record<string, SettingValue>>({});
   const [said, setSaid] = useState<{ ok: boolean; message: string } | null>(null);
@@ -29,10 +29,48 @@ function PluginAction({ plugin, action }: { plugin: Plugin; action: Action }) {
       ))}
       <div className="task-set" style={{ cursor: 'default' }}>
         <span><b>{action.label}</b>{action.help && <small>{action.help}</small>}</span>
-        <button type="button" className="btn-secondary" style={{ padding: '6px 12px', fontSize: 13, flex: 'none' }} disabled={busy} onClick={press}>{busy ? t('Running…') : action.label}</button>
+        <button type="button" className="btn-secondary" style={{ padding: '6px 12px', fontSize: 13, flex: 'none' }} disabled={busy || unsaved} title={unsaved ? t('Save the settings first') : undefined} onClick={press}>{busy ? t('Running…') : action.label}</button>
       </div>
       {said && <div className={`settings-hint ${said.ok ? 'logs-sent' : 'logs-error'}`} style={{ margin: 0 }}>{said.message}</div>}
     </>
+  );
+}
+
+// A plugin's own settings. Nothing is sent until Save is pressed, and the
+// button says which of the two it is: something to save, or all saved.
+function PluginSettings({ plugin, took }: { plugin: Plugin; took: (out: Plugin) => void }) {
+  const { busy, run } = useRun();
+  const [draft, setDraft] = useState<Record<string, SettingValue>>({});
+  const [round, setRound] = useState(0);
+  const unsaved = Object.keys(draft).length > 0;
+  const change = (s: Plugin['settings'][number], value: SettingValue) => setDraft((before) => {
+    const next = { ...before, [s.key]: value };
+    // Back to what is saved: nothing to save for it.
+    if (s.type !== 'secret' && JSON.stringify(value) === JSON.stringify(s.value)) delete next[s.key];
+    return next;
+  });
+  const save = () => void run(t('Could not save'), async () => {
+    took(await call(routes.setPlugin, { params: { id: plugin.id }, body: { values: draft } }));
+    setDraft({});
+    setRound((n) => n + 1);
+  }, t('Saved'));
+  const discard = () => { setDraft({}); setRound((n) => n + 1); };
+  return (
+    <div style={column}>
+      <p className="task-pop-desc">{plugin.description}</p>
+      {plugin.settings.map((s) => (
+        <SettingField key={`${s.key}-${round}`} live scope={`plugin-${plugin.id}`} onSave={(_, v) => change(s, v)}
+          s={(s.type === 'secret' || !(s.key in draft) ? s : { ...s, value: draft[s.key] }) as typeof s} />
+      ))}
+      {plugin.settings.length > 0 && (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <button type="button" className="primary" disabled={busy || !unsaved} onClick={save}>{busy ? t('Saving…') : unsaved ? t('Save') : t('Saved')}</button>
+          {unsaved && <button type="button" className="btn-secondary" disabled={busy} onClick={discard}>{t('Discard changes')}</button>}
+          {unsaved && <small style={{ color: 'var(--fg-dim)' }}>{t('Not saved yet')}</small>}
+        </div>
+      )}
+      {plugin.actions.map((a) => <PluginAction key={a.id} plugin={plugin} action={a} unsaved={unsaved} />)}
+    </div>
   );
 }
 
@@ -42,11 +80,6 @@ export function Plugins() {
   const took = (out: Plugin) => setValue((all) => (all || []).map((p) => (p.id === out.id ? out : p)));
   const save = (plugin: Plugin, body: { enabled?: boolean; values?: Record<string, SettingValue> }, failed: string) =>
     call(routes.setPlugin, { params: { id: plugin.id }, body }).then(took).catch((e: Error) => { warn(`${failed}: ${e.message}`); void reload(); });
-  // A setting shows at once and the answer reconciles, like a task's.
-  const onSetting = (plugin: Plugin, key: string, value: SettingValue) => {
-    took({ ...plugin, settings: plugin.settings.map((s) => (s.key !== key ? s : s.type === 'secret' ? { ...s, set: value !== '' } : ({ ...s, value } as typeof s))) });
-    void save(plugin, { values: { [key]: value } }, t('Could not save that setting'));
-  };
   return (
     <Section id="plugins" title={t('Plugins')} admin>
       <Hint gap>{t('Everything the server gets from outside (lyrics, covers, artist pictures, mail) comes through a plugin. A plugin that is off is never asked.')}</Hint>
@@ -66,13 +99,7 @@ export function Plugins() {
                     onChange={(enabled) => { took({ ...p, enabled }); void save(p, { enabled }, enabled ? t('Could not switch it on') : t('Could not switch it off')); }} />
                 </span>
                 {p.error && <div className="settings-hint logs-error" style={{ flexBasis: '100%', margin: 0 }}>{t('Could not start: {error}', { error: p.error })}</div>}
-                {open === p.id && (
-                  <div style={column}>
-                    <p className="task-pop-desc">{p.description}</p>
-                    {p.settings.map((s) => <SettingField key={s.key} s={s} scope={`plugin-${p.id}`} onSave={(k, v) => onSetting(p, k, v)} />)}
-                    {p.actions.map((a) => <PluginAction key={a.id} plugin={p} action={a} />)}
-                  </div>
-                )}
+                {open === p.id && <PluginSettings plugin={p} took={took} />}
               </li>
             );
           })}

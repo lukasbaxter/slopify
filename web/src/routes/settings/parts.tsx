@@ -169,12 +169,17 @@ function OrderField({ s, onSave }: { s: Extract<Setting, { type: 'order' }>; onS
   );
 }
 
+/** What a saved secret shows as: it is never sent back, so these stand in for it. */
+const MASK = '••••••••';
+
 /**
  * One knob of a task or a plugin, drawn by its type. Selects, switches and
  * rankings save as they change; text and numbers save when you leave the
- * field or press Enter. A secret is never shown: only whether one is set.
+ * field or press Enter. With `live` every keystroke is handed over instead,
+ * for a form with its own Save button. A secret is never shown: one that is
+ * set stays in the field as dots.
  */
-export function SettingField({ s, scope, onSave }: { s: Setting; scope: string; onSave: (key: string, value: SettingValue) => void }) {
+export function SettingField({ s, scope, onSave, live }: { s: Setting; scope: string; onSave: (key: string, value: SettingValue) => void; live?: boolean }) {
   const [draft, setDraft] = useState<string | null>(null);
   const id = `set-${scope}-${s.key}`;
   const label = <span><b>{s.label}</b>{s.help && <small>{s.help}</small>}</span>;
@@ -193,22 +198,29 @@ export function SettingField({ s, scope, onSave }: { s: Setting; scope: string; 
       <label className="task-set task-set-text" htmlFor={id}>
         {label}
         <input id={id} type="text" className="settings-input" maxLength={s.maxLength} placeholder={s.placeholder} value={draft ?? s.value ?? ''}
-          onChange={(e) => setDraft(e.target.value)}
+          onChange={(e) => { if (live) onSave(s.key, e.target.value); else setDraft(e.target.value); }}
           onBlur={() => { if (draft != null && draft.trim() !== (s.value ?? '')) onSave(s.key, draft.trim()); setDraft(null); }}
           onKeyDown={enter} />
       </label>
     );
   }
   if (s.type === 'secret') {
+    // The dots of a saved one are not its text: typing over them starts a new one.
+    const typed = (value: string) => {
+      const next = draft == null ? value.replaceAll('•', '') : value;
+      setDraft(next);
+      if (live) onSave(s.key, next);
+    };
     return (
       <label className="task-set task-set-text" htmlFor={id}>
         {label}
         <input id={id} type="password" className="settings-input" autoComplete="new-password" spellCheck="false"
-          placeholder={s.set ? t('Saved. Type a new one to replace it') : t('Not set')} value={draft ?? ''}
-          onChange={(e) => setDraft(e.target.value)}
-          onBlur={() => { if (draft) onSave(s.key, draft); setDraft(null); }}
+          placeholder={t('Not set')} value={draft ?? (s.set ? MASK : '')}
+          onFocus={(e) => { if (draft == null) e.currentTarget.select(); }}
+          onChange={(e) => typed(e.target.value)}
+          onBlur={() => { if (!live) { if (draft) onSave(s.key, draft); setDraft(null); } }}
           onKeyDown={enter} />
-        {s.set && <button type="button" className="btn-secondary" style={{ ...small, alignSelf: 'flex-start' }} onClick={() => onSave(s.key, '')}>{t('Forget it')}</button>}
+        {s.set && !live && <button type="button" className="btn-secondary" style={{ ...small, alignSelf: 'flex-start' }} onClick={() => onSave(s.key, '')}>{t('Forget it')}</button>}
       </label>
     );
   }
@@ -222,8 +234,8 @@ export function SettingField({ s, scope, onSave }: { s: Setting; scope: string; 
       ) : (
         <span className="task-set-num">
           <input id={id} type="number" min={s.min} max={s.max} value={draft ?? s.value}
-            onChange={(e) => setDraft(e.target.value)}
-            onBlur={() => { if (draft != null && draft !== '' && Number(draft) !== s.value) onSave(s.key, Number(draft)); setDraft(null); }}
+            onChange={(e) => { setDraft(e.target.value); if (live && e.target.value !== '') onSave(s.key, Number(e.target.value)); }}
+            onBlur={() => { if (!live && draft != null && draft !== '' && Number(draft) !== s.value) onSave(s.key, Number(draft)); setDraft(null); }}
             onKeyDown={enter} />
           {s.unit && <em>{s.unit}</em>}
         </span>

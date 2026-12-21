@@ -203,13 +203,15 @@ test('a message is handed to a mail server the way a mail program does it', asyn
     assert.deepEqual([on.provides, on.settings.find((x: any) => x.key === 'password').set], [['sendMail'], true]);
     assert.equal((await s.call('GET', '/auth/methods')).body.mail, true);
     heard.length = 0;
-    assert.deepEqual((await admin('POST', '/plugins/smtp/actions/test', { values: { to: 'jo@example.org' } })).body, { ok: true, message: 'Sent to jo@example.org.' });
-    assert.ok(heard.includes('RCPT TO:<jo@example.org>'));
+    assert.deepEqual((await admin('POST', '/plugins/smtp/actions/test', { values: {} })).body, { ok: true, message: 'Sent to music@example.org. Look in that mailbox.' });
+    assert.ok(heard.includes('RCPT TO:<music@example.org>'));
     await admin('PUT', '/plugins/smtp', { values: { password: 'wrong' } });
-    const refused = (await admin('POST', '/plugins/smtp/actions/test', { values: { to: 'jo@example.org' } })).body;
+    const refused = (await admin('POST', '/plugins/smtp/actions/test', { values: {} })).body;
     assert.equal(refused.ok, false);
     assert.match(refused.message, /did not accept the username and password \(535/);
-    assert.equal((await admin('POST', '/plugins/smtp/actions/test', { values: { to: 'nonsense' } })).body.message, 'That is not an address');
+    // The username is the mailbox: with no other address given, mail comes from it.
+    assert.equal((await admin('PUT', '/plugins/smtp', { values: { from: '' } })).body.error, 'The username is not an address: fill in "Send from" too');
+    assert.deepEqual((await admin('PUT', '/plugins/smtp', { values: { username: 'box@example.org', from: '' } })).body.provides, ['sendMail']);
     assert.equal((await admin('PUT', '/plugins/smtp', { values: { from: 'nonsense' } })).body.error, '"Send from" is not an address');
 
     // What the server says when it refuses is passed on; the password is not.

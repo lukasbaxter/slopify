@@ -55,7 +55,9 @@ export function ProfileSection() {
 export function EmailSection() {
   const user = me.use();
   const { busy, run } = useRun();
-  const [email, setEmail] = useState('');
+  // The address on the account sits in the field; changing it there mails a code to the new one.
+  const [typed, setEmail] = useState<string | null>(null);
+  const email = typed ?? user?.email ?? '';
   const [password, setPassword] = useState('');
   const [pending, setPending] = useState<string | null>(null);
   const [code, setCode] = useState('');
@@ -72,18 +74,17 @@ export function EmailSection() {
     e.preventDefault();
     void run(t('Could not confirm the email address'), async () => {
       me.set(await call(routes.confirmEmail, { body: { code: code.trim() } }));
-      setPending(null); setCode(''); setEmail('');
+      setPending(null); setCode(''); setEmail(null);
     }, t('Email address saved'));
   };
   const remove = () => void run(t('Could not remove the email address'), async () => {
     await call(routes.setEmail, { body: { email: null, password } });
     me.set(await call(routes.me));
-    setPassword('');
+    setPassword(''); setEmail(null);
   }, t('Email address removed'));
 
   return (
     <Section id="email" title={t('Email')}>
-      {user?.email && <Hint gap>{t('Your address is {email}.', { email: user.email })}</Hint>}
       {pending ? (
         <form className="lb-form" onSubmit={confirm}>
           <Field label={t('Code')} hint={t('Mailed to {email}. Your address changes once the code is confirmed.', { email: pending })}>
@@ -96,14 +97,14 @@ export function EmailSection() {
         </form>
       ) : (
         <form className="lb-form" onSubmit={send}>
-          <Field label={user?.email ? t('New email address') : t('Email address')}>
+          <Field label={t('Email address')}>
             <input className="settings-input" type="email" value={email} onChange={(e) => setEmail(e.target.value)} spellCheck="false" autoCapitalize="none" autoComplete="email" placeholder="name@example.com" />
           </Field>
           <Field label={t('Password')} style={{ marginTop: 10 }}>
             <input className="settings-input" type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" />
           </Field>
           <div className="settings-actions">
-            <button type="submit" className="primary" disabled={busy || !email.trim() || !password}>{t('Send code')}</button>
+            <button type="submit" className="primary" disabled={busy || !email.trim() || email.trim() === (user?.email ?? '') || !password}>{t('Send code')}</button>
             {user?.email && <button type="button" className="btn-secondary" disabled={busy || !password} onClick={remove}>{t('Remove address')}</button>}
           </div>
         </form>

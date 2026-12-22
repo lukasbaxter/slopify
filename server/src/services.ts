@@ -30,6 +30,7 @@ import { Transcoder } from './playback/transcoder.ts';
 import { Mixer } from './reco/mixer.ts';
 import { Mixes } from './reco/mixes.ts';
 import { Genres } from './library/genres.ts';
+import { Outputs } from './session/outputs.ts';
 import { Sessions } from './session/sessions.ts';
 import { Shares } from './share/shares.ts';
 import { History } from './user/history.ts';
@@ -128,10 +129,14 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const mixes = new Mixes({ db, mixer, genres, now, ...(options.random && { random: options.random }) });
   const sessions = new Sessions({ db, library, likes, playlists, plays, prefs, mixer, now, ...(options.random && { random: options.random }) });
   const scrobbling = new Scrobbling({ db, config, plays, now, log, ...(options.fetch && { fetch: options.fetch }) });
+  const tickets = new Tickets(db, accounts, now);
   const proxies = new TrustedProxies(db, { proxies: config.trustedProxies, hops: config.trustedProxyHops, header: config.trustedProxyHeader });
+  const server = new ServerInfo(db, config, now, proxies);
+  const outputs = new Outputs({ db, plugins, sessions, sources, tickets, accounts, address: () => server.lanUrl, now, log });
   return {
     lyrics,
     sessions,
+    outputs,
     scrobbling,
     loudness,
     scheduler,
@@ -156,7 +161,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     genres,
     shares: new Shares({ db, config, library, prefs, now }),
     history,
-    server: new ServerInfo(db, config, now, proxies),
+    server,
     proxies,
     hidden: new Hidden(db, now),
     audit: new Audit(db, now),
@@ -167,6 +172,6 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
     sources,
     pool,
     transcoder,
-    tickets: new Tickets(db, accounts, now),
+    tickets,
   };
 }

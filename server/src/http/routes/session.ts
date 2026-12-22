@@ -8,10 +8,14 @@ const asking = (req: FastifyRequest) => {
   return typeof id === 'string' && id ? id.slice(0, 64) : undefined;
 };
 
-export function registerSessionRoutes(implement: Implement, { sessions }: Services) {
+export function registerSessionRoutes(implement: Implement, { sessions, outputs }: Services) {
   implement(routes.session, ({ user }) => sessions.view(user.id));
   implement(routes.sessionQueue, ({ user, query }) => sessions.queue(user.id, query.offset, query.limit));
   implement(routes.sessionDevices, ({ user }) => sessions.devices(user.id));
+  implement(routes.setDeviceVolume, async ({ user, params, body }) => {
+    await outputs.setVolume(params.id, body.level);
+    return sessions.devices(user.id);
+  });
 
   implement(routes.play, ({ user, body, req }) => sessions.play(user.id, asking(req), body));
   implement(routes.pause, ({ user }) => sessions.pause(user.id));

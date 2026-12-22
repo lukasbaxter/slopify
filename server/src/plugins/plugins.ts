@@ -17,7 +17,7 @@ function parseOrder(def: Extract<Setting, { type: 'order' }>, value: unknown): s
   const known = new Set(def.options.map((o) => o.value));
   return [...new Set(value.filter((v): v is string => typeof v === 'string' && known.has(v)))];
 }
-const CAPABILITIES: Capability[] = ['lyrics', 'trackCredits', 'albumCover', 'artistPicture', 'artistBackdrop', 'sendMail'];
+const CAPABILITIES: Capability[] = ['lyrics', 'trackCredits', 'albumCover', 'artistPicture', 'artistBackdrop', 'sendMail', 'outputs'];
 const TIMEOUT_MS = 15_000;
 const MAX_BYTES = 30 * 1024 * 1024;
 
@@ -38,6 +38,7 @@ export class Plugins {
   private readonly fetchImpl: FetchLike;
   private readonly version: string;
   private readonly loaded = new Map<string, Loaded>();
+  private readonly watchers: ((id: string, provides: Provides) => void | Promise<void>)[] = [];
 
   constructor(deps: { db: Db; log: (message: string) => void; version: string; fetch?: FetchLike }) {
     this.db = deps.db;
@@ -74,6 +75,11 @@ export class Plugins {
     if (this.loaded.has(plugin.id)) throw new Error(`there are two plugins called "${plugin.id}"`);
     this.loaded.set(plugin.id, { plugin, builtIn, provides: {}, error: null });
     await this.start(plugin.id);
+  }
+
+  /** Calls back whenever a plugin has started, stopped or been set up anew, with what it answers now. */
+  watch(watcher: (id: string, provides: Provides) => void | Promise<void>) {
+    this.watchers.push(watcher);
   }
 
   // --- their state -------------------------------------------------------
@@ -143,13 +149,13 @@ export class Plugins {
     const l = this.loaded.get(id)!;
     l.provides = {};
     l.error = null;
-    if (!this.enabled(l)) return;
     try {
-      l.provides = (await l.plugin.setup(this.host(l.plugin))) ?? {};
+      if (this.enabled(l)) l.provides = (await l.plugin.setup(this.host(l.plugin))) ?? {};
     } catch (err) {
       l.error = (err as Error).message || 'It failed to start';
       this.log(`Plugin "${id}" failed to start: ${l.error}`);
     }
+    for (const watcher of this.watchers) await watcher(id, l.provides);
   }
 
   // --- for the admin -------------------------------------------------------

@@ -30,9 +30,6 @@ const TOP_RENAMES = { Task: 'ServerTask' };
  * keys with the same value become one type; they must be the same shape.
  */
 const HOIST = {
-  // DeviceInfo + active: the socket's "devices" message and GET /session/devices answer with the same thing.
-  'SessionServerMessage.Device': 'ConnectedDevice',
-  'ListSessionDevicesResponseItem': 'ConnectedDevice',
   // DeviceInfo + online: the device making the sound.
   'Session.Device': 'OutputDevice',
 };

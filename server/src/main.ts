@@ -32,6 +32,8 @@ for (const signal of ['SIGINT', 'SIGTERM'] as const) {
     services.scrobbling.stop();
     await services.scheduler.stop();
     await app.close();
+    // Speakers go quiet before the sessions are put away.
+    await services.outputs.close();
     services.sessions.close();
     services.db.close();
     process.exit(0);

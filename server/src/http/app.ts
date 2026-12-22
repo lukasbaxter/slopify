@@ -384,6 +384,8 @@ export async function buildApp(services: Services) {
     method: ['GET', 'POST'],
     url: `${API_PREFIX}/plugins/:id/serve/*`,
     schema: { hide: true },
+    // A service reading the whole library asks many times a second: not a log line for each.
+    logLevel: 'warn',
     handler: async (req, reply) => {
       const params = req.params as { id: string; '*': string };
       const served = services.plugins.served(params.id);

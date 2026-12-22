@@ -142,7 +142,7 @@ struct NowPlayingLyricsPane: View {
             NowPlayingKaraokeLine(placed: words, stage: NowPlayingLyrics.stage(line: i, active: activeIndex))
                 .foregroundStyle(theme.fg)
         } else {
-            Text(l.text).foregroundStyle(!synced || i <= activeIndex ? theme.fg : theme.fg(0.5))
+            Text(l.text).foregroundStyle(!synced || i <= activeIndex ? theme.fg : theme.fg(0.4))
         }
     }
 

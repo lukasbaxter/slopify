@@ -79,7 +79,7 @@ struct NowPlayingKaraokeLine: View {
     let placed: NowPlayingKaraoke.Placed
     let stage: Stage
     /// How strong the words still to come are drawn (the upcoming lines' 50 %).
-    var dim = 0.5
+    var dim = 0.4
 
     @Environment(Player.self) private var player
 

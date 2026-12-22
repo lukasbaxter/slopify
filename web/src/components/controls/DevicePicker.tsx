@@ -72,13 +72,16 @@ export function DevicePicker({ showName = false }: { showName?: boolean }) {
   const isActive = (d: AnyDevice) => d.id === active.id;
   const local = isThisDevice(active);
 
+  // What a network speaker or TV says it is ("Sonos One"); the account's own devices say nothing.
+  const modelOf = (d: AnyDevice) => known.find((k) => k.id === d.id)?.model ?? '';
+  const onNetwork = (d: AnyDevice) => d.kind === 'speaker' || !!modelOf(d);
   const groups = [
     { label: t('This device'), items: all.filter(isThisDevice) },
-    { label: t('Your devices'), items: others.filter((d) => d.kind !== 'speaker') },
-    { label: t('Speakers & TVs'), items: others.filter((d) => d.kind === 'speaker') },
+    { label: t('Your devices'), items: others.filter((d) => !onNetwork(d)) },
+    { label: t('Speakers & TVs'), items: others.filter(onNetwork) },
   ].filter((g) => g.items.length);
 
-  const subtitleFor = (d: AnyDevice) => (isThisDevice(d) ? t(OWN_MODEL) : '');
+  const subtitleFor = (d: AnyDevice) => (isThisDevice(d) ? t(OWN_MODEL) : modelOf(d));
   const kindLabel = (d: AnyDevice) => (isThisDevice(d) ? t('This phone') : d.kind === 'speaker' ? t('Speaker') : 'Slopify');
   const select = (d: AnyDevice) => { if (!isActive(d)) void intents.transfer(d.id).catch(() => {}); };
   const remoteCount = others.length;
@@ -123,7 +126,6 @@ export function DevicePicker({ showName = false }: { showName?: boolean }) {
               </span>
             </button>
           ))}
-          <p className="dm-note">{t('Speakers and TVs show up in the Slopify app. In the browser, playback stays on this device.')}</p>
         </div>
       )}
       {open && !phone && (
@@ -154,12 +156,6 @@ export function DevicePicker({ showName = false }: { showName?: boolean }) {
               ))}
             </div>
           ))}
-
-          {!remoteCount && (
-            <p className="devicemenu-empty">
-              {t('Speaker control lives in the Slopify desktop app for now. In your browser you can play through this device.')}
-            </p>
-          )}
         </div>
       )}
     </div>

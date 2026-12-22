@@ -226,6 +226,13 @@ final class NowPlayingDevicesTests: XCTestCase {
         XCTAssertEqual(NowPlayingDevices.subline(d(.tv)), "Slopify TV")
         XCTAssertEqual(NowPlayingDevices.subline(d(.web)), "Slopify")
     }
+
+    func testANetworkSpeakerShowsWhatItIs() {
+        let kitchen = ConnectedDevice(id: "speakers:x", name: "Kitchen", kind: .speaker, canPlay: true, active: false, model: "Sonos One", volume: 20)
+        let listed = NowPlayingDevices.others([kitchen], output: nil, me: "me")
+        XCTAssertEqual(listed.map(NowPlayingDevices.subline), ["Sonos One"])
+        XCTAssertEqual(listed.map(NowPlayingDevices.icon), [.deviceSpeaker])
+    }
 }
 
 final class NowPlayingFromTests: XCTestCase {

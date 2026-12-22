@@ -3,7 +3,7 @@
 // connection open for changes, and sends what the listener wants.
 // Nothing here makes sound; player/output.ts does, when this device is the
 // one the session names.
-import type { ClientMessage, DeviceInfo, ServerMessage, Session } from '@slopify/contract';
+import type { ClientMessage, ConnectedDevice, DeviceInfo, ServerMessage, Session } from '@slopify/contract';
 import { API_PREFIX } from '@slopify/contract';
 import type { z } from 'zod';
 import { type Answer, call, deviceId, routes, wasOwnChange, whenChanged } from '../api/client.ts';
@@ -12,7 +12,7 @@ import { deviceName } from './auth.ts';
 
 export type SessionState = z.infer<typeof Session>;
 export type QueueEntry = SessionState['upNext'][number];
-export type Device = z.infer<typeof DeviceInfo> & { active: boolean };
+export type Device = z.infer<typeof ConnectedDevice>;
 type Incoming = z.infer<typeof ServerMessage>;
 type Outgoing = z.infer<typeof ClientMessage>;
 
@@ -150,6 +150,8 @@ export const intents = {
   shuffle: (shuffle: SessionState['shuffle']) => call(routes.setShuffle, { body: { shuffle } }).then(took),
   transfer: (id: string, play?: boolean) => call(routes.transfer, { body: { deviceId: id, ...(play === undefined ? {} : { play }) } }).then(took),
   sleep: (sleep: SessionState['sleep']) => call(routes.setSleep, { body: { sleep } }).then(took),
+  /** The volume of a network speaker. */
+  deviceVolume: (id: string, level: number) => call(routes.setDeviceVolume, { params: { id }, body: { level } }).then((list) => devices.set(list)),
   queueAdd: (trackIds: string[], where: 'next' | 'end'): Promise<Answer<typeof routes.queueAdd>> =>
     call(routes.queueAdd, { body: { trackIds, where } }).then((r) => { accept(r.session); return r; }),
   queueRemove: (entryIds: string[]) => call(routes.queueRemove, { body: { entryIds } }).then(took),

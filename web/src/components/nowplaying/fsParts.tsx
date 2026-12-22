@@ -4,10 +4,11 @@ import { type CSSProperties, type KeyboardEvent, type PointerEvent, type TouchEv
 import { clock } from '../../lib/format.ts';
 import { t } from '../../lib/i18n.ts';
 import { seekHover, usePlayhead, useSmoothSeek } from '../../player/clock.ts';
-import { currentPosition, seekTo, volume } from '../../player/output.ts';
+import { currentPosition, seekTo } from '../../player/output.ts';
 import { intents, isOutput, session } from '../../state/session.ts';
 import { isMobile } from '../../state/ui.ts';
 import { VolumeGlyph } from '../controls/icons.tsx';
+import { useVolume } from '../controls/useVolume.ts';
 
 export interface SteadyArt { src: string | null; bg: string | null; key: string | null }
 const NO_ART: SteadyArt = { src: null, bg: null, key: null };
@@ -119,10 +120,9 @@ export function FsSeek() {
   );
 }
 
-/** This device's volume, beside the device picker. */
+/** The volume, beside the device picker: this device's, or the network speaker's the music is on. */
 export function FsVolume() {
-  const level = Math.round(volume.use() * 100);
-  const set = (n: number) => volume.set(Math.max(0, Math.min(100, n)) / 100);
+  const { level, set } = useVolume();
   return (
     <div className="fs-volume" title={t('Volume {n}%', { n: level })}>
       <button onClick={() => set(level > 0 ? 0 : 60)} title={level > 0 ? t('Mute') : t('Unmute')}>

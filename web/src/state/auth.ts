@@ -22,6 +22,13 @@ export async function signIn(username: string, password: string, code?: string) 
   me.set(r.user);
 }
 
+/** Signs in with the code mailed to the account, in place of the password. */
+export async function signInWithMailCode(username: string, code: string, twoStep?: string) {
+  const r = await call(routes.mailCodeLogin, { body: { username, code, ...(twoStep ? { twoStep } : {}), device: deviceName(), kind: 'web' } });
+  setToken(r.token);
+  me.set(r.user);
+}
+
 export async function register(invite: string, username: string, password: string) {
   await call(routes.register, { body: { invite, username, password } });
 }

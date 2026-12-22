@@ -181,16 +181,7 @@ export interface LyricsTiming {
   lines: TimedLine[];
 }
 /** A line and its words in order: what spaces separate, without the spaces. */
-export interface TimedLine {
-  startMs: number;
-  endMs: number;
-  text: string;
-  words: TimedWord[];
-  /** "backing": a backing voice sings this line (an echo, an answer), maybe while a lead line sounds. Left out: the lead. */
-  voice?: 'backing';
-  /** A backing voice sings these same words along with the lead. */
-  harmony?: boolean;
-}
+export interface TimedLine { startMs: number; endMs: number; text: string; words: TimedWord[] }
 /** `chars`: every character of the word with its own time, when the source has that. Joined, they are `text`. */
 export interface TimedWord { startMs: number; endMs: number; text: string; chars?: TimedChar[] }
 export interface TimedChar { char: string; startMs: number; endMs: number }

@@ -8,7 +8,7 @@ import type { Found } from './lyrics.ts';
 
 export interface TimedChar { char: string; startMs: number; endMs: number }
 export interface TimedWord { startMs: number; endMs: number; text: string; chars?: TimedChar[] }
-export interface TimedLine { startMs: number; endMs: number; text: string; words: TimedWord[]; voice?: 'backing'; harmony?: boolean }
+export interface TimedLine { startMs: number; endMs: number; text: string; words: TimedWord[] }
 export interface Timing { verified: boolean; source: string; lines: TimedLine[] }
 
 const ms = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
@@ -47,20 +47,12 @@ export function cleanTiming(raw: unknown): Timing | null {
     // A line without a time of its own runs from its first word to its last.
     const at = span(l) ?? (words.length ? { startMs: words[0]!.startMs, endMs: words[0]!.startMs } : null);
     if (!at || !(l.text.trim() || words.length)) continue;
-    lines.push({
-      startMs: at.startMs, endMs: Math.max(at.endMs, ...words.map((w) => w.endMs)), text: l.text, words,
-      ...(l.voice === 'backing' && { voice: 'backing' as const }),
-      ...(l.harmony === true && l.voice !== 'backing' && { harmony: true }),
-    });
+    lines.push({ startMs: at.startMs, endMs: Math.max(at.endMs, ...words.map((w) => w.endMs)), text: l.text, words });
   }
-  // A backing voice alone is not the song's lyrics.
-  if (!lines.some((l) => l.words.length && !l.voice)) return null;
+  if (!lines.some((l) => l.words.length)) return null;
   lines.sort((a, b) => a.startMs - b.startMs);
   return { verified: t.verified === true, source: typeof t.source === 'string' ? t.source : '', lines };
 }
-
-/** Timed lines as plain lines, for where a line is all there is: a backing voice's line goes in brackets, as lyrics are written. */
-export const asLines = (lines: TimedLine[]): LyricLine[] => lines.map((l) => ({ startMs: l.startMs, text: l.voice ? `(${l.text})` : l.text }));
 
 /** What a plugin answered, as lyrics. Null: nothing in it. */
 export function fromPlugin(found: LyricsFound | null): Found | null {
@@ -70,7 +62,7 @@ export function fromPlugin(found: LyricsFound | null): Found | null {
   const timing = found.timing === undefined ? {} : { timing: cleanTiming(found.timing) };
   let lines = parseLrc(found.synced || found.plain || '').filter((l) => l.text || l.startMs !== null);
   // Timing alone is lyrics too: its lines are the lines.
-  if (!lines.some((l) => l.text)) lines = asLines(timing.timing?.lines ?? []);
+  if (!lines.some((l) => l.text)) lines = (timing.timing?.lines ?? []).map((l) => ({ startMs: l.startMs, text: l.text }));
   if (!lines.some((l) => l.text)) return null;
   return { kind: isSynced(lines) ? 'synced' : 'plain', lines, ...timing };
 }
@@ -90,8 +82,7 @@ const bag = (texts: string[]) => {
  */
 export function sameWords(lines: LyricLine[], timing: Timing): boolean {
   const a = bag(lines.map((l) => l.text));
-  // The lead's words only: an echo sung eleven times is written once in most lyrics, or not at all.
-  const b = bag(timing.lines.filter((l) => !l.voice).map((l) => l.text));
+  const b = bag(timing.lines.map((l) => l.text));
   let shared = 0, total = 0;
   for (const [word, n] of a) {
     shared += Math.min(n, b.get(word) ?? 0);

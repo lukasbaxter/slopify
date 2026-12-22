@@ -379,26 +379,6 @@ final class NowPlayingKaraokeTests: XCTestCase {
         XCTAssertFalse(NowPlayingKaraoke.isRightToLeft("Hello world, ça va? 你好"))
     }
 
-    func testBackingVoiceGoesWithItsLeadLine() {
-        let timing = LyricsTiming(verified: true, source: "mooi", lines: [
-            .init(startMs: 500, endMs: 900, text: "ooh", words: [], voice: .backing),
-            .init(startMs: 9000, endMs: 11000, text: "We can go anywhere", words: [], harmony: true),
-            .init(startMs: 1000, endMs: 3000, text: "In love", words: [.init(startMs: 1000, endMs: 2000, text: "In"), .init(startMs: 2000, endMs: 3000, text: "love")]),
-            .init(startMs: 4000, endMs: 6000, text: "in love", words: [.init(startMs: 4000, endMs: 5000, text: "in"), .init(startMs: 5000, endMs: 6000, text: "love")], voice: .backing),
-            .init(startMs: 10000, endMs: 10800, text: "are you there", words: [], voice: .backing),
-        ])
-        let out = NowPlayingLyrics.lines(Lyrics(kind: .synced, source: "mooi", lines: [], timing: timing))
-        XCTAssertEqual(out.map(\.text), ["In love", "We can go anywhere"])
-        XCTAssertEqual(out[0].backing.map(\.text), ["ooh", "in love"])
-        XCTAssertEqual(out[0].backing[1].words.pieces.map(\.word.start), [4, 5])
-        XCTAssertEqual(out.map(\.harmony), [false, true])
-        // Without words of its own, the backing line is one word from its start to its end.
-        XCTAssertEqual(out[1].backing.map(\.words.pieces.count), [1])
-        XCTAssertEqual(out[1].backing[0].words.pieces[0].word.end, 10.8)
-        // The phone's lines keep them.
-        XCTAssertEqual(NowPlayingLyrics.phoneLines(out)[0].backing.count, 2)
-    }
-
     func testServerTimingBecomesLinesWithWords() throws {
         let timing = LyricsTiming(verified: true, source: "x", lines: [
             .init(startMs: 1000, endMs: 1900, text: "Hey you", words: [

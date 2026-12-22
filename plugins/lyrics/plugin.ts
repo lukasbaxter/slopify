@@ -83,8 +83,7 @@ const mooi = (host: Host, base: string): Source => async (song) => {
   if (found.instrumental) return { instrumental: true };
   if (found.lines?.length) {
     // The line times as plain LRC, as when only lines were asked for: that is what gets saved beside a song.
-    // A backing voice's line in brackets, as lyrics are written.
-    const synced = found.lines.map((l) => `[${stamp(l.startMs)}]${l.voice ? `(${l.text})` : l.text}`).join('\n');
+    const synced = found.lines.map((l) => `[${stamp(l.startMs)}]${l.text}`).join('\n');
     return { synced, plain: found.plain ?? null, timing: { verified: found.verified === true, source: 'mooi', lines: found.lines } };
   }
   return found.synced || found.plain ? { synced: found.synced ?? null, plain: found.plain ?? null, timing: null } : null;

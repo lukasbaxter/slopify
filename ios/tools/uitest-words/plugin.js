@@ -24,14 +24,6 @@ export default {
         }));
         return { startMs, endMs: startMs + 3000, text, words };
       });
-      // A backing voice: the first line's last word echoed twice after it, and the second line sung in harmony.
-      if (lines.length > 1) {
-        const echo = lines[0].words.at(-1);
-        lines[1].harmony = true;
-        for (const startMs of [lines[0].endMs + 100, lines[0].endMs + 900]) {
-          lines.push({ startMs, endMs: startMs + 600, text: echo.text, voice: 'backing', words: [{ startMs, endMs: startMs + 600, text: echo.text }] });
-        }
-      }
       return { timing: { verified: true, source: 'uitest', lines } };
     },
   }),

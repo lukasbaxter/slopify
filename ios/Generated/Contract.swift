@@ -6,7 +6,7 @@
 //
 // Contract: @slopify/contract 0.2.0-dev, API prefix /api/v1. The contract carries no API version number
 // of its own; GET /capabilities answers with the running server's `apiVersion`.
-// 197 routes, 382 types (340 structs, 29 string enums, 13 unions).
+// 197 routes, 381 types (340 structs, 28 string enums, 13 unions).
 //
 // How the contract is read:
 // - A schema with a name in the contract keeps it (Track, Session). What a route takes and answers is named
@@ -3088,40 +3088,12 @@ public struct TimedLine: Codable, Sendable, Hashable {
     public var text: String
     /// The words of `text` in order, without the spaces between them. Empty: only the line itself is timed.
     public var words: [TimedWord]
-    /// "backing": sung by a backing voice (an echo, an answer), not the lead. Such a line may sound while a lead line does; show it with the lead line it starts in, set apart from it. Left out: the lead.
-    public var voice: Voice?
-    /// A backing voice sings these same words along with the lead
-    public var harmony: Bool?
 
-    public init(startMs: Int, endMs: Int, text: String, words: [TimedWord], voice: Voice? = nil, harmony: Bool? = nil) {
+    public init(startMs: Int, endMs: Int, text: String, words: [TimedWord]) {
         self.startMs = startMs
         self.endMs = endMs
         self.text = text
         self.words = words
-        self.voice = voice
-        self.harmony = harmony
-    }
-
-    public enum Voice: OpenStringEnum {
-        case backing
-        /// A value this version of the app does not know, as the server sent it.
-        case unknown(String)
-
-        public static let allCases: [Voice] = [.backing]
-
-        public init(rawValue: String) {
-            switch rawValue {
-            case "backing": self = .backing
-            default: self = .unknown(rawValue)
-            }
-        }
-
-        public var rawValue: String {
-            switch self {
-            case .backing: "backing"
-            case .unknown(let value): value
-            }
-        }
     }
 }
 

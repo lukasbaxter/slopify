@@ -105,24 +105,3 @@ test('characters outside the basic plane count as one each', () => {
   assert.deepEqual([p!.from, p!.to], [0, 3]);
   near(lit(p!, 150), 0.75);
 });
-
-test('a backing voice goes with the lead line it starts in, and a harmony stays on its line', async () => {
-  const { withBacking, placeAll } = await import('../src/components/nowplaying/karaoke.ts');
-  const line = (text: string, startMs: number, endMs: number, more: object = {}) => ({ text, startMs, endMs, words: [], ...more });
-  const lines = withBacking([
-    line('ooh', 0, 500, { voice: 'backing' }),
-    line('The weekend we were in love', 1000, 3000),
-    line('We can go anywhere', 9000, 11000, { harmony: true }),
-    line('The weekend we were in love', 4000, 6000, { voice: 'backing' }),
-    line('are you there', 10000, 10800, { voice: 'backing' }),
-    line('are you there', 12000, 12800, { voice: 'backing' }),
-  ]);
-  assert.deepEqual(lines.map((l) => l.text), ['The weekend we were in love', 'We can go anywhere']);
-  assert.deepEqual(lines[0]!.backing!.map((b) => [b.text, b.startMs]), [['ooh', 0], ['The weekend we were in love', 4000]]);
-  assert.deepEqual(lines[1]!.backing!.map((b) => b.startMs), [10000, 12000]);
-  assert.equal(lines[1]!.harmony, true);
-  assert.equal(lines[0]!.harmony, undefined);
-  // Without words of its own, a backing line fills evenly from its start to its end.
-  const [piece] = placeAll(lines[1]!.backing![0]!);
-  near(lit(piece!, 10400), 0.5);
-});

@@ -49,7 +49,7 @@ struct NowPlayingView: View {
                         stage
                         bottomBlock
                     } else {
-                        NowPlayingLyricsPane(track: player.current, tint: npColor)
+                        NowPlayingLyricsPane(track: player.current)
                             .frame(maxHeight: .infinity)
                     }
                 }

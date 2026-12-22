@@ -5,8 +5,6 @@ import SwiftUI
 /// Sync button, a tapped line or the next song.
 struct NowPlayingLyricsPane: View {
     let track: Track?
-    /// The cover's colour: what a backing voice is written in.
-    var tint: RGB?
 
     @Environment(Player.self) private var player
     @Environment(Connectivity.self) private var connectivity
@@ -140,38 +138,13 @@ struct NowPlayingLyricsPane: View {
     /// A line timed word by word fills in as it is sung; any other is lit or dim as a whole.
     @ViewBuilder
     private func lineText(_ l: NowPlayingLyricLine, index i: Int, synced: Bool) -> some View {
-        if l.backing.isEmpty {
-            leadText(l, index: i, synced: synced)
-        } else {
-            // A backing voice (an echo, an answer): smaller lines of its own under the lead
-            // line, in the cover's colour, each filling in by its own time.
-            VStack(alignment: .leading, spacing: 5) {
-                leadText(l, index: i, synced: synced)
-                ForEach(Array(l.backing.enumerated()), id: \.offset) { _, b in
-                    NowPlayingKaraokeLine(placed: b.words, stage: NowPlayingLyrics.stage(line: i, active: activeIndex))
-                        .foregroundStyle(backingColor)
-                        .font(.system(size: 17, weight: .bold))
-                        .fixedSize(horizontal: false, vertical: true)
-                        .accessibilityIdentifier("lyric-backing")
-                }
-            }
-        }
-    }
-
-    @ViewBuilder
-    private func leadText(_ l: NowPlayingLyricLine, index i: Int, synced: Bool) -> some View {
         if let words = l.words {
             NowPlayingKaraokeLine(placed: words, stage: NowPlayingLyrics.stage(line: i, active: activeIndex))
                 .foregroundStyle(theme.fg)
-                // Sung in harmony: the line glows in the backing voice's colour while it is sung.
-                .shadow(color: backingColor.opacity(l.harmony && i == activeIndex ? 0.9 : 0), radius: 3)
         } else {
             Text(l.text).foregroundStyle(!synced || i <= activeIndex ? theme.fg : theme.fg(0.4))
         }
     }
-
-    /// The cover's colour, light enough to read on the dark player.
-    private var backingColor: Color { tint.map { ColorMath.clampLightness($0, lo: 0.62, hi: 0.75).color } ?? theme.accent }
 
     private func note(_ s: String) -> some View {
         Text(s).font(.system(size: 16)).foregroundStyle(theme.fgSub).padding(.vertical, 8)

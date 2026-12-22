@@ -2,8 +2,6 @@
 // song, so the line being sung fills in from the left. No screen in here:
 // only the arithmetic.
 
-import type { Backing, Line } from './useLyrics.ts';
-
 export interface Word {
   startMs: number;
   endMs: number;
@@ -43,11 +41,6 @@ export function place(text: string, words: readonly Word[]): Piece[] | null {
   return out;
 }
 
-/** As `place`, and when the words are not the line's, the whole line as one word: it fills evenly from its start to its end. */
-export function placeAll(line: { text: string; startMs: number; endMs: number; words: readonly Word[] }): Piece[] {
-  return place(line.text, line.words) ?? [{ from: 0, to: line.text.length, word: { startMs: line.startMs, endMs: line.endMs, text: line.text }, whole: RTL.test(line.text) }];
-}
-
 const within = (t: number, startMs: number, endMs: number) => (endMs > startMs ? Math.min(1, Math.max(0, (t - startMs) / (endMs - startMs))) : t >= startMs ? 1 : 0);
 
 /**
@@ -70,24 +63,4 @@ export function lit(piece: Piece, t: number, cuts?: readonly number[]): number {
     if (t > c.startMs || (t >= c.startMs && c.endMs <= c.startMs)) far = Math.max(far, edge(i - 1) + within(t, c.startMs, c.endMs) * (edge(i) - edge(i - 1)));
   });
   return far;
-}
-
-interface Timed { text: string; startMs: number; endMs: number; words: Word[]; voice?: 'backing'; harmony?: boolean }
-
-/**
- * Timed lines as the view shows them: the lead's lines, each with the backing
- * lines that start while it is the line being sung (before the first lead
- * line: with the first).
- */
-export function withBacking(timed: readonly Timed[]): Line[] {
-  const lines: Line[] = [];
-  const early: Backing[] = [];
-  for (const { text, startMs, endMs, words, voice, harmony } of [...timed].sort((a, b) => a.startMs - b.startMs)) {
-    if (voice !== 'backing') { lines.push({ text, startMs, endMs, words, ...(harmony && { harmony }) }); continue; }
-    const to = lines.at(-1);
-    if (to) (to.backing ??= []).push({ text, startMs, endMs, words });
-    else early.push({ text, startMs, endMs, words });
-  }
-  if (early.length && lines[0]) lines[0].backing = [...early, ...(lines[0].backing ?? [])];
-  return lines;
 }

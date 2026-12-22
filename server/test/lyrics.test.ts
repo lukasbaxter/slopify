@@ -333,19 +333,3 @@ test('a source that is down when asked for word timing is asked again within the
   const fresh = await s.call('POST', `/tracks/${s.id('Alpha')}/lyrics/refresh`, { token: s.token });
   assert.deepEqual([fresh.body.source, fresh.body.timing], ['file', timing]);
 });
-
-test('timing keeps a backing voice apart: its own lines, in brackets where a line is all there is', async () => {
-  const { cleanTiming, asLines, sameWords } = await import('../src/lyrics/timing.ts');
-  const w = (text: string, startMs: number) => ({ text, startMs, endMs: startMs + 200 });
-  const timing = cleanTiming({ verified: true, source: 'x', lines: [
-    { startMs: 1000, endMs: 2000, text: 'Are you there', words: [w('Are', 1000), w('you', 1300), w('there', 1600)], harmony: true },
-    ...[2500, 3500, 4500].map((at) => ({ startMs: at, endMs: at + 800, text: 'are you there', words: [w('are', at), w('you', at + 250), w('there', at + 500)], voice: 'backing', harmony: true })),
-    { startMs: 3000, endMs: 5000, text: 'Or are you just a decoy dream', words: [w('Or', 3000)], voice: 'lead' },
-  ] })!;
-  assert.deepEqual(timing.lines.map((l) => [l.startMs, l.voice ?? null, l.harmony ?? null]), [[1000, null, true], [2500, 'backing', null], [3000, null, null], [3500, 'backing', null], [4500, 'backing', null]]);
-  assert.deepEqual(asLines(timing.lines).map((l) => l.text), ['Are you there', '(are you there)', 'Or are you just a decoy dream', '(are you there)', '(are you there)']);
-  // The echoes do not count against the song's own lyrics.
-  assert.equal(sameWords([{ startMs: 0, text: 'Are you there' }, { startMs: 1, text: 'Or are you just a decoy dream' }], timing), true);
-  // A backing voice alone is no lyrics.
-  assert.equal(cleanTiming({ lines: [{ startMs: 0, endMs: 1, text: 'ooh', words: [w('ooh', 0)], voice: 'backing' }] }), null);
-});

@@ -39,10 +39,9 @@ export const toRecent = (q: string, hit: Hit): RecentSearch => ({
   sub: subOf(hit),
 });
 
-// A song opens its album (its single's page): playing stays on the explicit
-// play affordances, like the top result card.
 export function openEntry(x: RecentSearch) {
-  if (x.kind === 'Song') { if (x.albumId) navigate(to.album(x.albumId)); }
+  // A song is a song: picking it plays it. Its album is one click away on the row.
+  if (x.kind === 'Song') playEntry(x);
   else if (x.kind === 'Artist') navigate(to.artist(x.id));
   else if (x.kind === 'Playlist') navigate(to.playlist(x.id));
   else navigate(to.album(x.id));

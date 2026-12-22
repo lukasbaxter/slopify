@@ -55,6 +55,7 @@ struct BigPlayButton: View {
         Button(action: action) { EmptyView() }
             .buttonStyle(BigPlayStyle(playing: playing, size: size, glyph: glyph))
             .accessibilityLabel(playing ? L("Pause") : L("Play"))
+            .accessibilityIdentifier("page.play")
     }
 
     private struct BigPlayStyle: ButtonStyle {

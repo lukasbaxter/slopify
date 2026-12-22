@@ -74,18 +74,17 @@ final class SearchUITests: UITestCase {
         pause(0.5)
         shot("mini-player")
 
-        // A tap on a song opens its album and records it.
+        // A tap on a song plays it and records it; the results stay.
         // (One that is in full view between the chips and the mini player.)
         let inView = app.buttons.matching(NSPredicate(format: "label CONTAINS ', Song'"))
             .allElementsBoundByIndex.first { $0.frame.minY > 170 && $0.frame.maxY < self.miniTop && !$0.label.hasPrefix(Self.songTitle) }
         let other = try XCTUnwrap(inView, "no song row in view")
         let otherTitle = other.label.components(separatedBy: ", Song")[0]
         other.tap()
-        XCTAssertTrue(waitGone(songs), "the song did not open its album")
+        eventually("the tapped song playing") { try self.server.session().title == otherTitle }
+        XCTAssertTrue(songs.exists, "playing a song left the results")
         pause(0.6)
-        shot("album-opened")
-        tapBack()
-        XCTAssertTrue(songs.waitForExistence(timeout: 5), "the results were gone after coming back")
+        shot("song-played")
 
         // Cancel clears the field and brings the tiles back.
         cancel.tap()

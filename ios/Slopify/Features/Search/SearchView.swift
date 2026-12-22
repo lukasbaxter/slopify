@@ -253,10 +253,10 @@ struct SearchView: View {
         .padding(.top, 16)
     }
 
-    /// Reopens it and moves it to the top; a song opens its album.
+    /// Reopens it and moves it to the top; a song plays.
     private func openRecent(_ x: SearchRecent) {
         switch x.kind {
-        case .song: if let album = x.albumId, !album.isEmpty { nav.push(.album(id: album)) }
+        case .song: player.play(.tracks(.init(ids: [x.id], name: x.name)))
         case .artist: nav.push(.artist(id: x.id))
         case .playlist: nav.push(.playlist(id: x.id))
         case .album: nav.push(.album(id: x.id))
@@ -288,9 +288,12 @@ struct SearchView: View {
         .padding(.top, 4)
     }
 
-    /// The playing song toggles; any other opens its album (DECISIONS 4).
+    /// The playing song toggles; any other plays, on its own: the server carries on from it.
+    /// Its album is behind the cover and the ⋯ menu.
     private func tapSong(_ t: Track) {
-        if player.isCurrent(t) { player.togglePlay() } else { open(.song(t)) }
+        if player.isCurrent(t) { player.togglePlay(); return }
+        recents.add(SearchRecent(query: model.query, item: .song(t)))
+        player.play(tracks: [t], name: t.title)
     }
 
     /// Opening a result records it under what was typed.

@@ -89,7 +89,8 @@ final class HomeUITests: UITestCase {
         let row = trackRows.element(boundBy: 0)
         XCTAssertTrue(row.waitForExistence(timeout: 15), "the mix has no songs")
         let title = try XCTUnwrap(row.label.components(separatedBy: ", ").first)
-        app.buttons["Play"].firstMatch.tap()
+        // The page's own button: with nothing playing the mini player has a Play of its own.
+        app.buttons["page.play"].firstMatch.tap()
         XCTAssertTrue(app.buttons["Pause"].firstMatch.waitForExistence(timeout: 15), "playback did not start")
         // The song shows somewhere that is not its own row: the mini player.
         let elsewhere = app.descendants(matching: .any).matching(

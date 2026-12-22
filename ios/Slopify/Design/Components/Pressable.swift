@@ -100,24 +100,24 @@ extension View {
 
 private struct ButtonLongPressMenu: ViewModifier {
     var action: (() -> Void)?
-    /// True from the moment the long press is recognised until the finger lifts (or the touch is taken away).
-    @GestureState private var held = false
+    /// Set when the long press is recognised: the button lets go of the touch, so lifting the
+    /// finger does not also count as a tap (the menu would open and the page behind it too).
+    @State private var letGo = false
 
     func body(content: Content) -> some View {
+        // A long press alone. With a drag chained after it (to know when the finger lifts) a
+        // touch that starts on a card no longer scrolls the page on a real phone.
         let press = LongPressGesture(minimumDuration: Gestures.longPressDuration, maximumDistance: Gestures.longPressSlop)
-            .sequenced(before: DragGesture(minimumDistance: 0))
-            .updating($held) { value, held, _ in
-                if case .second = value { held = true }
+            .onEnded { _ in
+                guard let action else { return }
+                letGo = true
+                Haptics.tick(); action()
+                // Disabling drops the touch the button was tracking; it stays dropped after this.
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { letGo = false }
             }
         content
-            // The button must not take the same touch as a tap when the finger lifts: the
-            // menu would open and the page behind it too.
-            .disabled(held)
+            .disabled(letGo)
             .simultaneousGesture(press, including: action == nil ? .subviews : .all)
-            .onChange(of: held) { _, now in
-                guard now, let action else { return }
-                Haptics.tick(); action()
-            }
     }
 }
 

@@ -53,6 +53,12 @@ export interface Host {
   /** An http(s) request with a time limit and Slopify's name as the user agent. Throws when no answer came. */
   fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<Answer>;
   log(message: string): void;
+  /**
+   * Something the plugin keeps for itself between starts (a pairing key, an
+   * id it made up once). With a value: keeps it; with null: forgets it.
+   * Returns what is kept now.
+   */
+  keep(key: string, value?: string | null): string | null;
   /** Slopify's version. */
   version: string;
 }

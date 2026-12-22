@@ -106,11 +106,30 @@ export class Plugins {
     return (saved[def.key] === undefined ? undefined : parseSetting(def, saved[def.key])) ?? def.default;
   }
 
+  /** What a plugin keeps for itself is stored beside its settings, under names no setting has. */
+  private keep(id: string, key: string, value?: string | null): string | null {
+    const state = this.state(id);
+    const name = `kept:${key}`;
+    if (value !== undefined) {
+      const settings = { ...state.settings };
+      if (value === null) delete settings[name];
+      else settings[name] = value;
+      this.db.run(
+        'INSERT INTO plugins (id, enabled, settings) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET settings = excluded.settings',
+        id, (state.enabled ?? this.loaded.get(id)?.plugin.enabledByDefault === true) ? 1 : 0, JSON.stringify(settings),
+      );
+      return value;
+    }
+    const kept = state.settings[name];
+    return typeof kept === 'string' ? kept : null;
+  }
+
   private host(plugin: Plugin): Host {
     const settings = plugin.settings ?? [];
     return {
       version: this.version,
       log: (message) => this.log(`${plugin.id}: ${message}`),
+      keep: (key, value) => this.keep(plugin.id, key, value),
       setting: <T extends Value>(key: string) => {
         const def = settings.find((s) => s.key === key);
         if (!def) throw new Error(`Plugin "${plugin.id}" has no setting "${key}"`);

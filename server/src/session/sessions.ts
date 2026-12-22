@@ -34,7 +34,11 @@ export type Source =
   | { kind: 'liked' | 'library' }
   | { kind: 'radio'; seed: Seed; fresh?: boolean | undefined }
   | { kind: 'tracks'; ids: string[]; name?: string | undefined };
-export interface Report { entryId: string | null; positionMs: number; playing: boolean; controlSeq?: number | undefined }
+export interface Report {
+  entryId: string | null; positionMs: number; playing: boolean; controlSeq?: number | undefined;
+  /** From a device the server plays on itself: its clock was set anew, so every device is told, however small the step. */
+  moved?: boolean | undefined;
+}
 
 /** Songs sent along after the current one. */
 const UP_NEXT = 20;
@@ -458,7 +462,7 @@ export class Sessions {
         }
       }
       const entry = this.current(s)!;
-      if (Math.abs(this.position(s) - r.positionMs) > 1500 || s.playing !== r.playing || entry !== before) material = true;
+      if (Math.abs(this.position(s) - r.positionMs) > 1500 || s.playing !== r.playing || entry !== before || r.moved) material = true;
       s.positionMs = r.positionMs;
       s.playing = r.playing;
       s.at = now;

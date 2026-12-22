@@ -282,16 +282,16 @@ export class Outputs {
   // --- what the speaker says -----------------------------------------------------
 
   /** Says to the owner's session what the speaker is on, as a device of the account's own would. */
-  private tell(out: Out) {
+  private tell(out: Out, moved = false) {
     const userId = out.owner;
     const s = userId ? out.sessions.get(userId) : null;
     if (!userId || !s || s.device?.id !== out.info.id) return;
     const entryId = out.loaded ?? s.current?.id ?? null;
     if (!entryId) return;
-    this.report(out, userId, { entryId, positionMs: Math.round(this.position(out)), playing: out.playing && !!out.loaded, controlSeq: out.seq });
+    this.report(out, userId, { entryId, positionMs: Math.round(this.position(out)), playing: out.playing && !!out.loaded, controlSeq: out.seq, moved });
   }
 
-  private report(out: Out, userId: string, report: { entryId: string; positionMs: number; playing: boolean; controlSeq: number }) {
+  private report(out: Out, userId: string, report: { entryId: string; positionMs: number; playing: boolean; controlSeq: number; moved?: boolean }) {
     try {
       return this.sessions.report(userId, out.info, report, false);
     } catch (err) {
@@ -330,8 +330,10 @@ export class Outputs {
     }
     if (!out.loaded) return;
     if (state.ended) return this.ended(out);
+    // A speaker's clock that was set anew (it was only now heard where it was sent) is passed on at once.
+    const moved = Math.abs(state.positionMs - this.position(out)) > 300;
     this.set(out, state.playing, state.positionMs);
-    this.tell(out);
+    this.tell(out, moved);
   }
 
   /** The song played out: on to the next one, as a device of the account's own goes on by itself. */

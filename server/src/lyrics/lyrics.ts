@@ -13,7 +13,7 @@ import { parseFile } from 'music-metadata';
 import type { Db } from '../core/db.ts';
 import { notFound } from '../core/errors.ts';
 import { isSynced, parseLrc, toLrc, type LyricLine } from './lrc.ts';
-import { estimated, pack, sameWords, unpack, type Timing } from './timing.ts';
+import { pack, sameWords, unpack, type Timing } from './timing.ts';
 
 export type Kind = 'synced' | 'plain' | 'instrumental';
 export interface Found {
@@ -133,22 +133,17 @@ export class Lyrics {
   private withTiming(id: string, doc: LyricsDoc): LyricsDoc {
     if (doc.kind === 'instrumental') return doc;
     const timing = this.storedTiming(id);
-    // Nothing finer than the lines' own times: each line is filled evenly over its time.
-    const evenly = (): LyricsDoc => {
-      const guess = estimated(doc.lines);
-      return guess ? { ...doc, timing: guess } : doc;
-    };
-    if (!timing) return evenly();
+    if (!timing) return doc;
     if (sameWords(doc.lines, timing)) return { ...doc, timing };
     // Other words than the song's own lyrics here. Timing that was checked against the
     // recording itself is of what is really sung: a .lrc of another version of the song
     // (or a badly timed one) gives way to it. The file itself is left as it is.
     // Unchecked timing never replaces the lyrics a song has.
-    if (!timing.verified) return evenly();
+    if (!timing.verified) return doc;
     // A file written or edited after the timing was made is someone's deliberate choice: it stays.
     const kept = this.db.get<{ file_mtime: number | null; made: number }>(
       'SELECT l.file_mtime, g.updated_at AS made FROM lyrics_timing g LEFT JOIN lyrics l ON l.track_id = g.track_id WHERE g.track_id = ?', id);
-    if (doc.source === 'file' && kept?.file_mtime != null && kept.file_mtime > kept.made) return evenly();
+    if (doc.source === 'file' && kept?.file_mtime != null && kept.file_mtime > kept.made) return doc;
     return { kind: 'synced', source: timing.source, lines: timing.lines.map((l) => ({ startMs: l.startMs, text: l.text })), timing };
   }
 

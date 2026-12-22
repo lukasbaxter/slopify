@@ -67,35 +67,6 @@ export function fromPlugin(found: LyricsFound | null): Found | null {
   return { kind: isSynced(lines) ? 'synced' : 'plain', lines, ...timing };
 }
 
-/**
- * Timing for lyrics that have a time per line and nothing finer: every line is
- * filled at one speed, from its time until the next line, or for as long as a
- * line of its length takes (80 ms a character, 1.5 to 8 s) when the next is
- * further off. Not what is sung letter by letter; what a line sung evenly would be.
- */
-export function estimated(lines: LyricLine[]): Timing | null {
-  if (!isSynced(lines)) return null;
-  const timed = lines.filter((l): l is LyricLine & { startMs: number } => l.startMs !== null).sort((a, b) => a.startMs - b.startMs);
-  const out: TimedLine[] = timed.map((line, i) => {
-    const startMs = line.startMs;
-    const next = timed.slice(i + 1).find((l) => l.startMs > startMs)?.startMs ?? Infinity;
-    const chars = Array.from(line.text.trim()).length;
-    if (!chars) return { startMs, endMs: startMs, text: line.text, words: [] };
-    const endMs = Math.round(Math.min(next, startMs + Math.min(8000, Math.max(1500, chars * 80))));
-    // Each word gets the share of the line that its letters are of the line's letters.
-    const found = [...line.text.matchAll(/\S+/gu)];
-    const letters = found.reduce((n, w) => n + Array.from(w[0]).length, 0);
-    let at = 0;
-    const words = found.map((w) => {
-      const from = Math.round(startMs + ((endMs - startMs) * at) / letters);
-      at += Array.from(w[0]).length;
-      return { startMs: from, endMs: Math.round(startMs + ((endMs - startMs) * at) / letters), text: w[0] };
-    });
-    return { startMs, endMs, text: line.text, words };
-  });
-  return out.some((l) => l.words.length) ? { verified: false, source: 'estimate', lines: out } : null;
-}
-
 const bag = (texts: string[]) => {
   const words = new Map<string, number>();
   for (const w of texts.join(' ').normalize('NFKD').toLowerCase().replace(/[^\p{L}\p{N}\s]/gu, '').split(/\s+/)) {

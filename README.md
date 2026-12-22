@@ -192,9 +192,18 @@ switched on and set up by an admin in the app.
     Mooi server, MusicBrainz with the Cover Art Archive, Deezer and
     TheAudioDB.
   - `smtp`: sends mail through a mailbox you name.
+  - `brain`: picks what plays next, finds songs that sound like a song or
+    like words you type, and can make the Daily Mixes by sound, with a
+    recommender you run in a container of its own ([`brain/`](brain)).
+    Without it Slopify picks by its own rules, as it does whenever the
+    brain is slow or down.
 
   `lyrics` and `metadata` are on from the start, and you rank the sources
   each asks. Switch both off and the server talks to nobody.
+- Without the app: `slopify plugin` lists them, and
+  `slopify plugin <id> [show | enable | disable | set <setting> <value>]`
+  shows one, switches it and sets it up (inside the container). A value of
+  `-` is read from standard input, for keys and passwords.
 - Your own go in the plugins folder of the data directory: one folder
   each, holding a `plugin.ts` or `plugin.js`. They are read at start.
 - What a plugin is and can do is one short file:

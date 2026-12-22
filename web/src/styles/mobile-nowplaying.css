@@ -91,6 +91,12 @@
   .fs.fs-tab-lyrics .lyrics.synced .lyric-line.sung, .fs.fs-tab-lyrics .lyrics.synced .lyric-line.now, .fs.fs-tab-lyrics .lyric-line.now { color: var(--fg); }
   .fs.fs-tab-lyrics .lyrics.karaoke { --kw-lit: var(--fg); --kw-dim: rgba(var(--fg-rgb),.4); }
   .fs.fs-tab-lyrics .lyric-line.gap { letter-spacing: .1em; }
+  /* A break in the singing: three dots, lit one after the other while it lasts. */
+  .lyric-dots { display: inline-flex; gap: 8px; align-items: center; height: 1em; }
+  .lyric-dots i { width: 11px; height: 11px; border-radius: 50%; background: currentColor; }
+  .lyric-line.gap.now .lyric-dots i { animation: lyric-dot 1.8s ease-in-out infinite; }
+  .lyric-line.gap.now .lyric-dots i:nth-child(2) { animation-delay: .3s; }
+  .lyric-line.gap.now .lyric-dots i:nth-child(3) { animation-delay: .6s; }
   .fs.fs-tab-lyrics .fs-bottom { display: none; }
   .fs.fs-tab-lyrics .lyric-line:hover { text-decoration: none; }
   .fs.fs-tab-lyrics .placeholder-note { font-size: 16px; color: var(--fg-sub); padding: 8px 0; }
@@ -261,3 +267,5 @@
   html.ios-shim body { transform: translate(0); overscroll-behavior: none; }
   html.ios-shim body * { overscroll-behavior-y: contain; }
 }
+@keyframes lyric-dot { 0%, 100% { opacity: .35; transform: scale(1); } 40% { opacity: 1; transform: scale(1.25); } }
+@media (prefers-reduced-motion: reduce) { .lyric-line.gap.now .lyric-dots i { animation: none; opacity: 1; } }

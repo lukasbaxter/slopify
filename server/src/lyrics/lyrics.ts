@@ -312,7 +312,8 @@ export class Lyrics {
     if (!this.providers.length) return false;
     const has = this.db.get<{ verified: number; updated_at: number }>('SELECT verified, updated_at FROM lyrics_timing WHERE track_id = ?', id);
     // Timing a source has not checked against the recording may be bettered: asked again after two days.
-    if (has) return !has.verified && has.updated_at + 2 * DAY <= this.now();
+    // Checked timing is bettered now and then too (a source learns to time a line it could not): monthly.
+    if (has) return has.updated_at + (has.verified ? 30 : 2) * DAY <= this.now();
     const row = this.db.get<{ next_try_at: number }>('SELECT next_try_at FROM lyrics_timing_lookups WHERE track_id = ?', id);
     return !row || row.next_try_at <= this.now();
   }

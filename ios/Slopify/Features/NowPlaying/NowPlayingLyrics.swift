@@ -40,8 +40,11 @@ enum NowPlayingLyrics {
         return i >= active - 1 ? .singing : .sung
     }
 
-    /// `phoneLines`: blanks dropped; synced gaps longer than `max(5, 2.5 x median spacing)` get a "♪".
-    static func phoneLines(_ lines: [NowPlayingLyricLine]) -> [NowPlayingLyricLine] {
+    /// `phoneLines`: blanks dropped; synced gaps longer than `max(5, 2.5 x median spacing)` get a "♪"
+    /// (drawn as three dots). A line that says when it ends (timed word by word, or the lyrics mark
+    /// its end) is exact about it: the break starts there, when 5 s or more follow before the next
+    /// line, or 10 s before the end of the song (`duration`).
+    static func phoneLines(_ lines: [NowPlayingLyricLine], duration: Double? = nil) -> [NowPlayingLyricLine] {
         let kept = lines.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard kept.contains(where: { $0.start != nil }) else { return kept }
         var spacings: [Double] = []
@@ -51,12 +54,25 @@ enum NowPlayingLyrics {
         spacings.sort()
         let median = spacings.isEmpty ? gapSeconds : spacings[spacings.count / 2]
         let threshold = max(gapSeconds, 2.5 * median)
+        /// When the line is over, if that is known and it is before the next thing.
+        func over(_ l: NowPlayingLyricLine, before: Double) -> Double? {
+            guard let s = l.start, let e = l.end, e > s, e < before else { return nil }
+            return e
+        }
+        func gap(at t: Double) -> NowPlayingLyricLine { NowPlayingLyricLine(text: "♪", start: t, gap: true) }
         var out: [NowPlayingLyricLine] = []
-        if let first = kept.first?.start, first > threshold { out.append(NowPlayingLyricLine(text: "♪", start: 0, gap: true)) }
+        if let first = kept.first?.start, first > threshold { out.append(gap(at: 0)) }
         for (i, l) in kept.enumerated() {
             out.append(l)
-            if i + 1 < kept.count, let a = l.start, let b = kept[i + 1].start, b - a > threshold {
-                out.append(NowPlayingLyricLine(text: "♪", start: a + min(5, (b - a) / 2), gap: true))
+            guard i + 1 < kept.count else {
+                if let duration, let end = over(l, before: duration), duration - end >= 2 * gapSeconds { out.append(gap(at: end)) }
+                continue
+            }
+            guard let a = l.start, let b = kept[i + 1].start else { continue }
+            if let end = over(l, before: b) {
+                if b - end >= gapSeconds { out.append(gap(at: end)) }
+            } else if b - a > threshold {
+                out.append(gap(at: a + min(5, (b - a) / 2)))
             }
         }
         return out

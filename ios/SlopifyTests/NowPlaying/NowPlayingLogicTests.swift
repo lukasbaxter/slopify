@@ -135,6 +135,21 @@ final class NowPlayingLyricsTests: XCTestCase {
         XCTAssertEqual(out.count, 4)
     }
 
+    func testBreakStartsWhereALineEnds() {
+        func timed(_ t: String, _ s: Double, _ e: Double) -> NowPlayingLyricLine { NowPlayingLyricLine(text: t, start: s, end: e) }
+        // "b" ends at 9 and 8 s follow: the break starts at 9. "c" ends 2 s before "d": no break.
+        // "d" has no end of its own (it lasts until the next line): the older rule, from its start.
+        let input = [timed("a", 2, 4), timed("b", 5, 9), timed("c", 17, 19), timed("c2", 20, 22), timed("c3", 23, 25), timed("d", 26, 45), timed("e", 45, 49)]
+        let out = NowPlayingLyrics.phoneLines(input, duration: 80)
+        XCTAssertEqual(out.map(\.text), ["a", "b", "♪", "c", "c2", "c3", "d", "♪", "e", "♪"])
+        XCTAssertEqual(out[2].start, 9)
+        XCTAssertEqual(out[7].start, 31) // 26 + min(5, 19/2)
+        // After the last line, when 10 s or more of the song are left.
+        XCTAssertEqual(out[9].start, 49)
+        XCTAssertEqual(NowPlayingLyrics.phoneLines(input, duration: 55).count, 9)
+        XCTAssertEqual(NowPlayingLyrics.phoneLines(input).count, 9)
+    }
+
     func testShortGapNoMarker() {
         let out = NowPlayingLyrics.phoneLines([line("a", 1), line("b", 3), line("c", 5.5)])
         XCTAssertEqual(out.count, 3)

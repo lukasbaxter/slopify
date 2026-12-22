@@ -138,7 +138,11 @@ struct NowPlayingLyricsPane: View {
     /// A line timed word by word fills in as it is sung; any other is lit or dim as a whole.
     @ViewBuilder
     private func lineText(_ l: NowPlayingLyricLine, index i: Int, synced: Bool) -> some View {
-        if let words = l.words {
+        if l.gap {
+            NowPlayingLyricDots(active: synced && i == activeIndex, calm: reduceMotion)
+                .foregroundStyle(i <= activeIndex ? theme.fg : theme.fg(0.4))
+                .accessibilityLabel(L("Music"))
+        } else if let words = l.words {
             NowPlayingKaraokeLine(placed: words, stage: NowPlayingLyrics.stage(line: i, active: activeIndex))
                 .foregroundStyle(theme.fg)
         } else {
@@ -161,7 +165,7 @@ struct NowPlayingLyricsPane: View {
             do {
                 let l = try await api.call(Routes.lyrics, params: .init(id: id))
                 guard !Task.isCancelled else { return }
-                lines = NowPlayingLyrics.phoneLines(NowPlayingLyrics.lines(l, wordByWord: !reduceMotion))
+                lines = NowPlayingLyrics.phoneLines(NowPlayingLyrics.lines(l, wordByWord: !reduceMotion), duration: track.map { Double($0.durationMs) / 1000 })
                 state = lines.isEmpty ? .none : .ok
                 let lit = pick()
                 if reset.loaded(trackId: id) { loadIndex = lit; jump = Jump() }
@@ -202,4 +206,25 @@ struct NowPlayingLyricsPane: View {
 private struct LyricsScrollKey: PreferenceKey {
     static let defaultValue: CGFloat = 0
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
+}
+
+/// A break in the singing: three dots, lit one after the other while it lasts.
+struct NowPlayingLyricDots: View {
+    let active: Bool
+    let calm: Bool
+    @State private var pulsing = false
+
+    var body: some View {
+        HStack(spacing: 8) {
+            ForEach(0..<3, id: \.self) { i in
+                Circle().frame(width: 11, height: 11)
+                    .opacity(active && !calm ? (pulsing ? 1 : 0.35) : 1)
+                    .scaleEffect(active && !calm && pulsing ? 1.25 : 1)
+                    .animation(active && !calm ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true).delay(Double(i) * 0.3) : .default, value: pulsing)
+            }
+        }
+        .frame(height: 24 * 1.3, alignment: .center)
+        .onAppear { pulsing = active }
+        .onChange(of: active) { _, now in pulsing = now }
+    }
 }

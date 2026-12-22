@@ -3,7 +3,7 @@ import { ApiError, call, routes } from '../../api/client.ts';
 import type { Word } from './karaoke.ts';
 
 /**
- * One line as the lyrics view shows it. `gap`: a "♪" put in for an instrumental break.
+ * One line as the lyrics view shows it. `gap`: put in for a break in the singing, drawn as three dots.
  * `words` and `endMs`: the line is timed word by word, and fills in as it is sung.
  */
 export interface Line { text: string; startMs: number | null; gap?: boolean; endMs?: number; words?: Word[] }
@@ -13,8 +13,13 @@ export type LyricsState = 'idle' | 'loading' | 'ok' | 'none';
 // synced gap becomes a "♪" line so an instrumental break still has something
 // to follow. A gap counts when it is over 5s AND well over the song's usual
 // line spacing (2.5x the median), so slow songs do not fill up with notes.
+// A line that says when it ends (timed word by word, or the lyrics mark its
+// end) is exact about it: the break starts there, when 5s or more follow
+// before the next line, or 10s before the end of the song (`durationMs`).
 const GAP = 5000;
-export function phoneLines(lines: Line[]): Line[] {
+/** When the line is over, if that is known and it is before the next thing (`before`). */
+const over = (l: Line, before: number): number | null => (l.startMs != null && l.endMs != null && l.endMs > l.startMs && l.endMs < before ? l.endMs : null);
+export function phoneLines(lines: Line[], durationMs?: number): Line[] {
   const kept = lines.filter((l) => l.text.trim());
   const synced = kept.some((l) => l.startMs != null);
   if (!synced) return kept;
@@ -31,15 +36,24 @@ export function phoneLines(lines: Line[]): Line[] {
   kept.forEach((l, i) => {
     out.push(l);
     const next = kept[i + 1];
-    if (next && l.startMs != null && next.startMs != null && next.startMs - l.startMs > threshold) {
+    if (!next) {
+      const end = durationMs ? over(l, durationMs) : null;
+      if (end != null && durationMs! - end >= 2 * GAP) out.push({ text: '♪', startMs: end, gap: true });
+      return;
+    }
+    if (l.startMs == null || next.startMs == null) return;
+    const end = over(l, next.startMs);
+    if (end != null) {
+      if (next.startMs - end >= GAP) out.push({ text: '♪', startMs: end, gap: true });
+    } else if (next.startMs - l.startMs > threshold) {
       out.push({ text: '♪', startMs: l.startMs + Math.min(GAP, (next.startMs - l.startMs) / 2), gap: true });
     }
   });
   return out;
 }
 
-/** A song's lyrics, loaded when the song changes. `phone`: without blank lines, with "♪" for the breaks. */
-export function useLyrics(trackId: string | null, phone: boolean): { state: LyricsState; lines: Line[] | null } {
+/** A song's lyrics, loaded when the song changes. `phone`: without blank lines, with dots for the breaks. */
+export function useLyrics(trackId: string | null, phone: boolean, durationMs?: number): { state: LyricsState; lines: Line[] | null } {
   const [got, setGot] = useState<{ state: LyricsState; lines: Line[] | null }>({ state: 'idle', lines: null });
 
   useEffect(() => {
@@ -70,6 +84,6 @@ export function useLyrics(trackId: string | null, phone: boolean): { state: Lyri
     return () => { cancelled = true; clearTimeout(timer); };
   }, [trackId]);
 
-  const lines = useMemo(() => (got.lines && phone ? phoneLines(got.lines) : got.lines), [got.lines, phone]);
+  const lines = useMemo(() => (got.lines && phone ? phoneLines(got.lines, durationMs) : got.lines), [got.lines, phone, durationMs]);
   return { state: got.state, lines };
 }

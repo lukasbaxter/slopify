@@ -34,7 +34,8 @@ export function Lyrics() {
   // the sound is on another device.
   const trackId = session.use((s) => s?.current?.track.id ?? null);
   const phone = isMobile.use();
-  const { state, lines } = useLyrics(trackId, phone);
+  const durationMs = session.use((s) => s?.current?.track.durationMs ?? undefined);
+  const { state, lines } = useLyrics(trackId, phone, durationMs);
   const activeIndex = useActiveLine(state === 'ok' ? lines : null);
   const activeRef = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
@@ -121,7 +122,7 @@ export function Lyrics() {
           onClick={() => { if (l.startMs != null) seek(l.startMs); }}
           style={{ cursor: l.startMs != null ? 'pointer' : 'default' }}
         >
-          {placed?.[i] ? words(l.text, placed[i]) : l.text || '\u00a0'}
+          {l.gap ? <span className="lyric-dots" aria-label={t('Music')}><i /><i /><i /></span> : placed?.[i] ? words(l.text, placed[i]) : l.text || '\u00a0'}
         </button>
       ))}
       {manual && synced && (

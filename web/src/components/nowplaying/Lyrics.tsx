@@ -1,15 +1,33 @@
-import { useEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../../lib/i18n.ts';
 import { currentPosition, seekTo } from '../../player/output.ts';
 import { intents, session } from '../../state/session.ts';
 import { isMobile } from '../../state/ui.ts';
+import { type Piece, place } from './karaoke.ts';
 import { lineAt, useActiveLine } from './useActiveLine.ts';
+import { useFill } from './useFill.ts';
 import { useLyrics } from './useLyrics.ts';
+
+/** A line's text with each word in an element of its own, so it can be filled in as it is sung. */
+function words(text: string, pieces: Piece[]): ReactNode[] {
+  const out: ReactNode[] = [];
+  let at = 0;
+  pieces.forEach((p, i) => {
+    if (p.from > at) out.push(text.slice(at, p.from));
+    out.push(<span key={i} className="kw">{text.slice(p.from, p.to)}</span>);
+    at = p.to;
+  });
+  if (at < text.length) out.push(text.slice(at));
+  return out;
+}
 
 /**
  * Lyrics. Sung lines dim to 50%, the active line takes full colour, upcoming
  * lines stay full opacity -- Spotify's actual treatment, which is the opposite
  * of what most clones do.
+ *
+ * Lyrics timed word by word: the active line fills in from the left as it is
+ * sung, sung lines stay lit and upcoming ones are dim.
  */
 export function Lyrics() {
   // Follow the session-wide track, so lyrics load and stay in sync even when
@@ -21,6 +39,8 @@ export function Lyrics() {
   const activeRef = useRef<HTMLButtonElement | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const box = (within = '.panel-body, .fs-lyrics') => listRef.current?.closest<HTMLElement>(within) ?? null;
+  const placed = useMemo(() => (state === 'ok' && lines ? lines.map((l) => (l.words ? place(l.text, l.words) : null)) : null), [state, lines]);
+  useFill(listRef, lines, placed);
 
   // Following stops the moment the user scrolls (wheel / touch), so reading
   // ahead is not yanked back; a Sync button brings the view back to the song.
@@ -87,7 +107,7 @@ export function Lyrics() {
   const seek = (ms: number) => { seekTo(ms); void intents.seek(ms).catch(() => {}); setManual(false); };
 
   return (
-    <div className={`lyrics ${synced ? 'synced' : 'unsynced'}`} ref={listRef}>
+    <div className={`lyrics ${synced ? 'synced' : 'unsynced'} ${placed?.some(Boolean) ? 'karaoke' : ''}`} ref={listRef}>
       {!synced && (
         <p className="qrow-sub lyrics-unsynced-note">
           {t('These lyrics aren’t synced to the song yet.')}
@@ -101,7 +121,7 @@ export function Lyrics() {
           onClick={() => { if (l.startMs != null) seek(l.startMs); }}
           style={{ cursor: l.startMs != null ? 'pointer' : 'default' }}
         >
-          {l.text || '\u00a0'}
+          {placed?.[i] ? words(l.text, placed[i]) : l.text || '\u00a0'}
         </button>
       ))}
       {manual && synced && (

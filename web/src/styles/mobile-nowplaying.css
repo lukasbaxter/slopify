@@ -89,6 +89,7 @@
   .fs.fs-tab-lyrics .lyric-line, .fs.fs-tab-lyrics .fs-lyrics p { font-size: 24px; font-weight: 700; letter-spacing: -.2px; line-height: 1.3; color: var(--fg); opacity: 1; text-align: left; }
   .fs.fs-tab-lyrics .lyrics.synced .lyric-line { color: rgba(var(--fg-rgb),.5); }
   .fs.fs-tab-lyrics .lyrics.synced .lyric-line.sung, .fs.fs-tab-lyrics .lyrics.synced .lyric-line.now, .fs.fs-tab-lyrics .lyric-line.now { color: var(--fg); }
+  .fs.fs-tab-lyrics .lyrics.karaoke { --kw-lit: var(--fg); --kw-dim: rgba(var(--fg-rgb),.5); }
   .fs.fs-tab-lyrics .lyric-line.gap { letter-spacing: .1em; }
   .fs.fs-tab-lyrics .fs-bottom { display: none; }
   .fs.fs-tab-lyrics .lyric-line:hover { text-decoration: none; }

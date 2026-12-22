@@ -9,9 +9,9 @@
   "workspaces": ["packages/*", "server", "web"],
   "scripts": {
     "start": "npm start -w server",
-    "check": "tsc --noEmit -p packages/contract && tsc --noEmit -p server && tsc --noEmit -p plugins && tsc --noEmit -p web",
+    "check": "tsc --noEmit -p packages/contract && tsc --noEmit -p server && tsc --noEmit -p plugins && tsc --noEmit -p web && tsc --noEmit -p web/test",
     "build": "npm run -s build -w web",
-    "test": "npm test -w server",
+    "test": "npm test -w server && npm test -w web",
     "openapi": "npm run -s openapi -w server",
     "ios:contract": "node ios/tools/generate.mjs"
   },

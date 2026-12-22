@@ -105,3 +105,18 @@ test('characters outside the basic plane count as one each', () => {
   assert.deepEqual([p!.from, p!.to], [0, 3]);
   near(lit(p!, 150), 0.75);
 });
+
+test('a drawn-out word fills evenly, not stuck on the letter that is held', async () => {
+  const { held } = await import('../src/components/nowplaying/karaoke.ts');
+  // "away" over 1580 ms, the y alone 860 ms of it.
+  const at = [[0, 100], [100, 200], [200, 720], [720, 1580]];
+  const away: Word = { text: 'away', startMs: 0, endMs: 1580, chars: Array.from('away').map((char, i) => ({ char, startMs: at[i]![0]!, endMs: at[i]![1]! })) };
+  assert.equal(held(away), true);
+  const [p] = place('away', [away])!;
+  near(lit(p!, 790), 0.5);
+  near(lit(p!, 1580), 1);
+  // A word sung at an ordinary pace is still filled letter by letter.
+  assert.equal(held(word('around', 0)), false);
+  // A short word with a long letter is not held.
+  assert.equal(held({ text: 'of', startMs: 0, endMs: 380, chars: [{ char: 'o', startMs: 0, endMs: 320 }, { char: 'f', startMs: 320, endMs: 380 }] }), false);
+});

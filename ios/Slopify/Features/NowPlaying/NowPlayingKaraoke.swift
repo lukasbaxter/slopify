@@ -57,6 +57,15 @@ enum NowPlayingKaraoke {
         end > start ? min(1, max(0, (t - start) / (end - start))) : (t >= start ? 1 : 0)
     }
 
+    /// A word that is drawn out: one of its sounds is held ("awaaay"), so a single letter has
+    /// most of the word's time. Filled letter by letter it races to that letter and then seems
+    /// stuck on it; such a word is filled evenly instead. The same rule as the web's.
+    static func held(_ word: KaraokeWord) -> Bool {
+        let length = word.end - word.start
+        guard length >= 0.6, let chars = word.chars else { return false }
+        return chars.contains { $0.end - $0.start >= 0.4 * length }
+    }
+
     /// How much of a word is lit at `t`, from 0 (nothing) to 1 (all of it). By its characters
     /// where they have times, else evenly over the word. Between two characters it holds.
     /// `cuts`: where each character ends across the word's width (0...1), as drawn; without,
@@ -67,6 +76,7 @@ enum NowPlayingKaraoke {
         if piece.whole || t >= word.end { return 1 }
         // Characters count only when they spell the word.
         guard let chars = word.chars, !chars.isEmpty, chars.map(\.char).joined() == word.text else { return within(t, word.start, word.end) }
+        if held(word) { return within(t, word.start, word.end) }
         func edge(_ i: Int) -> Double {
             if i < 0 { return 0 }
             if let cuts, cuts.count == chars.count { return cuts[i] }

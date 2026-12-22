@@ -43,6 +43,20 @@ export function place(text: string, words: readonly Word[]): Piece[] | null {
 
 const within = (t: number, startMs: number, endMs: number) => (endMs > startMs ? Math.min(1, Math.max(0, (t - startMs) / (endMs - startMs))) : t >= startMs ? 1 : 0);
 
+// A word counts as held from this length, when one of its characters takes at least this share of it.
+const HELD_MS = 600;
+const HELD_SHARE = 0.4;
+
+/**
+ * A word that is drawn out: one of its sounds is held ("awaaay"), so a single
+ * letter has most of the word's time. Filled letter by letter it races to that
+ * letter and then seems stuck on it; such a word is filled evenly instead.
+ */
+export function held(word: Word): boolean {
+  const length = word.endMs - word.startMs;
+  return length >= HELD_MS && !!word.chars?.some((c) => c.endMs - c.startMs >= HELD_SHARE * length);
+}
+
 /**
  * How much of a word is lit at `t`, from 0 (nothing) to 1 (all of it).
  * By its characters where they have times, else evenly over the word. Between
@@ -56,6 +70,7 @@ export function lit(piece: Piece, t: number, cuts?: readonly number[]): number {
   const chars = word.chars;
   // Characters count only when they spell the word.
   if (!chars?.length || chars.map((c) => c.char).join('') !== word.text) return within(t, word.startMs, word.endMs);
+  if (held(word)) return within(t, word.startMs, word.endMs);
   const edge = (i: number) => (i < 0 ? 0 : cuts?.length === chars.length ? cuts[i]! : (i + 1) / chars.length);
   // The furthest any character has got: times that overlap or run backwards never make the fill go back.
   let far = 0;

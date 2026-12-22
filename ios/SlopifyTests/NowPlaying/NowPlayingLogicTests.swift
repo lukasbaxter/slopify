@@ -319,6 +319,20 @@ final class NowPlayingKaraokeTests: XCTestCase {
         XCTAssertEqual(fills(p, 99), [1, 1]) // a long break after the line: it stays lit
     }
 
+    func testDrawnOutWordFillsEvenly() {
+        // "away" over 1.58 s, the y alone 0.86 s of it.
+        let at: [(Double, Double)] = [(0, 0.1), (0.1, 0.2), (0.2, 0.72), (0.72, 1.58)]
+        let chars = zip(["a", "w", "a", "y"], at).map { KaraokeChar(char: $0.0, start: $0.1.0, end: $0.1.1) }
+        let away = KaraokeWord(text: "away", start: 0, end: 1.58, chars: chars)
+        XCTAssertTrue(NowPlayingKaraoke.held(away))
+        let p = NowPlayingKaraoke.place("away", [away])!.pieces[0]
+        XCTAssertEqual(NowPlayingKaraoke.lit(p, at: 0.79), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(NowPlayingKaraoke.lit(p, at: 1.58), 1, accuracy: 1e-9)
+        // A short word with a long letter is not held.
+        let of = KaraokeWord(text: "of", start: 0, end: 0.38, chars: [KaraokeChar(char: "o", start: 0, end: 0.32), KaraokeChar(char: "f", start: 0.32, end: 0.38)])
+        XCTAssertFalse(NowPlayingKaraoke.held(of))
+    }
+
     func testBetweenTwoCharactersTheFillHolds() throws {
         let w = KaraokeWord(text: "oh", start: 0, end: 1, chars: [.init(char: "o", start: 0, end: 0.2), .init(char: "h", start: 0.8, end: 1)])
         let p = try XCTUnwrap(NowPlayingKaraoke.place("oh", [w])).pieces[0]

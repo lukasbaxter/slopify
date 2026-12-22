@@ -16,6 +16,8 @@ import type { Asked, Host, Plugin, RecentListen, Served, SongsFound } from '../.
 /** What the brain service says about itself (GET /status). */
 interface Status {
   phase?: string; paused?: string | null; songs?: number; heard?: number; undecodable?: number; left?: number; eta_s?: number | null;
+  /** It is training, or has been asked to and has not started yet. */
+  training?: boolean;
   last_train?: { trained_at?: number; skipped_at?: number; skipped?: string; metrics?: Record<string, number>; baselines?: { old_mix?: Record<string, number> } } | null;
   place?: string | null; place_error?: string | null; weather_now?: string | null; slopify_error?: string | null;
 }
@@ -195,14 +197,19 @@ export default {
         const done = (st: Status | null) => Math.max(st?.last_train?.trained_at ?? 0, st?.last_train?.skipped_at ?? 0);
         const before = done(await look());
         if (error) throw new Error(error);
-        const res = await host.fetch(`${base}/train`, { method: 'POST', headers: { 'x-brain-key': key } });
-        if (res.status !== 200) throw new Error(`The brain service answered ${res.status}`);
+        const ask = async () => {
+          const res = await host.fetch(`${base}/train`, { method: 'POST', headers: { 'x-brain-key': key } });
+          if (res.status !== 200) throw new Error(`The brain service answered ${res.status}`);
+        };
+        await ask();
         step('Training');
         // Minutes on a graphics card; on a processor alone, with years of listening, it can be hours.
         for (let i = 0; i < 3 * 720; i++) {
           await new Promise((resolve) => setTimeout(resolve, 5000));
           const st = await look();
           if (done(st) > before) return st?.last_train?.skipped ? `Not trained: ${st.last_train.skipped}` : (trained(st!) ?? 'Retrained');
+          // Restarted meanwhile, it no longer knows it was asked: ask again.
+          if (st && st.training === false) await ask().catch(() => undefined);
           step(st?.phase === 'training' ? 'Training' : 'Waiting for the brain to start');
         }
         throw new Error('The brain did not finish training in three hours');

@@ -206,7 +206,7 @@ def maintain():
                 state["phase"] = "listening"; state["paused"] = None
                 def prog(done, failed, total, secs):
                     state["embed"] = {"done": done, "failed": failed, "batch": total, "per_s": round(done / max(1, secs), 1)}
-                r = audio.run(limit=500, stop=lambda: gate.why() is not None, progress=prog)
+                r = audio.run(limit=500, stop=lambda: state["train_now"] or gate.why() is not None, progress=prog)
                 log(f"listened to {r['done']} songs ({r['failed']} would not decode{', ' + str(r['later']) + ' could not be fetched, later' if r.get('later') else ''}) in {r.get('seconds')} s")
                 if r.get("later"):
                     time.sleep(60)   # Slopify restarting: give it a minute

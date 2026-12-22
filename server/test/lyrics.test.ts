@@ -9,6 +9,8 @@ import { testServer } from './helpers.ts';
 import { timedLines } from './timed.ts';
 
 const DAY = 86_400_000;
+/** A reply without the even fill that is made up for lines with nothing finer: what the song itself has. */
+const own = (body: { timing?: { source: string } }) => (body.timing?.source === 'estimate' ? (({ timing: _, ...rest }) => rest)(body) : body);
 
 test('LRC: times, repeated lines, offset, tag lines', () => {
   const lines = parseLrc('\uFEFF[ar: Someone]\n[ti: Song]\n[offset: 500]\n[00:10.00]First\n[01:02.50][00:20.00]Chorus\n\n[00:15.5]Second\n[00:30:250]Odd stamp\n');
@@ -80,7 +82,9 @@ test('a .lrc beside the song is used, and an edit to it is noticed', async () =>
   const s = await setup();
   fs.writeFileSync(s.lrc('A/One/01 Alpha.lrc'), '[00:01.00]From the file\n');
   const first = await s.get('Alpha');
-  assert.deepEqual(first.body, { kind: 'synced', source: 'file', lines: [{ startMs: 1000, text: 'From the file' }] });
+  assert.deepEqual(own(first.body), { kind: 'synced', source: 'file', lines: [{ startMs: 1000, text: 'From the file' }] });
+  // Nothing finer than the line's own time: the line is filled evenly, for a line of its length.
+  assert.deepEqual(first.body.timing, { verified: false, source: 'estimate', lines: [{ startMs: 1000, endMs: 2500, text: 'From the file', words: [{ startMs: 1000, endMs: 1545, text: 'From' }, { startMs: 1545, endMs: 1955, text: 'the' }, { startMs: 1955, endMs: 2500, text: 'file' }] }] });
   assert.equal(s.asked.filter((a) => !a.timed).length, 0, 'no server was asked for lyrics');
   // Opening the lyrics asks, once, for the time of every word of them.
   assert.deepEqual(s.asked.map((a) => [a.title, a.timed]), [['Alpha', true]]);
@@ -95,7 +99,7 @@ test('a .lrc beside the song is used, and an edit to it is noticed', async () =>
 test('with none beside the song, the lyrics server is asked, and its answer saved as a .lrc', async () => {
   const s = await setup({ Alpha: { kind: 'synced', lines: [{ startMs: 2000, text: 'From the server' }] } });
   const res = await s.get('Alpha');
-  assert.deepEqual(res.body, { kind: 'synced', source: 'fake', lines: [{ startMs: 2000, text: 'From the server' }] });
+  assert.deepEqual(own(res.body), { kind: 'synced', source: 'fake', lines: [{ startMs: 2000, text: 'From the server' }] });
   assert.deepEqual(s.asked, [{ title: 'Alpha', artist: 'A', album: 'One', durationMs: 180_000, recording: null }]);
   assert.equal(fs.readFileSync(s.lrc('A/One/01 Alpha.lrc'), 'utf8'), '[00:02.00]From the server\n');
   // Kept: asking again does not ask the server again.
@@ -250,7 +254,7 @@ test('lyrics that come with the time of every word: served, kept in the database
   // The file is edited to other words after the timing was made: it wins, and the timing of the old words is not shown.
   fs.writeFileSync(s.lrc('A/One/01 Alpha.lrc'), '[00:01.00]Something else entirely\n');
   fs.utimesSync(s.lrc('A/One/01 Alpha.lrc'), new Date(s.clock.now + 5000), new Date(s.clock.now + 5000));
-  assert.deepEqual((await s.get('Alpha')).body, { kind: 'synced', source: 'file', lines: [{ startMs: 1000, text: 'Something else entirely' }] });
+  assert.deepEqual(own((await s.get('Alpha')).body), { kind: 'synced', source: 'file', lines: [{ startMs: 1000, text: 'Something else entirely' }] });
 
   // A file of other words that was there before the timing gives way to timing checked against the recording.
   fs.utimesSync(s.lrc('A/One/01 Alpha.lrc'), new Date(s.clock.now - 86_400_000), new Date(s.clock.now - 86_400_000));
@@ -258,7 +262,7 @@ test('lyrics that come with the time of every word: served, kept in the database
   assert.deepEqual([heard.source, heard.lines.map((l: { text: string }) => l.text), 'timing' in heard], ['heard', ['Hello there', 'you'], true]);
 });
 
-test('songs that have lyrics already are asked about once for the time of every word, then weekly, then monthly', async () => {
+test('songs that have lyrics already are asked about for the time of every word daily at first, then weekly', async () => {
   const s = await setup({ Beta: { kind: 'synced', lines: [{ startMs: 1000, text: 'Hello there' }, { startMs: 4000, text: 'you' }] } }, { saveToLibrary: false });
   s.music.retag('A/One/01 Alpha.mp3', { mbid: '0a1b2c3d-1111-4222-8333-444455556666' });
   await s.services.scanner.scan();
@@ -286,20 +290,19 @@ test('songs that have lyrics already are asked about once for the time of every 
 
   assert.deepEqual(await run(), ['0 of 2 got word timing', ['Alpha', 'Beta']]);
   assert.deepEqual(s.asked.find((a) => a.title === 'Alpha'), { title: 'Alpha', artist: 'A', album: 'One', durationMs: 180_000, recording: '0a1b2c3d-1111-4222-8333-444455556666', timed: true });
-  // Nobody had it: not again at once, nor the next day.
+  // Nobody had it: not again at once, but the next day.
   assert.deepEqual(await run(), ['Nothing to look for', []]);
-  s.clock.now += DAY;
-  assert.deepEqual(await run(), ['Nothing to look for', []]);
-  // Listening to a song asks nobody either.
+  s.clock.now += DAY + 1000;
+  assert.equal((await run())[1].length, 2, 'the next day');
+  // Listening to a song just asked about asks nobody.
+  s.asked.length = 0;
   await s.get('Alpha');
   assert.deepEqual(s.asked, []);
-  s.clock.now += 6 * DAY + 1000;
-  assert.equal((await run())[1].length, 2, 'a week later');
-  s.clock.now += 22 * DAY;
-  assert.equal((await run())[1].length, 2, 'four weeks after the first try: monthly from here');
-  s.clock.now += 8 * DAY;
+  s.clock.now += 14 * DAY;
+  assert.equal((await run())[1].length, 2, 'two weeks after the first try: weekly from here');
+  s.clock.now += 2 * DAY;
   assert.deepEqual(await run(), ['Nothing to look for', []]);
-  s.clock.now += 23 * DAY;
+  s.clock.now += 6 * DAY;
 
   // The source has got to both songs meanwhile.
   const timing = { verified: true, source: 'heard', lines: timedLines(WORDS) };
@@ -332,4 +335,25 @@ test('a source that is down when asked for word timing is asked again within the
   s.answers.Alpha = { kind: 'synced', lines: [], timing };
   const fresh = await s.call('POST', `/tracks/${s.id('Alpha')}/lyrics/refresh`, { token: s.token });
   assert.deepEqual([fresh.body.source, fresh.body.timing], ['file', timing]);
+});
+
+test('lines with nothing finer are filled evenly until the next line, and unchecked timing is asked about again', async () => {
+  const { estimated } = await import('../src/lyrics/timing.ts');
+  const got = estimated([{ startMs: 1000, text: 'Hello there' }, { startMs: 2000, text: '' }, { startMs: 2200, text: 'A very long line that would take far longer than the eight seconds a line may last, sung alone at the end' }, { startMs: null, text: 'no time' }])!;
+  assert.deepEqual(got.lines[0], { startMs: 1000, endMs: 2000, text: 'Hello there', words: [{ startMs: 1000, endMs: 1500, text: 'Hello' }, { startMs: 1500, endMs: 2000, text: 'there' }] });
+  assert.deepEqual(got.lines[1], { startMs: 2000, endMs: 2000, text: '', words: [] });
+  assert.equal(got.lines[2]!.endMs, 10_200);
+  assert.equal(got.lines.length, 3);
+  assert.equal(estimated([{ startMs: null, text: 'plain' }]), null);
+
+  // Timing a source has not checked is kept, and bettered when the source has checked it two days on.
+  const w = (text: string, startMs: number) => ({ text, startMs, endMs: startMs + 300 });
+  const lines = [{ startMs: 1000, endMs: 2000, text: 'Hello there', words: [w('Hello', 1000), w('there', 1400)] }];
+  const s = await setup({ Alpha: { kind: 'synced', lines: [{ startMs: 1000, text: 'Hello there' }], timing: { verified: false, source: 'heard', lines } } }, { saveToLibrary: false });
+  assert.equal((await s.get('Alpha')).body.timing.verified, false);
+  s.answers.Alpha = { kind: 'synced', lines: [{ startMs: 1000, text: 'Hello there' }], timing: { verified: true, source: 'heard', lines } };
+  s.clock.now += DAY;
+  assert.equal((await s.get('Alpha')).body.timing.verified, false, 'not asked again yet');
+  s.clock.now += DAY + 1000;
+  assert.equal((await s.get('Alpha')).body.timing.verified, true);
 });

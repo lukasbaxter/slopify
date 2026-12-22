@@ -13,7 +13,7 @@ import { parseFile } from 'music-metadata';
 import type { Db } from '../core/db.ts';
 import { notFound } from '../core/errors.ts';
 import { isSynced, parseLrc, toLrc, type LyricLine } from './lrc.ts';
-import { pack, sameWords, unpack, type Timing } from './timing.ts';
+import { estimated, pack, sameWords, unpack, type Timing } from './timing.ts';
 
 export type Kind = 'synced' | 'plain' | 'instrumental';
 export interface Found {
@@ -117,10 +117,11 @@ export class Lyrics {
       });
       return;
     }
-    // Sources get to a song in their own time: again weekly for a month, then monthly.
+    // Sources get to a song in their own time: again daily for two weeks, weekly for two months, then monthly.
     // Nobody could be asked: soon again, and it does not count as a try.
     const before = this.db.get<{ tries: number; first_at: number }>('SELECT tries, first_at FROM lyrics_timing_lookups WHERE track_id = ?', id);
-    const wait = !answered ? DAY / 24 : now - (before?.first_at ?? now) < 28 * DAY ? 7 * DAY : 30 * DAY;
+    const since = now - (before?.first_at ?? now);
+    const wait = !answered ? DAY / 24 : since < 14 * DAY ? DAY : since < 60 * DAY ? 7 * DAY : 30 * DAY;
     this.db.run(
       `INSERT INTO lyrics_timing_lookups (track_id, tries, first_at, next_try_at) VALUES (?, ?, ?, ?)
        ON CONFLICT (track_id) DO UPDATE SET tries = excluded.tries, next_try_at = excluded.next_try_at`,
@@ -132,17 +133,22 @@ export class Lyrics {
   private withTiming(id: string, doc: LyricsDoc): LyricsDoc {
     if (doc.kind === 'instrumental') return doc;
     const timing = this.storedTiming(id);
-    if (!timing) return doc;
+    // Nothing finer than the lines' own times: each line is filled evenly over its time.
+    const evenly = (): LyricsDoc => {
+      const guess = estimated(doc.lines);
+      return guess ? { ...doc, timing: guess } : doc;
+    };
+    if (!timing) return evenly();
     if (sameWords(doc.lines, timing)) return { ...doc, timing };
     // Other words than the song's own lyrics here. Timing that was checked against the
     // recording itself is of what is really sung: a .lrc of another version of the song
     // (or a badly timed one) gives way to it. The file itself is left as it is.
     // Unchecked timing never replaces the lyrics a song has.
-    if (!timing.verified) return doc;
+    if (!timing.verified) return evenly();
     // A file written or edited after the timing was made is someone's deliberate choice: it stays.
     const kept = this.db.get<{ file_mtime: number | null; made: number }>(
       'SELECT l.file_mtime, g.updated_at AS made FROM lyrics_timing g LEFT JOIN lyrics l ON l.track_id = g.track_id WHERE g.track_id = ?', id);
-    if (doc.source === 'file' && kept?.file_mtime != null && kept.file_mtime > kept.made) return doc;
+    if (doc.source === 'file' && kept?.file_mtime != null && kept.file_mtime > kept.made) return evenly();
     return { kind: 'synced', source: timing.source, lines: timing.lines.map((l) => ({ startMs: l.startMs, text: l.text })), timing };
   }
 
@@ -308,7 +314,10 @@ export class Lyrics {
 
   /** No timing below the line yet, and the sources were not asked lately. */
   private timingDue(id: string): boolean {
-    if (!this.providers.length || this.db.get('SELECT 1 FROM lyrics_timing WHERE track_id = ?', id)) return false;
+    if (!this.providers.length) return false;
+    const has = this.db.get<{ verified: number; updated_at: number }>('SELECT verified, updated_at FROM lyrics_timing WHERE track_id = ?', id);
+    // Timing a source has not checked against the recording may be bettered: asked again after two days.
+    if (has) return !has.verified && has.updated_at + 2 * DAY <= this.now();
     const row = this.db.get<{ next_try_at: number }>('SELECT next_try_at FROM lyrics_timing_lookups WHERE track_id = ?', id);
     return !row || row.next_try_at <= this.now();
   }

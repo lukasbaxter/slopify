@@ -6,7 +6,7 @@
 //
 // Contract: @slopify/contract 0.2.0-dev, API prefix /api/v1. The contract carries no API version number
 // of its own; GET /capabilities answers with the running server's `apiVersion`.
-// 194 routes, 370 types (329 structs, 28 string enums, 13 unions).
+// 196 routes, 375 types (334 structs, 28 string enums, 13 unions).
 //
 // How the contract is read:
 // - A schema with a name in the contract keeps it (Track, Session). What a route takes and answers is named
@@ -3930,7 +3930,7 @@ public struct Plugin: Codable, Sendable, Hashable, Identifiable {
     /// Came with the server, as opposed to added in the plugins folder
     public var builtIn: Bool
     public var enabled: Bool
-    /// What it does now: lyrics, albumCover, artistPicture, artistBackdrop, sendMail
+    /// What it does now: lyrics, trackCredits, albumCover, artistPicture, artistBackdrop, sendMail, nextSongs, similarSongs, songsForWords, artistMix
     public var provides: [String]
     /// Why it could not start, when it could not
     public var error: String?
@@ -4279,6 +4279,58 @@ public struct GetRadioResponse: Codable, Sendable, Hashable {
     }
 }
 
+public struct GetSimilarTracksParams: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+
+    public init(id: String) {
+        self.id = id
+    }
+}
+
+public struct GetSimilarTracksQuery: Codable, Sendable, Hashable {
+    /// Default: 25.
+    public var limit: Int?
+
+    public init(limit: Int? = nil) {
+        self.limit = limit
+    }
+}
+
+public struct GetSimilarTracksResponse: Codable, Sendable, Hashable {
+    public var tracks: [Track]
+    /// The id of the plugin that picked them; null: the server's own rules
+    public var by: String?
+
+    public init(tracks: [Track], by: String?) {
+        self.tracks = tracks
+        self.by = by
+    }
+}
+
+public struct GetDescribedTracksQuery: Codable, Sendable, Hashable {
+    public var q: String
+    /// Default: 50.
+    public var limit: Int?
+
+    public init(q: String, limit: Int? = nil) {
+        self.q = q
+        self.limit = limit
+    }
+}
+
+public struct GetDescribedTracksResponse: Codable, Sendable, Hashable {
+    public var available: Bool
+    public var tracks: [Track]
+    /// The id of the plugin that picked them; null: the server's own rules
+    public var by: String?
+
+    public init(available: Bool, tracks: [Track], by: String?) {
+        self.available = available
+        self.tracks = tracks
+        self.by = by
+    }
+}
+
 extension Routes {
     /// Every song the listener has hidden, as id -> when. Hidden songs are never picked by autoplay, radio or mixes.
     ///
@@ -4303,6 +4355,18 @@ extension Routes {
     /// `GET /radio/:kind/:id`, signed in
     public static let radio = Route<GetRadioParams, GetRadioQuery, NoValue, GetRadioResponse>(
         id: "getRadio", method: .get, path: "/radio/:kind/:id", access: .user)
+
+    /// Songs that go with a song: "more like this". Picked by a plugin that can (one that knows how the songs sound), else by the server's own rules: the same artists, artists that go with them, the same genres.
+    ///
+    /// `GET /tracks/:id/similar`, signed in
+    public static let similarTracks = Route<GetSimilarTracksParams, GetSimilarTracksQuery, NoValue, GetSimilarTracksResponse>(
+        id: "getSimilarTracks", method: .get, path: "/tracks/:id/similar", access: .user)
+
+    /// Songs that fit a description in words ("rainy sunday morning, soft guitar"), best first. Only a plugin can tell: `available` is false when none that can is switched on, and the list is then empty. Empty with `available` true: it did not answer.
+    ///
+    /// `GET /described`, signed in
+    public static let describedTracks = Route<NoValue, GetDescribedTracksQuery, NoValue, GetDescribedTracksResponse>(
+        id: "getDescribedTracks", method: .get, path: "/described", access: .user)
 }
 
 // MARK: - scrobbling.ts

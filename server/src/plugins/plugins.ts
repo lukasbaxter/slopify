@@ -9,7 +9,7 @@ import type { z } from 'zod';
 import type { Db } from '../core/db.ts';
 import { badRequest, notFound } from '../core/errors.ts';
 import { parseSetting } from '../tasks/scheduler.ts';
-import type { Answer, Capability, Host, Plugin, Provides, Setting, Value } from './api.ts';
+import type { Answer, Asked, Capability, Host, Library, Plugin, PluginTask, Provides, Served, Setting, Value } from './api.ts';
 
 /** An order as given, fitted to the setting: known things only, each once. Undefined when it is not a list. */
 function parseOrder(def: Extract<Setting, { type: 'order' }>, value: unknown): string[] | undefined {
@@ -17,8 +17,13 @@ function parseOrder(def: Extract<Setting, { type: 'order' }>, value: unknown): s
   const known = new Set(def.options.map((o) => o.value));
   return [...new Set(value.filter((v): v is string => typeof v === 'string' && known.has(v)))];
 }
-const CAPABILITIES: Capability[] = ['lyrics', 'trackCredits', 'albumCover', 'artistPicture', 'artistBackdrop', 'sendMail'];
+const CAPABILITIES: Capability[] = [
+  'lyrics', 'trackCredits', 'albumCover', 'artistPicture', 'artistBackdrop', 'sendMail', 'nextSongs', 'similarSongs', 'songsForWords', 'artistMix',
+];
 const TIMEOUT_MS = 15_000;
+const LONGEST_TIMEOUT_MS = 60_000;
+/** How often the saved state is looked at again: it may have been changed from the command line, which is another process. */
+const FRESH_MS = 15_000;
 const MAX_BYTES = 30 * 1024 * 1024;
 
 interface Loaded {
@@ -28,6 +33,19 @@ interface Loaded {
   provides: Provides;
   /** Why its setup failed, in its own words. */
   error: string | null;
+  /** What it answers its own service with, and the key that service must send. */
+  serve: { key: string; answer: (asked: Asked) => Promise<Served | null> | Served | null } | null;
+  hasTask: boolean;
+  timers: NodeJS.Timeout[];
+  /** The saved state it was last started with, to notice when that changes. */
+  startedWith: string;
+}
+
+/** The rest of the server, as far as plugins use it. Given once everything is put together. */
+export interface Attached {
+  library: Library;
+  /** Lists a plugin's task with the server's own, or takes it away again (null). */
+  setTask(pluginId: string, task: PluginTask | null): void;
 }
 
 export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal: AbortSignal; redirect: 'follow' }) => Promise<Response>;
@@ -38,12 +56,18 @@ export class Plugins {
   private readonly fetchImpl: FetchLike;
   private readonly version: string;
   private readonly loaded = new Map<string, Loaded>();
+  private attached: Attached | null = null;
+  private lookedAt = 0;
 
   constructor(deps: { db: Db; log: (message: string) => void; version: string; fetch?: FetchLike }) {
     this.db = deps.db;
     this.log = deps.log;
     this.version = deps.version;
     this.fetchImpl = deps.fetch ?? ((url, init) => fetch(url, init));
+  }
+
+  attach(attached: Attached) {
+    this.attached = attached;
   }
 
   // --- finding them ------------------------------------------------------
@@ -72,14 +96,18 @@ export class Plugins {
   async add(plugin: Plugin, builtIn = false) {
     if (!/^[a-z][a-z0-9-]{0,39}$/.test(plugin.id)) throw new Error(`"${plugin.id}" is not a plugin id (lower-case letters, digits, dashes)`);
     if (this.loaded.has(plugin.id)) throw new Error(`there are two plugins called "${plugin.id}"`);
-    this.loaded.set(plugin.id, { plugin, builtIn, provides: {}, error: null });
+    this.loaded.set(plugin.id, { plugin, builtIn, provides: {}, error: null, serve: null, hasTask: false, timers: [], startedWith: '' });
     await this.start(plugin.id);
   }
 
   // --- their state -------------------------------------------------------
 
+  private saved(id: string) {
+    return this.db.get<{ enabled: number; settings: string }>('SELECT enabled, settings FROM plugins WHERE id = ?', id);
+  }
+
   private state(id: string): { enabled: boolean | null; settings: Record<string, unknown> } {
-    const row = this.db.get<{ enabled: number; settings: string }>('SELECT enabled, settings FROM plugins WHERE id = ?', id);
+    const row = this.saved(id);
     if (!row) return { enabled: null, settings: {} };
     let settings: Record<string, unknown> = {};
     try {
@@ -100,11 +128,60 @@ export class Plugins {
     return (saved[def.key] === undefined ? undefined : parseSetting(def, saved[def.key])) ?? def.default;
   }
 
-  private host(plugin: Plugin): Host {
+  /**
+   * A plugin whose saved state is not the one it was started with starts
+   * again: it was switched on or set up from the command line while the
+   * server runs. Looked at now and then, when plugins are asked for.
+   */
+  private fresh() {
+    const now = Date.now();
+    if (Math.abs(now - this.lookedAt) < FRESH_MS) return;
+    this.lookedAt = now;
+    void this.refresh();
+  }
+
+  /** Starts again every plugin whose saved state is not the one it was started with. */
+  async refresh() {
+    for (const [id, l] of this.loaded) {
+      if (JSON.stringify(this.saved(id) ?? null) !== l.startedWith) await this.start(id);
+    }
+  }
+
+  private host(l: Loaded): Host {
+    const plugin = l.plugin;
     const settings = plugin.settings ?? [];
+    const attached = () => {
+      if (!this.attached) throw new Error('The server is not put together yet');
+      return this.attached;
+    };
+    const guarded = async (run: () => Promise<void> | void) => {
+      try {
+        await run();
+      } catch (err) {
+        this.log(`${plugin.id}: ${(err as Error).message}`);
+      }
+    };
     return {
       version: this.version,
       log: (message) => this.log(`${plugin.id}: ${message}`),
+      get library() {
+        return attached().library;
+      },
+      serve: (key, answer) => {
+        l.serve = { key, answer };
+      },
+      task: (task) => {
+        l.hasTask = true;
+        attached().setTask(plugin.id, task);
+      },
+      every: (seconds, run) => {
+        // Never the only thing that keeps the process alive: the command line starts plugins too.
+        const soon = setTimeout(() => void guarded(run), 1000);
+        const timer = setInterval(() => void guarded(run), Math.max(1, seconds) * 1000);
+        soon.unref();
+        timer.unref();
+        l.timers.push(soon, timer);
+      },
       setting: <T extends Value>(key: string) => {
         const def = settings.find((s) => s.key === key);
         if (!def) throw new Error(`Plugin "${plugin.id}" has no setting "${key}"`);
@@ -116,7 +193,7 @@ export class Plugins {
           method: init.method ?? 'GET',
           headers: { 'user-agent': `Slopify/${this.version} (${plugin.id} plugin)`, ...init.headers },
           ...(init.body !== undefined && { body: init.body }),
-          signal: AbortSignal.timeout(TIMEOUT_MS),
+          signal: AbortSignal.timeout(Math.min(LONGEST_TIMEOUT_MS, Math.max(1, init.timeoutMs ?? TIMEOUT_MS))),
           redirect: 'follow',
         });
         const bytes = async () => {
@@ -143,9 +220,15 @@ export class Plugins {
     const l = this.loaded.get(id)!;
     l.provides = {};
     l.error = null;
+    l.serve = null;
+    for (const timer of l.timers) clearTimeout(timer);
+    l.timers = [];
+    if (l.hasTask) this.attached?.setTask(id, null);
+    l.hasTask = false;
+    l.startedWith = JSON.stringify(this.saved(id) ?? null);
     if (!this.enabled(l)) return;
     try {
-      l.provides = (await l.plugin.setup(this.host(l.plugin))) ?? {};
+      l.provides = (await l.plugin.setup(this.host(l))) ?? {};
     } catch (err) {
       l.error = (err as Error).message || 'It failed to start';
       this.log(`Plugin "${id}" failed to start: ${l.error}`);
@@ -177,6 +260,7 @@ export class Plugins {
   }
 
   list() {
+    this.fresh();
     return [...this.loaded.values()].map((l) => this.shown(l));
   }
 
@@ -221,7 +305,7 @@ export class Plugins {
       values[def.key] = value;
     }
     try {
-      return { ok: true, message: await action.run(this.host(l.plugin), values, l.provides) };
+      return { ok: true, message: await action.run(this.host(l), values, l.provides) };
     } catch (err) {
       return { ok: false, message: (err as Error).message || 'It failed' };
     }
@@ -232,10 +316,25 @@ export class Plugins {
   /** The plugins that answer this, in the order they are asked. */
   providers<C extends Capability>(capability: C): { plugin: string; ask: NonNullable<Provides[C]> }[] {
     const out: { plugin: string; ask: NonNullable<Provides[C]> }[] = [];
+    this.fresh();
     for (const l of this.loaded.values()) {
       const ask = l.provides[capability];
       if (typeof ask === 'function') out.push({ plugin: l.plugin.id, ask: ask.bind(l.provides) as NonNullable<Provides[C]> });
     }
     return out;
+  }
+
+  /** What a plugin answers its own service with, when it is on and answers at all. */
+  served(id: string): Loaded['serve'] {
+    this.fresh();
+    return this.loaded.get(id)?.serve ?? null;
+  }
+
+  /** Stops the plugins' timers. For shutdown and tests. */
+  stop() {
+    for (const l of this.loaded.values()) {
+      for (const timer of l.timers) clearTimeout(timer);
+      l.timers = [];
+    }
   }
 }

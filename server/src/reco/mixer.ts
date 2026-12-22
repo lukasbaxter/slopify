@@ -1,12 +1,17 @@
 // Picks songs: what plays after the queue ends, what smart shuffle mixes
 // in, and radio stations. Everything here works from the library and the
 // listener's own history alone: who is credited with whom, which genres
-// the files are tagged with, what was played and liked. Nothing is asked
-// of another server.
+// the files are tagged with, what was played and liked.
+//
+// A plugin may know better (one that has listened to the songs, say). The
+// methods that return a promise ask one first (pickers.ts) and use these
+// rules when none answers; the others are the rules alone, at once.
 //
 // A song the listener has hidden is never picked.
+import crypto from 'node:crypto';
 import type { Db } from '../core/db.ts';
 import { notFound } from '../core/errors.ts';
+import type { Pickers } from './pickers.ts';
 
 export type SeedKind = 'track' | 'artist' | 'album' | 'playlist';
 export interface Seed { kind: SeedKind; id: string }
@@ -35,9 +40,11 @@ export class Mixer {
   private readonly random: () => number;
   /** Related artists are the same for an hour: working them out reads a lot of the library. */
   private readonly relatedCache = new Map<string, { at: number; ids: string[] }>();
+  private readonly pickers: Pickers | null;
 
-  constructor(deps: { db: Db; now: () => number; random?: () => number }) {
+  constructor(deps: { db: Db; now: () => number; random?: () => number; pickers?: Pickers }) {
     this.db = deps.db;
+    this.pickers = deps.pickers ?? null;
     this.now = deps.now;
     this.random = deps.random ?? Math.random;
   }
@@ -98,6 +105,52 @@ export class Mixer {
   /** A hundred songs around an artist, as for a station but longer: for the Daily Mix. */
   artistMix(userId: string, artistId: string, size: number): string[] {
     return this.buildRadio(userId, { kind: 'artist', id: artistId }, [], size);
+  }
+
+  /**
+   * The same, with a plugin picking what goes around the artist's own
+   * songs, when one does: it is told the artist's songs this listener plays
+   * most (a different handful most days, the same all day) and which
+   * artists the library says are near.
+   */
+  async artistMixAsked(userId: string, artistId: string, size: number, day: string): Promise<string[]> {
+    const name = this.pickers?.can('artistMix') ? this.db.get<{ name: string }>('SELECT name FROM artists WHERE id = ?', artistId)?.name : undefined;
+    if (name === undefined) return this.artistMix(userId, artistId, size);
+    const mine = this.db.all<{ id: string }>(
+      `SELECT p.track_id AS id FROM plays p JOIN track_artists ta ON ta.track_id = p.track_id
+       WHERE p.user_id = ? AND ta.artist_id = ? GROUP BY p.track_id ORDER BY COUNT(*) DESC LIMIT 12`, userId, artistId);
+    const pool = mine.length ? mine : this.db.all<{ id: string }>(
+      'SELECT t.id FROM tracks t JOIN track_artists ta ON ta.track_id = t.id WHERE ta.artist_id = ? AND t.missing_since IS NULL LIMIT 200', artistId);
+    const rank = (id: string) => crypto.createHash('sha1').update(`${day}|${id}`).digest().readUInt32BE(0);
+    const songs = pool.map((r) => r.id).sort((a, b) => rank(a) - rank(b)).slice(0, 5);
+    const related = this.related(artistId, 30);
+    const near: Record<string, number> = { [artistId]: 1 };
+    related.forEach((id, i) => { near[id] = 1 - (0.5 * (i + 1)) / Math.max(related.length, 20); });
+    const picked = await this.pickers!.artistMix(userId, { artist: { id: artistId, name }, songs, near, day }, size, new Set(songs));
+    return this.buildRadio(userId, { kind: 'artist', id: artistId }, [], size, picked?.ids);
+  }
+
+  /**
+   * Songs that go with a song: "more like this". A plugin's, when one
+   * answers (`by` names it); else the rules' (`by` is null).
+   */
+  async similar(userId: string, trackId: string, n: number): Promise<{ trackIds: string[]; by: string | null }> {
+    if (!this.db.get('SELECT 1 FROM tracks WHERE id = ? AND missing_since IS NULL', trackId)) throw notFound('track');
+    const exclude = new Set([trackId]);
+    const picked = await this.pickers?.similar(userId, [trackId], n, exclude);
+    if (picked) return { trackIds: picked.ids.slice(0, n), by: picked.by };
+    return { trackIds: this.continueFrom(userId, [trackId], n, exclude), by: null };
+  }
+
+  /**
+   * Songs that fit a description in words. The rules know nothing of how a
+   * song sounds, so without a plugin that can there is no answer:
+   * `available` says whether one is switched on.
+   */
+  async forWords(userId: string, words: string, n: number): Promise<{ available: boolean; trackIds: string[]; by: string | null }> {
+    const available = !!this.pickers?.can('songsForWords');
+    const picked = available ? await this.pickers!.forWords(userId, words, n) : null;
+    return { available, trackIds: picked?.ids.slice(0, n) ?? [], by: picked?.by ?? null };
   }
 
   private artistsOf(trackIds: string[]): string[] {
@@ -311,32 +364,85 @@ export class Mixer {
     return { name: row.name, trackIds };
   }
 
-  /**
-   * A station: fifty songs around a song, an artist, an album or a playlist.
-   * The same for a day, then put together anew; `fresh` does that now.
-   */
-  radio(userId: string, seed: Seed, fresh = false): { name: string; trackIds: string[] } {
-    const info = this.seedInfo(userId, seed);
+  /** A station as it was last put together, if that was within the day and it still has songs. */
+  private keptRadio(userId: string, seed: Seed): string[] | null {
     const hidden = this.hidden(userId);
     const stored = this.db.get<{ track_ids: string; made_at: number }>(
       'SELECT track_ids, made_at FROM radios WHERE user_id = ? AND seed_kind = ? AND seed_id = ?', userId, seed.kind, seed.id);
-    if (stored && !fresh && this.now() - stored.made_at < RADIO_FRESH_MS) {
-      const ids = (JSON.parse(stored.track_ids) as string[]).filter((id) => !hidden.has(id));
-      const present = new Set(
-        ids.length ? this.db.all<{ id: string }>(`SELECT id FROM tracks WHERE missing_since IS NULL AND id IN (${marks(ids.length)})`, ...ids).map((r) => r.id) : [],
-      );
-      const kept = ids.filter((id) => present.has(id));
-      if (kept.length) return { name: info.name, trackIds: kept };
-    }
-    const trackIds = this.buildRadio(userId, seed, info.trackIds);
-    if (!trackIds.length) throw notFound('song to play');
+    if (!stored || this.now() - stored.made_at >= RADIO_FRESH_MS) return null;
+    const ids = (JSON.parse(stored.track_ids) as string[]).filter((id) => !hidden.has(id));
+    const present = new Set(
+      ids.length ? this.db.all<{ id: string }>(`SELECT id FROM tracks WHERE missing_since IS NULL AND id IN (${marks(ids.length)})`, ...ids).map((r) => r.id) : [],
+    );
+    const kept = ids.filter((id) => present.has(id));
+    return kept.length ? kept : null;
+  }
+
+  private keepRadio(userId: string, seed: Seed, trackIds: string[]) {
     this.db.run(
       `INSERT INTO radios (user_id, seed_kind, seed_id, track_ids, made_at) VALUES (?, ?, ?, ?, ?)
        ON CONFLICT (user_id, seed_kind, seed_id) DO UPDATE SET track_ids = excluded.track_ids, made_at = excluded.made_at`,
       userId, seed.kind, seed.id, JSON.stringify(trackIds), this.now(),
     );
     this.db.run('DELETE FROM radios WHERE made_at < ?', this.now() - RADIO_KEPT_MS);
+  }
+
+  /**
+   * A station: fifty songs around a song, an artist, an album or a playlist.
+   * The same for a day, then put together anew; `fresh` does that now.
+   * By the rules alone. `made` says that it was put together just now.
+   */
+  radio(userId: string, seed: Seed, fresh = false): { name: string; trackIds: string[]; made: boolean } {
+    const info = this.seedInfo(userId, seed);
+    const kept = fresh ? null : this.keptRadio(userId, seed);
+    if (kept) return { name: info.name, trackIds: kept, made: false };
+    const trackIds = this.buildRadio(userId, seed, info.trackIds);
+    if (!trackIds.length) throw notFound('song to play');
+    this.keepRadio(userId, seed, trackIds);
+    return { name: info.name, trackIds, made: true };
+  }
+
+  /** What a plugin would put around a station's own songs, or null. */
+  private async radioPicks(userId: string, seed: Seed, setIds: string[], device: string): Promise<string[] | null> {
+    if (!this.pickers?.can('nextSongs')) return null;
+    // An artist's station goes by the songs of theirs the listener plays most; a set by a sample of it.
+    const seeds = seed.kind === 'artist'
+      ? [...this.byArtists(userId, [seed.id], 400)].sort((a, b) => b.plays - a.plays || b.liked - a.liked).slice(0, 10).map((c) => c.id)
+      : this.shuffled(setIds).slice(0, 50);
+    if (!seeds.length) return null;
+    return (await this.pickers.next(userId, 'radio', seeds, RADIO_SIZE, new Set(setIds), device))?.ids ?? null;
+  }
+
+  /** A station, with a plugin picking what goes around its own songs when one answers; else as `radio`. */
+  async radioAsked(userId: string, seed: Seed, fresh = false): Promise<{ name: string; trackIds: string[] }> {
+    const info = this.seedInfo(userId, seed);
+    const kept = fresh ? null : this.keptRadio(userId, seed);
+    if (kept) return { name: info.name, trackIds: kept };
+    const picks = await this.radioPicks(userId, seed, info.trackIds, '');
+    const trackIds = this.buildRadio(userId, seed, info.trackIds, RADIO_SIZE, picks ?? undefined);
+    if (!trackIds.length) throw notFound('song to play');
+    this.keepRadio(userId, seed, trackIds);
     return { name: info.name, trackIds };
+  }
+
+  /**
+   * A station that `radio` has just made by the rules, made again with a
+   * plugin's picks and opening with the same song. Null when no plugin
+   * answers: the station stays as it is.
+   */
+  async radioAgain(userId: string, seed: Seed, leadId: string, device: string): Promise<string[] | null> {
+    let info: { trackIds: string[] };
+    try {
+      info = this.seedInfo(userId, seed);
+    } catch {
+      return null; // gone in the meantime
+    }
+    const picks = await this.radioPicks(userId, seed, info.trackIds, device);
+    if (!picks) return null;
+    const trackIds = this.buildRadio(userId, seed, info.trackIds, RADIO_SIZE, picks, leadId);
+    if (!trackIds.length) return null;
+    this.keepRadio(userId, seed, trackIds);
+    return trackIds;
   }
 
   private byArtists(userId: string, artistIds: string[], limit: number): Candidate[] {
@@ -345,7 +451,8 @@ export class Mixer {
       .filter((c) => !ODD_TAKE.test(c.title));
   }
 
-  private buildRadio(userId: string, seed: Seed, setIds: string[], size = RADIO_SIZE): string[] {
+  /** `picked`: songs a plugin chose to go around the station's own, best first; the rules fill up after them. `leadId`: the song to open with. */
+  private buildRadio(userId: string, seed: Seed, setIds: string[], size = RADIO_SIZE, picked?: string[], leadId?: string): string[] {
     const hidden = this.hidden(userId);
     const inSet = new Set(setIds);
     let lead: Candidate | null = null;
@@ -388,6 +495,13 @@ export class Mixer {
       every = 5;
       perRelated = 2;
     }
+    if (leadId && lead && lead.id !== leadId) {
+      const wanted = this.db.get<Candidate>(`SELECT t.id, t.title, ${FIRST_ARTIST} AS artistId, 0 AS plays, 0 AS liked FROM tracks t WHERE t.id = ?`, leadId);
+      if (wanted) {
+        own = [lead, ...own].filter((c) => c.id !== leadId);
+        lead = wanted;
+      }
+    }
     if (!lead) return [];
 
     // The others: songs by artists that go with the main ones, a few each, taking turns.
@@ -404,6 +518,16 @@ export class Mixer {
         others.push(...this.candidates(userId, 't.id IN (SELECT track_id FROM track_genres WHERE genre_id = ?)', [genre], size * 2).filter((c) => !ODD_TAKE.test(c.title)));
       }
       if (others.length < size * 1.2) others.push(...this.candidates(userId, '1', [], size * 2).filter((c) => !ODD_TAKE.test(c.title)));
+    }
+    if (picked?.length) {
+      const rows = new Map<string, Candidate>();
+      for (let i = 0; i < picked.length; i += 500) {
+        const part = picked.slice(i, i + 500);
+        for (const c of this.db.all<Candidate>(
+          `SELECT t.id, t.title, ${FIRST_ARTIST} AS artistId, 0 AS plays, 0 AS liked FROM tracks t WHERE t.id IN (${marks(part.length)}) AND t.missing_since IS NULL`, ...part)) rows.set(c.id, c);
+      }
+      const chosen = picked.flatMap((id) => (rows.has(id) && !hidden.has(id) && !ODD_TAKE.test(rows.get(id)!.title) ? [rows.get(id)!] : []));
+      others = [...chosen, ...others];
     }
     others = others.filter((c) => !inSet.has(c.id) && !mainArtists.includes(c.artistId ?? ''));
     return arrangeRadio(lead, own, others, { every, perArtist: 3, size: size });

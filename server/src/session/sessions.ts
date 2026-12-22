@@ -11,11 +11,17 @@
 //    it made before it saw that command is ignored.
 // The playing device gets the songs coming up along with the current one,
 // so it keeps playing by itself while the server is out of reach.
+//
+// What the server lines up by itself (autoplay, smart shuffle, a station) is
+// picked by its own rules at once, so the music never waits. When a plugin
+// picks songs too, it is asked at the same time, and if it answers soon its
+// picks take the place of the rules' ones that have not played yet.
 import type { Db } from '../core/db.ts';
 import { badRequest, conflict, notFound } from '../core/errors.ts';
 import { newId } from '../core/ids.ts';
 import type { Library } from '../library/library.ts';
 import type { Mixer, Seed } from '../reco/mixer.ts';
+import type { Pickers } from '../reco/pickers.ts';
 import type { Likes } from '../user/likes.ts';
 import type { Playlists } from '../user/playlists.ts';
 import type { Plays } from '../user/plays.ts';
@@ -98,8 +104,13 @@ export class Sessions {
   private readonly now: () => number;
   private readonly random: Q.Random;
   private readonly live = new Map<string, Live>();
+  private readonly pickers: Pickers | null;
+  /** The latest question put to a plugin, by listener and kind: the answer to an older one is dropped. */
+  private readonly asked = new Map<string, number>();
+  private questions = 0;
 
-  constructor(deps: { db: Db; library: Library; likes: Likes; playlists: Playlists; plays: Plays; prefs: Prefs; mixer: Mixer; now: () => number; random?: Q.Random }) {
+  constructor(deps: { db: Db; library: Library; likes: Likes; playlists: Playlists; plays: Plays; prefs: Prefs; mixer: Mixer; pickers?: Pickers; now: () => number; random?: Q.Random }) {
+    this.pickers = deps.pickers ?? null;
     this.db = deps.db;
     this.library = deps.library;
     this.likes = deps.likes;
@@ -109,6 +120,12 @@ export class Sessions {
     this.mixer = deps.mixer;
     this.now = deps.now;
     this.random = deps.random ?? Math.random;
+  }
+
+  /** Whether anyone is playing music right now, on a device that is still there. */
+  listening(): boolean {
+    for (const s of this.live.values()) if (s.playing && this.online(s, s.device?.id)) return true;
+    return false;
   }
 
   /** The server's clock, for devices to line theirs up with. */
@@ -464,7 +481,7 @@ export class Sessions {
     throw conflict('No device to play on is connected');
   }
 
-  private resolve(userId: string, source: Source): { ids: string[]; context: Context } {
+  private resolve(userId: string, source: Source): { ids: string[]; context: Context; made?: boolean } {
     switch (source.kind) {
       case 'album': {
         const album = this.library.album(source.id);
@@ -489,7 +506,7 @@ export class Sessions {
         return { ids: this.library.tracks(source.ids).map((t) => t.id), context: { kind: 'tracks', id: null, name: source.name ?? null } };
       case 'radio': {
         const radio = this.mixer.radio(userId, source.seed, source.fresh);
-        return { ids: radio.trackIds, context: { kind: 'radio', id: `${source.seed.kind}:${source.seed.id}`, name: radio.name } };
+        return { ids: radio.trackIds, made: radio.made, context: { kind: 'radio', id: `${source.seed.kind}:${source.seed.id}`, name: radio.name } };
       }
     }
   }
@@ -497,7 +514,7 @@ export class Sessions {
   play(userId: string, asking: string | undefined, input: { source: Source; startTrackId?: string | undefined; startIndex?: number | undefined; shuffle?: boolean | undefined; deviceId?: string | undefined }) {
     const s = this.of(userId);
     const device = this.target(s, input.deviceId, asking);
-    const { ids, context } = this.resolve(userId, input.source);
+    const { ids, context, made } = this.resolve(userId, input.source);
     if (!ids.length) throw notFound('song to play');
     // The whole library is a random pick already, and a station is in its own order: neither is shuffled on top.
     const asIs = input.source.kind === 'library' || input.source.kind === 'radio';
@@ -513,7 +530,55 @@ export class Sessions {
     s.playing = true;
     s.positionMs = 0;
     if (s.sleep && 'afterCurrent' in s.sleep) s.sleep = null;
+    // A station the rules made just now: a plugin may know better what goes around its songs.
+    if (input.source.kind === 'radio' && made && this.pickers?.can('nextSongs')) {
+      const seed = input.source.seed;
+      const lead = this.current(s)?.trackId ?? ids[0]!;
+      this.ask(userId, 'radio', async () => this.mixer.radioAgain(userId, seed, lead, device.name), (live, got) =>
+        live.context?.kind === 'radio' && live.context.id === context.id && this.swapUpcoming(live, 'context', got, true));
+    } else {
+      this.asked.delete(`${userId}|radio`);
+    }
     return this.steered(userId, s);
+  }
+
+  /**
+   * Puts a question to a plugin without waiting for it. If an answer comes,
+   * and no newer question of the kind was asked since, `use` works it into
+   * the session; when that changed anything, the devices are told.
+   */
+  private ask(userId: string, kind: 'autoplay' | 'smart' | 'radio', question: () => Promise<string[] | null>, use: (s: Live, ids: string[]) => boolean) {
+    const key = `${userId}|${kind}`;
+    const mine = ++this.questions;
+    this.asked.set(key, mine);
+    void question()
+      .then((ids) => {
+        if (this.asked.get(key) !== mine) return;
+        this.asked.delete(key);
+        const s = this.live.get(userId);
+        if (s && ids?.length && use(s, ids)) this.changed(userId, s);
+      })
+      .catch(() => {
+        // No answer, or the server is shutting down: what the rules lined up stays.
+      });
+  }
+
+  /**
+   * A plugin's picks take the place of what the server lined up itself and
+   * has not played: its songs first, then the ones that were there, as many
+   * as before at least. `only`: nothing of what was there is kept (a
+   * station is the plugin's whole list).
+   */
+  private swapUpcoming(s: Live, origin: Q.Origin, ids: string[], only = false): boolean {
+    const upcoming = s.queue.entries.filter((e, i) => i > s.queue.index && e.origin === origin);
+    const gone = new Set(upcoming.map((e) => e.id));
+    const staying = new Set(s.queue.entries.filter((e) => !gone.has(e.id)).map((e) => e.trackId));
+    const fresh = ids.filter((id) => !staying.has(id));
+    if (!fresh.length) return false;
+    const next = only ? fresh : [...new Set([...fresh, ...upcoming.map((e) => e.trackId)])].slice(0, Math.max(upcoming.length, fresh.length));
+    s.queue = Q.remove(s.queue, [...gone]).queue;
+    s.queue = Q.add(s.queue, next.slice(0, Q.MAX_ENTRIES - s.queue.entries.length), 'end', newId, origin).queue;
+    return true;
   }
 
   pause(userId: string) {
@@ -588,6 +653,17 @@ export class Sessions {
     const around = s.queue.entries.slice(Math.max(0, s.queue.index), s.queue.index + 12).map((e) => e.trackId);
     const ids = wanted ? this.mixer.continueFrom(userId, around, wanted, inQueue) : [];
     s.queue = { ...Q.insertRecommended(s.queue, ids, newId), smart: true };
+    if (!wanted || !this.pickers?.can('nextSongs')) return;
+    this.ask(userId, 'smart', async () => (await this.pickers!.next(userId, 'smart', around, wanted, inQueue, s.device?.name ?? ''))?.ids ?? null, (live, got) => {
+      if (!live.queue.smart) return false;
+      const theirs = live.queue.entries.filter((e, i) => i > live.queue.index && e.origin === 'recommended').map((e) => e.trackId);
+      const plain = Q.dropRecommended(live.queue);
+      const have = new Set(plain.entries.map((e) => e.trackId));
+      const fresh = got.filter((id) => !have.has(id));
+      if (!fresh.length) return false;
+      live.queue = Q.insertRecommended(plain, [...new Set([...fresh, ...theirs])].slice(0, Math.max(theirs.length, fresh.length)), newId);
+      return true;
+    });
   }
 
   /**
@@ -609,6 +685,10 @@ export class Sessions {
       const last = s.queue.entries.slice(-5).map((e) => e.trackId);
       ids = this.mixer.continueFrom(userId, last, AUTOPLAY, inQueue);
       origin = 'autoplay';
+      if (this.pickers?.can('nextSongs')) {
+        this.ask(userId, 'autoplay', async () => (await this.pickers!.next(userId, 'continue', last, AUTOPLAY, inQueue, s.device?.name ?? ''))?.ids ?? null,
+          (live, got) => this.swapUpcoming(live, 'autoplay', got));
+      }
     }
     if (!ids.length) return;
     // A queue that has been playing for days: the oldest history makes room.

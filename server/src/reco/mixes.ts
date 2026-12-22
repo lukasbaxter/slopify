@@ -1,7 +1,8 @@
 // The mixes on Home: a Daily Mix around each of the listener's most played
 // artists, a mix for each genre, decade and season, and "This Is" lists.
 // Each is put together when first asked for and stays the same for the
-// listener's day.
+// listener's day. A Daily Mix may be picked by a plugin (see mixer.ts);
+// the rest are the server's own.
 import type { Db } from '../core/db.ts';
 import { notFound } from '../core/errors.ts';
 import { GENRES, type Genres, OTHER } from '../library/genres.ts';
@@ -57,6 +58,8 @@ export class Mixes {
   private readonly genres: Genres;
   private readonly now: () => number;
   private readonly random: () => number;
+  /** Mixes being put together now: a second ask for the same one waits for the first. */
+  private readonly making = new Map<string, Promise<(MixInfo & { trackIds: string[] }) | null>>();
 
   constructor(deps: { db: Db; mixer: Mixer; genres: Genres; now: () => number; random?: () => number }) {
     this.db = deps.db;
@@ -224,14 +227,14 @@ export class Mixes {
   }
 
   /** What a mix is and how to build it, or null when there is no such mix (today). */
-  private recipe(userId: string, id: string, day: string): { kind: MixKind; title: string; description: string; build: () => string[]; artistId?: string } | null {
+  private recipe(userId: string, id: string, day: string): { kind: MixKind; title: string; description: string; build: () => string[] | Promise<string[]>; artistId?: string } | null {
     const [kind, ...rest] = id.split(':');
     const key = rest.join(':');
     if (kind === 'daily' || kind === 'artist') {
       const name = this.artistName(key);
       if (!name) return null;
       return kind === 'daily'
-        ? { kind, title: `${name} Mix`, description: `${name} and what goes with them`, artistId: key, build: () => this.mixer.artistMix(userId, key, DAILY_SIZE) }
+        ? { kind, title: `${name} Mix`, description: `${name} and what goes with them`, artistId: key, build: () => this.mixer.artistMixAsked(userId, key, DAILY_SIZE, day) }
         : { kind, title: `This Is ${name}`, description: 'The essentials', artistId: key, build: () => this.buildThisIs(userId, key) };
     }
     const theme = this.theme(id, day);
@@ -243,8 +246,18 @@ export class Mixes {
    * hidden or gone are left out. Null when there is no such mix or too
    * little music for it.
    */
-  get(userId: string, id: string, tzOffset: number): (MixInfo & { trackIds: string[] }) | null {
+  get(userId: string, id: string, tzOffset: number): Promise<(MixInfo & { trackIds: string[] }) | null> {
     const day = this.day(tzOffset);
+    const key = `${userId}|${id}|${day}`;
+    let job = this.making.get(key);
+    if (!job) {
+      job = this.put(userId, id, day).finally(() => this.making.delete(key));
+      this.making.set(key, job);
+    }
+    return job;
+  }
+
+  private async put(userId: string, id: string, day: string): Promise<(MixInfo & { trackIds: string[] }) | null> {
     const recipe = this.recipe(userId, id, day);
     if (!recipe) return null;
     const kept = this.db.get<{ day: string; track_ids: string }>('SELECT day, track_ids FROM mixes WHERE user_id = ? AND mix_id = ?', userId, id);
@@ -261,7 +274,7 @@ export class Mixes {
       trackIds = ids.filter((t) => present.has(t) && !hidden.has(t));
     }
     if (!kept || kept.day < day || (kept.track_ids !== '[]' && trackIds.length < MIN_SONGS)) {
-      trackIds = recipe.build();
+      trackIds = await recipe.build();
       this.db.run(
         `INSERT INTO mixes (user_id, mix_id, day, track_ids, made_at) VALUES (?, ?, ?, ?, ?)
          ON CONFLICT (user_id, mix_id) DO UPDATE SET day = excluded.day, track_ids = excluded.track_ids, made_at = excluded.made_at`,
@@ -291,25 +304,23 @@ export class Mixes {
     };
   }
 
-  private list(userId: string, ids: string[], tzOffset: number): MixInfo[] {
-    const out: MixInfo[] = [];
-    for (const id of ids) {
-      const mix = this.get(userId, id, tzOffset);
-      if (mix) {
-        const { trackIds: _, ...info } = mix;
-        out.push(info);
-      }
-    }
-    return out;
+  private async list(userId: string, ids: string[], tzOffset: number): Promise<MixInfo[]> {
+    // All at once: a mix that waits for a plugin does not hold up the others.
+    const mixes = await Promise.all(ids.map((id) => this.get(userId, id, tzOffset)));
+    return mixes.flatMap((mix) => {
+      if (!mix) return [];
+      const { trackIds: _, ...info } = mix;
+      return [info];
+    });
   }
 
   /** A Daily Mix for each of the eight artists the listener plays most. Nothing for an account that has played nothing. */
-  stations(userId: string, tzOffset: number): MixInfo[] {
+  stations(userId: string, tzOffset: number): Promise<MixInfo[]> {
     return this.list(userId, this.topArtists(userId, 8).map((a) => `daily:${a.id}`), tzOffset);
   }
 
   /** A mix for each of the six genres the listener plays most. */
-  topMixes(userId: string, tzOffset: number): MixInfo[] {
+  topMixes(userId: string, tzOffset: number): Promise<MixInfo[]> {
     return this.list(userId, this.topGenres(userId, 6).map((g) => `genre:${g}`), tzOffset);
   }
 
@@ -318,7 +329,7 @@ export class Mixes {
    * their six top artists, every genre with enough music (the largest
    * first), every decade.
    */
-  made(userId: string, tzOffset: number): MixInfo[] {
+  made(userId: string, tzOffset: number): Promise<MixInfo[]> {
     const genres = this.genres.list().filter((g) => g.name !== OTHER).sort((a, b) => b.tracks - a.tracks).map((g) => `genre:${g.name}`);
     const span = this.db.get<{ first: number | null; last: number | null }>(
       'SELECT MIN(year) AS first, MAX(year) AS last FROM tracks WHERE missing_since IS NULL AND year BETWEEN 1900 AND 2099')!;
@@ -335,8 +346,8 @@ export class Mixes {
   }
 
   /** One mix with its songs. Throws when there is none. */
-  one(userId: string, id: string, tzOffset: number) {
-    const mix = this.get(userId, id, tzOffset);
+  async one(userId: string, id: string, tzOffset: number) {
+    const mix = await this.get(userId, id, tzOffset);
     if (!mix) throw notFound('mix');
     return mix;
   }

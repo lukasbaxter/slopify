@@ -24,7 +24,8 @@ import type { Pairing } from '../auth/pairing.ts';
 import type { Mail } from '../mail/mail.ts';
 import type { Config } from '../core/config.ts';
 import type { Db } from '../core/db.ts';
-import { forbidden, HttpError, unauthorized } from '../core/errors.ts';
+import { forbidden, HttpError, notFound, unauthorized } from '../core/errors.ts';
+import { sendRanged } from '../playback/files.ts';
 import { RateLimit } from '../core/limits.ts';
 import { clientAddress, viaHttps } from '../core/proxy.ts';
 import type { ServerInfo } from '../core/serverinfo.ts';
@@ -372,6 +373,37 @@ export async function buildApp(services: Services) {
     app.get('/.well-known/apple-app-site-association', { schema: { hide: true } }, async (_req, reply) =>
       reply.type('application/json').send({ webcredentials: { apps: services.config.appleAppIds } }));
   }
+
+  // What a plugin answers its own service with (plugins/api.ts, `serve`):
+  // a recommender fetching the songs it listens to, say. Not in the
+  // contract, because the plugin decides what there is, and not for the
+  // apps. The caller is known by the plugin's key alone; without the right
+  // one the answer is the same whether or not there is such a plugin.
+  const sameKey = (a: string, b: string) => crypto.timingSafeEqual(crypto.createHash('sha256').update(a).digest(), crypto.createHash('sha256').update(b).digest());
+  app.route({
+    method: ['GET', 'POST'],
+    url: `${API_PREFIX}/plugins/:id/serve/*`,
+    schema: { hide: true },
+    handler: async (req, reply) => {
+      const params = req.params as { id: string; '*': string };
+      const served = services.plugins.served(params.id);
+      const given = req.headers['x-plugin-key'];
+      if (!served?.key || typeof given !== 'string' || !sameKey(given, served.key)) {
+        // Guessing a key is guessing a password: the same addresses get blocked for it.
+        if (typeof given === 'string' && given) services.blocklist.failed(req.from, `plugin ${params.id}`.slice(0, 64));
+        throw unauthorized('Send the key of a plugin that is switched on in the header X-Plugin-Key');
+      }
+      const out = await served.answer({
+        method: req.method === 'POST' ? 'POST' : 'GET',
+        path: params['*'],
+        query: Object.fromEntries(Object.entries(req.query as Record<string, unknown>).flatMap(([k, v]) => (typeof v === 'string' ? [[k, v]] : []))),
+        body: req.body ?? null,
+      });
+      if (!out) throw notFound('route');
+      if ('file' in out) return sendRanged(req.headers.range, reply, out.file, { cache: 'no-store' });
+      return reply.code(out.status ?? 200).send(out.json);
+    },
+  });
 
   // The contract as an OpenAPI document. Clients are generated from this.
   app.get(`${API_PREFIX}/openapi.json`, { schema: { hide: true } }, async () => app.swagger());

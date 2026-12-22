@@ -24,7 +24,7 @@ export const Plugin = z
     version: z.string(),
     builtIn: z.boolean().describe('Came with the server, as opposed to added in the plugins folder'),
     enabled: z.boolean(),
-    provides: z.array(z.string()).describe('What it does now: lyrics, albumCover, artistPicture, artistBackdrop, sendMail'),
+    provides: z.array(z.string()).describe('What it does now: lyrics, trackCredits, albumCover, artistPicture, artistBackdrop, sendMail, nextSongs, similarSongs, songsForWords, artistMix'),
     error: z.string().nullable().describe('Why it could not start, when it could not'),
     settings: z.array(PluginSetting),
     actions: z

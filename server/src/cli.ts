@@ -7,15 +7,19 @@
 //   slopify import-m3u <account> <file.m3u8> [--name N] [--folder "A/B"] [--replace] [--dry-run]
 //                                   a playlist file into that account's playlists
 //   slopify unblock [address]       list the addresses blocked after failed sign-ins, or let one in again
+//   slopify plugin [id] [show | enable | disable | set <setting> <value>]
+//                                   list the plugins; show one, switch it on or off, change a setting of it
 //   slopify openapi                 print the API contract
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { loadConfig } from './core/config.ts';
 import { HttpError } from './core/errors.ts';
 import { buildApp } from './http/app.ts';
 import { importOld } from './importold.ts';
 import { importM3u } from './user/m3u.ts';
 import { createServices } from './services.ts';
+import type { Value } from './plugins/api.ts';
 
 const [command, ...args] = process.argv.slice(2);
 const config = { ...loadConfig(), logLevel: 'silent' };
@@ -113,6 +117,63 @@ async function main(): Promise<number> {
       services.db.close();
       return args[0] && !lifted ? 1 : 0;
     }
+    case 'plugin': {
+      const usage = 'Usage: slopify plugin [id] [show | enable | disable | set <setting> <value>]\n' +
+        '  A value of "-" is read from standard input, so that a key or password is not left in the shell history.';
+      const [id, action = 'show', key, ...rest] = args;
+      const services = createServices(config, { log: (message) => console.error(message) });
+      try {
+        // As the server finds them: the ones that come with it, then the ones added to this one.
+        await services.plugins.load(fileURLToPath(new URL('../../plugins', import.meta.url)), true);
+        await services.plugins.load(config.pluginsDir, false);
+        const all = services.plugins.list();
+        if (!id) {
+          for (const p of all) console.log(`${p.enabled ? 'on ' : 'off'}  ${p.id.padEnd(12)} ${p.name}`);
+          return 0;
+        }
+        const found = all.find((p) => p.id === id);
+        if (!found) {
+          console.error(`There is no plugin "${id}". There are: ${all.map((p) => p.id).join(', ') || 'none'}`);
+          return 1;
+        }
+        let shown = found;
+        if (action === 'enable' || action === 'disable') {
+          shown = await services.plugins.configure(id, { enabled: action === 'enable' });
+        } else if (action === 'set') {
+          const def = found.settings.find((s) => s.key === key);
+          if (!key || !rest.length || !def) {
+            console.error(def || !key ? usage : `"${id}" has no setting "${key}". It has: ${found.settings.map((s) => s.key).join(', ') || 'none'}`);
+            return 2;
+          }
+          const text = rest.join(' ') === '-' ? fs.readFileSync(0, 'utf8').replace(/\r?\n$/, '') : rest.join(' ');
+          // Typed words become what the setting holds: a number, yes or no, a list.
+          const yes = /^(on|yes|true|1)$/i.test(text);
+          const value: Value | undefined =
+            def.type === 'toggle' ? (yes || /^(off|no|false|0)$/i.test(text) ? yes : undefined)
+            : def.type === 'number' ? (text.trim() !== '' && Number.isFinite(Number(text)) ? Number(text) : undefined)
+            : def.type === 'order' ? text.split(',').map((x) => x.trim()).filter(Boolean)
+            : text;
+          if (value === undefined) {
+            console.error(`"${text}" is not a value for "${key}" (${def.type === 'toggle' ? 'on or off' : 'a number'})`);
+            return 2;
+          }
+          shown = await services.plugins.configure(id, { values: { [key]: value } });
+        } else if (action !== 'show') {
+          console.error(usage);
+          return 2;
+        }
+        console.log(`${shown.name} (${shown.id}) ${shown.version}: ${shown.enabled ? 'on' : 'off'}`);
+        if (shown.enabled) console.log(`  does: ${shown.provides.join(', ') || 'nothing yet'}`);
+        if (shown.error) console.log(`  could not start: ${shown.error}`);
+        // What a secret is set to is never shown, here as in the app.
+        for (const s of shown.settings) console.log(`  ${s.key.padEnd(16)} ${s.type === 'secret' ? (s.set ? '(set)' : '(not set)') : Array.isArray(s.value) ? s.value.join(', ') : s.value}  # ${s.label}`);
+        if (action !== 'show') console.log('A running server takes this up within a quarter of a minute.');
+        return shown.error ? 1 : 0;
+      } finally {
+        services.plugins.stop();
+        services.db.close();
+      }
+    }
     case 'openapi': {
       const services = createServices(config, { dbFile: ':memory:' });
       const app = await buildApp(services);
@@ -122,7 +183,7 @@ async function main(): Promise<number> {
       return 0;
     }
     default:
-      console.error('Usage: slopify <reset-password [name] | users | import-old <file> | import-m3u <account> <file> | unblock [address] | openapi>');
+      console.error('Usage: slopify <reset-password [name] | users | import-old <file> | import-m3u <account> <file> | unblock [address] | plugin [id] [show|enable|disable|set <setting> <value>] | openapi>');
       return command ? 2 : 0;
   }
 }

@@ -30,6 +30,7 @@ services.scrobbling.start();
 for (const signal of ['SIGINT', 'SIGTERM'] as const) {
   process.on(signal, async () => {
     services.scrobbling.stop();
+    services.plugins.stop();
     await services.scheduler.stop();
     await app.close();
     services.sessions.close();

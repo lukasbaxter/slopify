@@ -28,6 +28,8 @@ import { Sources } from './playback/sources.ts';
 import { Tickets } from './playback/tickets.ts';
 import { Transcoder } from './playback/transcoder.ts';
 import { Mixer } from './reco/mixer.ts';
+import { Pickers, type PICK_TIMEOUTS } from './reco/pickers.ts';
+import { libraryReader } from './plugins/reader.ts';
 import { Mixes } from './reco/mixes.ts';
 import { Genres } from './library/genres.ts';
 import { Sessions } from './session/sessions.ts';
@@ -58,6 +60,8 @@ export interface ServiceOptions {
   random?: () => number;
   /** Tests stand in for the services that plays are sent on to. */
   fetch?: Fetch;
+  /** Tests shorten how long a plugin that picks songs may take. */
+  pickTimeouts?: Partial<typeof PICK_TIMEOUTS>;
 }
 
 export function createServices(config: Config, options: ServiceOptions = {}): Services {
@@ -124,10 +128,29 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   const trackCredits = new TrackCredits({ db, plugins, now, log });
   addBuiltinTasks(scheduler, { config, scanner, transcoder, loudness, lyrics, history, genres, db, now, pictures, trackCredits, log });
   const prefs = new Prefs(db, now);
-  const mixer = new Mixer({ db, now, ...(options.random && { random: options.random }) });
+  const pickers = new Pickers({ db, plugins, now, log, ...(options.pickTimeouts && { timeouts: options.pickTimeouts }) });
+  const mixer = new Mixer({ db, now, pickers, ...(options.random && { random: options.random }) });
   const mixes = new Mixes({ db, mixer, genres, now, ...(options.random && { random: options.random }) });
-  const sessions = new Sessions({ db, library, likes, playlists, plays, prefs, mixer, now, ...(options.random && { random: options.random }) });
+  const sessions = new Sessions({ db, library, likes, playlists, plays, prefs, mixer, pickers, now, ...(options.random && { random: options.random }) });
   const scrobbling = new Scrobbling({ db, config, plays, now, log, ...(options.fetch && { fetch: options.fetch }) });
+  // What plugins may read, and where their tasks are listed. A plugin's task
+  // runs beside the others: it asks a service of its own, it does not walk the disks.
+  plugins.attach({
+    library: libraryReader({ db, sources, listening: () => sessions.listening() }),
+    setTask(pluginId, task) {
+      scheduler.remove(`plugin-${pluginId}`);
+      if (!task) return;
+      scheduler.add({
+        id: `plugin-${pluginId}`,
+        name: task.name,
+        description: task.description,
+        schedule: task.daily ? { mode: 'daily', at: task.daily } : { mode: 'off' },
+        alongside: true,
+        ...(task.info && { info: () => task.info!() }),
+        run: (ctx) => task.run((text) => ctx.step(text)),
+      });
+    },
+  });
   const proxies = new TrustedProxies(db, { proxies: config.trustedProxies, hops: config.trustedProxyHops, header: config.trustedProxyHeader });
   return {
     lyrics,

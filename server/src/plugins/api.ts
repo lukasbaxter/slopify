@@ -4,8 +4,14 @@
 //
 // Slopify itself never asks an outside service for anything. It says what
 // it would like to know (the lyrics of a song, a cover for an album, a
-// picture of an artist); plugins that are switched on answer, asked in
-// order until one has it. What they find, Slopify keeps and files.
+// picture of an artist, what to play next); plugins that are switched on
+// answer, asked in order until one has it. What they find, Slopify keeps
+// and files.
+//
+// A plugin that works with a service of its own (a recommender that
+// listens to the music, say) can also read the library and the listening
+// history (`host.library`), answer that service's requests (`host.serve`),
+// and show a chore among the server's tasks (`host.task`).
 //
 // A plugin is a folder with a file `plugin.ts` (or `plugin.js`) whose
 // default export is a `Plugin`:
@@ -50,11 +56,97 @@ export interface Answer {
 export interface Host {
   /** A setting's value now: the admin's, or the default. A secret that was never set is ''. */
   setting<T extends Value = string>(key: string): T;
-  /** An http(s) request with a time limit and Slopify's name as the user agent. Throws when no answer came. */
-  fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string }): Promise<Answer>;
+  /**
+   * An http(s) request with a time limit and Slopify's name as the user
+   * agent. Throws when no answer came. `timeoutMs`: another limit than the
+   * usual quarter of a minute, a minute at most.
+   */
+  fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number }): Promise<Answer>;
   log(message: string): void;
   /** Slopify's version. */
   version: string;
+  /** The songs and how they were listened to. Reading only: a plugin changes nothing here. */
+  library: Library;
+  /**
+   * Answers requests that the plugin's own service makes to Slopify, at
+   * /api/v1/plugins/<plugin id>/serve/<path>. Only a caller that sends
+   * `key` in the header X-Plugin-Key is let in; with an empty key nobody
+   * is. Returning null answers 404.
+   */
+  serve(key: string, answer: (asked: Asked) => Promise<Served | null> | Served | null): void;
+  /**
+   * A chore of the plugin's, listed with the server's tasks: the admin sees
+   * its line, sets when it runs and can start it.
+   */
+  task(task: PluginTask): void;
+  /**
+   * Calls `run` every so many seconds (and once shortly after setup), until
+   * the plugin is switched off or its settings change. What it throws is
+   * logged.
+   */
+  every(seconds: number, run: () => Promise<void> | void): void;
+}
+
+// --- reading the library ---------------------------------------------------
+
+/** A song as the library has it. `seq` only ever grows: a song added later has a higher one. */
+export interface SongRow {
+  seq: number; id: string; title: string;
+  /** Everyone credited, in order. */
+  artists: { id: string; name: string }[];
+  album: { id: string; title: string };
+  genres: string[]; year: number | null; durationMs: number; addedAt: number;
+}
+/** One play from the play log: who (an id that says nothing about them), what, when, on what. */
+export interface PlayRow { listener: string; song: string; at: number; client: string | null }
+/** How one listen went. `seq` only ever grows. `reason` is how it left: 'ended', 'skipped' (another song came) or 'stopped'. */
+export interface ListenRow {
+  seq: number; listener: string; song: string; at: number; playedMs: number; endMs: number; durationMs: number;
+  reason: 'ended' | 'skipped' | 'stopped'; shuffled: boolean; client: string | null;
+}
+export interface TasteRow { listener: string; song: string; at: number }
+/** A song's file, to hand back from `serve`. */
+export interface AudioFile { path: string; size: number; type: string }
+
+export interface Library {
+  /** A page of the catalogue: songs with a `seq` above `after`, lowest first. Songs whose file has gone are in it too. */
+  songs(after: number, limit: number): SongRow[];
+  /** The id of every song that can be played now. */
+  songIds(): string[];
+  /** A page of the play log, oldest first: plays after the one given (null: from the start). */
+  plays(after: { at: number; listener: string; song: string } | null, limit: number): PlayRow[];
+  /** How many plays the log holds: a history brought in later adds old plays, and this shows it. */
+  playCount(): number;
+  /** A page of how listens went: those with a `seq` above `after`, lowest first. */
+  listens(after: number, limit: number): ListenRow[];
+  /** Every liked song, of every listener. */
+  likes(): TasteRow[];
+  /** Every hidden song ("never play this for me"). */
+  hidden(): TasteRow[];
+  /** The listeners there are. */
+  listeners(): string[];
+  /** A song's file, or null when there is none. */
+  audio(songId: string): Promise<AudioFile | null>;
+  /** Whether anyone is playing music right now. */
+  listening(): boolean;
+  /** The server's time zone, by name ("Europe/Lisbon"). */
+  timeZone: string;
+}
+
+/** A request to the plugin from its own service. `path` is what follows .../serve/. */
+export interface Asked { method: 'GET' | 'POST'; path: string; query: Record<string, string>; body: unknown }
+/** The answer: JSON, or a song's file (sent with byte ranges, as players and decoders ask for it). */
+export type Served = { status?: number; json: unknown } | { file: AudioFile };
+
+export interface PluginTask {
+  name: string;
+  description: string;
+  /** When it runs until the admin says otherwise: at a time of day ("04:00"), or only by hand. */
+  daily: string | null;
+  /** A line about the state of its work, shown while it is not running. */
+  info?(): string | null;
+  /** Does the work and returns one line saying what was done. `step` says what it is doing now. */
+  run(step: (text: string) => void): Promise<string>;
 }
 
 export interface SongWanted { title: string; artist: string; album: string; durationMs: number }
@@ -73,6 +165,48 @@ export interface AlbumWanted { title: string; artist: string; year: number | nul
 export interface ArtistWanted { name: string; mbid: string | null }
 /** A picture itself: the bytes of a JPEG, PNG or WebP. The plugin fetches it; Slopify keeps and files it. */
 export type PictureFound = Uint8Array;
+
+// --- picking songs -----------------------------------------------------------
+
+/** One thing a listener did lately. `reason` is how the song left, when known. */
+export interface RecentListen { song: string; at: number; playedMs: number | null; reason: 'ended' | 'skipped' | 'stopped' | null }
+
+interface PickFor {
+  /** The listener, by an id that never changes and says nothing about them. */
+  listener: string;
+  /** How many songs. Fewer is fine. */
+  count: number;
+  /** Never these: what is in the queue already, what the listener has hidden. */
+  exclude: string[];
+}
+/**
+ * Songs to play next. `mode` says why: 'continue', the queue ran out;
+ * 'smart', smart shuffle mixes songs in; 'radio', a station around the seeds.
+ */
+export interface NextWanted extends PickFor {
+  mode: 'continue' | 'smart' | 'radio';
+  /** The songs to go on from. */
+  seeds: string[];
+  /** What the listener did lately, oldest first. */
+  recent: RecentListen[];
+  /** The name of the device that plays, '' when not known. */
+  device: string;
+  now: number;
+}
+export interface SimilarWanted extends PickFor { songs: string[] }
+export interface WordsWanted extends PickFor { words: string; recent: RecentListen[]; now: number }
+/** A long mix around one artist, for a Daily Mix. */
+export interface ArtistMixWanted extends PickFor {
+  artist: { id: string; name: string };
+  /** Songs of the artist to go by: the ones this listener plays most, a different handful most days. */
+  songs: string[];
+  /** Artists the library says go with this one, by id: 1 is the artist, lower is further away. */
+  near: Record<string, number>;
+  /** The listener's date, YYYY-MM-DD: the same day should give the same mix. */
+  day: string;
+}
+/** Song ids, best first. Ones Slopify does not have, or may not pick, are left out by Slopify. */
+export type SongsFound = string[];
 
 /**
  * What a plugin can answer. Every one is optional. Each returns null for
@@ -97,6 +231,17 @@ export interface Provides {
    * an admin can act on, when the message did not go out.
    */
   sendMail?(message: MailMessage): Promise<void>;
+  /**
+   * The four below pick songs. Slopify has rules of its own for each and
+   * uses them whenever no answer comes quickly: a plugin that is slow or
+   * down is never the listener's problem.
+   */
+  nextSongs?(wanted: NextWanted): Promise<SongsFound | null>;
+  /** Songs that go with the ones given: "more like this". */
+  similarSongs?(wanted: SimilarWanted): Promise<SongsFound | null>;
+  /** Songs that fit a description in words: "rainy sunday morning, soft guitar". Slopify has no rules for this one. */
+  songsForWords?(wanted: WordsWanted): Promise<SongsFound | null>;
+  artistMix?(wanted: ArtistMixWanted): Promise<SongsFound | null>;
 }
 
 /** A button on the plugin's page in the admin's settings: "Send a test message", "Check the connection". */

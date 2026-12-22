@@ -111,6 +111,12 @@ export class Scheduler {
     this.defs.push(def);
   }
 
+  /** Takes a task off the list (a plugin that was switched off). What it kept, its schedule and last run, stays for when it is back. */
+  remove(id: string) {
+    const at = this.defs.findIndex((d) => d.id === id);
+    if (at >= 0) this.defs.splice(at, 1);
+  }
+
   /** Begins ticking: the first tick a minute after start, not during it. */
   start() {
     if (this.timer) return;
@@ -182,7 +188,8 @@ export class Scheduler {
 
   /** A scheduled chore is in progress (those run one at a time). */
   private get busy() {
-    return [...this.running.keys()].some((id) => !this.def(id).alongside);
+    // One taken off the list while it ran held nothing up: only tasks that run alongside can be.
+    return [...this.running.keys()].some((id) => this.defs.some((d) => d.id === id && !d.alongside));
   }
 
   isRunning(id: string) {

@@ -1,20 +1,22 @@
-import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { type CSSProperties, type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
+import { artUrl } from '../../api/client.ts';
+import { clampLightness, vibrantColor } from '../../lib/color.ts';
 import { t } from '../../lib/i18n.ts';
 import { currentPosition, seekTo } from '../../player/output.ts';
 import { intents, session } from '../../state/session.ts';
 import { isMobile } from '../../state/ui.ts';
-import { type Piece, place } from './karaoke.ts';
+import { type Piece, place, placeAll } from './karaoke.ts';
 import { lineAt, useActiveLine } from './useActiveLine.ts';
 import { useFill } from './useFill.ts';
 import { useLyrics } from './useLyrics.ts';
 
 /** A line's text with each word in an element of its own, so it can be filled in as it is sung. */
-function words(text: string, pieces: Piece[]): ReactNode[] {
+function words(text: string, pieces: Piece[], cls = 'kw'): ReactNode[] {
   const out: ReactNode[] = [];
   let at = 0;
   pieces.forEach((p, i) => {
     if (p.from > at) out.push(text.slice(at, p.from));
-    out.push(<span key={i} className="kw">{text.slice(p.from, p.to)}</span>);
+    out.push(<span key={i} className={cls}>{text.slice(p.from, p.to)}</span>);
     at = p.to;
   });
   if (at < text.length) out.push(text.slice(at));
@@ -41,6 +43,19 @@ export function Lyrics() {
   const box = (within = '.panel-body, .fs-lyrics') => listRef.current?.closest<HTMLElement>(within) ?? null;
   const placed = useMemo(() => (state === 'ok' && lines ? lines.map((l) => (l.words ? place(l.text, l.words) : null)) : null), [state, lines]);
   useFill(listRef, lines, placed);
+  // A backing voice is written in the cover's colour, made light enough to read (dark enough, on a light theme).
+  const art = session.use((s) => s?.current?.track.art ?? null);
+  const hasBacking = !!lines?.some((l) => l.backing?.length || l.harmony);
+  const [tint, setTint] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    setTint(null);
+    if (!hasBacking || !art) return undefined;
+    // The full-screen player is dark whatever the theme.
+    const light = document.documentElement.dataset.light === '1' && !listRef.current?.closest('.fs');
+    void vibrantColor(artUrl(art, 320)).then((rgb) => { if (alive && rgb) setTint(clampLightness(rgb, light ? 0.3 : 0.62, light ? 0.42 : 0.75).join(',')); });
+    return () => { alive = false; };
+  }, [art, hasBacking]);
 
   // Following stops the moment the user scrolls (wheel / touch), so reading
   // ahead is not yanked back; a Sync button brings the view back to the song.
@@ -107,7 +122,7 @@ export function Lyrics() {
   const seek = (ms: number) => { seekTo(ms); void intents.seek(ms).catch(() => {}); setManual(false); };
 
   return (
-    <div className={`lyrics ${synced ? 'synced' : 'unsynced'} ${placed?.some(Boolean) ? 'karaoke' : ''}`} ref={listRef}>
+    <div className={`lyrics ${synced ? 'synced' : 'unsynced'} ${placed?.some(Boolean) ? 'karaoke' : ''}`} ref={listRef} style={tint ? ({ '--backing-rgb': tint } as CSSProperties) : undefined}>
       {!synced && (
         <p className="qrow-sub lyrics-unsynced-note">
           {t('These lyrics aren’t synced to the song yet.')}
@@ -117,11 +132,12 @@ export function Lyrics() {
         <button
           key={i}
           ref={i === activeIndex ? activeRef : null}
-          className={`lyric-line ${synced && i < activeIndex ? 'sung' : ''} ${i === activeIndex ? 'now' : ''} ${l.gap ? 'gap' : ''}`}
+          className={`lyric-line ${synced && i < activeIndex ? 'sung' : ''} ${i === activeIndex ? 'now' : ''} ${l.gap ? 'gap' : ''} ${l.harmony ? 'harmony' : ''}`}
           onClick={() => { if (l.startMs != null) seek(l.startMs); }}
           style={{ cursor: l.startMs != null ? 'pointer' : 'default' }}
         >
           {placed?.[i] ? words(l.text, placed[i]) : l.text || '\u00a0'}
+          {l.backing?.map((b, k) => <span key={k} className="lyric-backing">{words(b.text, placeAll(b), 'kb')}</span>)}
         </button>
       ))}
       {manual && synced && (

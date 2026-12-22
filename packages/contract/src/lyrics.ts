@@ -30,6 +30,11 @@ export const TimedLine = z
     ...Timed,
     text: z.string(),
     words: z.array(TimedWord).describe('The words of `text` in order, without the spaces between them. Empty: only the line itself is timed.'),
+    voice: z
+      .enum(['backing'])
+      .optional()
+      .describe('"backing": sung by a backing voice (an echo, an answer), not the lead. Such a line may sound while a lead line does; show it with the lead line it starts in, set apart from it. Left out: the lead.'),
+    harmony: z.boolean().optional().describe('A backing voice sings these same words along with the lead'),
   })
   .meta({ id: 'TimedLine' });
 

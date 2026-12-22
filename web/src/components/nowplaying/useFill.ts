@@ -1,6 +1,6 @@
 import { type RefObject, useEffect } from 'react';
 import { onEachFrame } from '../../player/clock.ts';
-import { lit, type Piece } from './karaoke.ts';
+import { lit, type Piece, placeAll } from './karaoke.ts';
 import { lineAt } from './useActiveLine.ts';
 import type { Line } from './useLyrics.ts';
 
@@ -42,7 +42,30 @@ export function useFill(list: RefObject<HTMLElement | null>, lines: readonly Lin
       rows.get(i)?.spans.forEach((s) => s.style.removeProperty('--f'));
       rows.delete(i);
     };
+    // Backing voices keep their own time, whatever line is lit: every one is filled from the clock.
+    const backing = lines.flatMap((l) => (l.backing ?? []).map(placeAll));
+    const backRows: (Row | undefined)[] = [];
+    const fillBacking = (t: number) => {
+      if (!backing.length) return;
+      const els = list.current?.getElementsByClassName('lyric-backing');
+      if (!els || els.length !== backing.length) return;
+      backing.forEach((pieces, i) => {
+        let row = backRows[i];
+        if (!row || !row.spans[0]?.isConnected) {
+          const spans = [...els[i]!.getElementsByClassName('kb')] as HTMLElement[];
+          if (spans.length !== pieces.length) return;
+          row = backRows[i] = { spans, cuts: spans.map((s, k) => measure(s, pieces[k]!)), shown: [] };
+        }
+        pieces.forEach((piece, k) => {
+          const f = Math.round(lit(piece, t, row.cuts[k]) * 1000) / 1000;
+          if (f === row.shown[k]) return;
+          row.shown[k] = f;
+          row.spans[k]!.style.setProperty('--f', String(f));
+        });
+      });
+    };
     const stop = onEachFrame((t) => {
+      fillBacking(t);
       const els = list.current?.getElementsByClassName('lyric-line');
       if (!els) return;
       const active = lineAt(lines, t);

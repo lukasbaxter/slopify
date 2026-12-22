@@ -9,6 +9,18 @@ struct NowPlayingLyricLine: Hashable, Sendable {
     var gap = false
     var end: Double?
     var words: NowPlayingKaraoke.Placed?
+    /// A backing voice sings these same words along with the lead.
+    var harmony = false
+    /// What a backing voice sings (an echo, an answer) from while this is the line being sung.
+    var backing: [NowPlayingBackingLine] = []
+}
+
+/// A backing voice's line: shown under a lead line, filling in by its own time.
+struct NowPlayingBackingLine: Hashable, Sendable {
+    var text: String
+    var start: Double
+    var end: Double
+    var words: NowPlayingKaraoke.Placed
 }
 
 /// Lyric rules.
@@ -24,13 +36,29 @@ enum NowPlayingLyrics {
             return l.lines.map { NowPlayingLyricLine(text: $0.text, start: $0.startMs.map { Double($0) / 1000 }) }
         }
         func s(_ ms: Int) -> Double { Double(ms) / 1000 }
-        return timing.lines.map { line in
+        // The lead's lines, each with the backing lines that start while it is the line being
+        // sung (before the first lead line: with the first). The same rule as the web's.
+        var out: [NowPlayingLyricLine] = []
+        var early: [NowPlayingBackingLine] = []
+        for line in timing.lines.sorted(by: { $0.startMs < $1.startMs }) {
             let words = line.words.map { w in
                 KaraokeWord(text: w.text, start: s(w.startMs), end: s(w.endMs),
                             chars: w.chars?.map { KaraokeChar(char: $0.char, start: s($0.startMs), end: s($0.endMs)) })
             }
-            return NowPlayingLyricLine(text: line.text, start: s(line.startMs), end: s(line.endMs), words: NowPlayingKaraoke.place(line.text, words))
+            guard line.voice == .backing else {
+                out.append(NowPlayingLyricLine(text: line.text, start: s(line.startMs), end: s(line.endMs),
+                                               words: NowPlayingKaraoke.place(line.text, words), harmony: line.harmony == true))
+                continue
+            }
+            // Without words of its own, the whole line is one word: it fills evenly from its start to its end.
+            let whole = KaraokeWord(text: line.text, start: s(line.startMs), end: s(line.endMs), chars: nil)
+            let placed = NowPlayingKaraoke.place(line.text, words) ?? NowPlayingKaraoke.Placed(
+                pieces: [.init(before: "", word: whole, whole: NowPlayingKaraoke.isRightToLeft(line.text))], tail: "")
+            let backing = NowPlayingBackingLine(text: line.text, start: s(line.startMs), end: s(line.endMs), words: placed)
+            if out.isEmpty { early.append(backing) } else { out[out.count - 1].backing.append(backing) }
         }
+        if !early.isEmpty, !out.isEmpty { out[0].backing = early + out[0].backing }
+        return out
     }
 
     /// How a line timed word by word is drawn: the lit line fills in, and the one before it

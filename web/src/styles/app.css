@@ -598,6 +598,16 @@ input, textarea, select { font-family: inherit; }
 }
 .lyrics.karaoke .lyric-line.sung .kw { --f: 1; }
 @media (hover: hover) { .lyrics.karaoke .lyric-line:hover .kw { --f: 1; } }
+/* A backing voice (an echo, an answer): a smaller line of its own under the lead line it starts in, in the
+   cover's colour, filling in by its own time. A lead line sung in harmony glows in that colour while it is sung. */
+.lyrics { --backing-rgb: var(--accent-rgb); }
+.lyric-backing { display: block; font-size: .72em; line-height: 1.3; margin-top: .2em; }
+.lyric-backing .kb {
+  --f: 0;
+  background-image: linear-gradient(90deg, rgb(var(--backing-rgb)) calc(var(--f) * (100% + .3em) - .3em), rgba(var(--backing-rgb), .4) calc(var(--f) * (100% + .3em)));
+  -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent;
+}
+.lyric-line.harmony.now { filter: drop-shadow(0 0 1px rgb(var(--backing-rgb))) drop-shadow(0 0 2px rgba(var(--backing-rgb), .5)); }
 
 /* ---------- player bar ---------- */
 

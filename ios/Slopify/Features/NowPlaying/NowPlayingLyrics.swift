@@ -2,10 +2,13 @@ import Foundation
 import CoreGraphics
 
 /// One shown lyric line. `start` in seconds; `gap` = an inserted "♪".
+/// `end` and `words`: the line is timed word by word, and fills in as it is sung.
 struct NowPlayingLyricLine: Hashable, Sendable {
     var text: String
     var start: Double?
     var gap = false
+    var end: Double?
+    var words: NowPlayingKaraoke.Placed?
 }
 
 /// Lyric rules.
@@ -14,9 +17,27 @@ enum NowPlayingLyrics {
     /// Lyrics appear slightly early (`LEAD_SECONDS`).
     static let lead = 0.25
 
-    /// Server lines (`startMs`) to seconds.
-    static func lines(_ l: Lyrics) -> [NowPlayingLyricLine] {
-        l.lines.map { NowPlayingLyricLine(text: $0.text, start: $0.startMs.map { Double($0) / 1000 }) }
+    /// Server lines (`startMs`) to seconds. Timed word by word when the server has that and
+    /// `wordByWord` (off for Reduce Motion: lines then light as a whole).
+    static func lines(_ l: Lyrics, wordByWord: Bool = true) -> [NowPlayingLyricLine] {
+        guard wordByWord, let timing = l.timing else {
+            return l.lines.map { NowPlayingLyricLine(text: $0.text, start: $0.startMs.map { Double($0) / 1000 }) }
+        }
+        func s(_ ms: Int) -> Double { Double(ms) / 1000 }
+        return timing.lines.map { line in
+            let words = line.words.map { w in
+                KaraokeWord(text: w.text, start: s(w.startMs), end: s(w.endMs),
+                            chars: w.chars?.map { KaraokeChar(char: $0.char, start: s($0.startMs), end: s($0.endMs)) })
+            }
+            return NowPlayingLyricLine(text: line.text, start: s(line.startMs), end: s(line.endMs), words: NowPlayingKaraoke.place(line.text, words))
+        }
+    }
+
+    /// How a line timed word by word is drawn: the lit line fills in, and the one before it
+    /// keeps filling until its last word is over (the next line lights a moment early).
+    static func stage(line i: Int, active: Int) -> NowPlayingKaraokeLine.Stage {
+        if i > active { return .upcoming }
+        return i >= active - 1 ? .singing : .sung
     }
 
     /// `phoneLines`: blanks dropped; synced gaps longer than `max(5, 2.5 x median spacing)` get a "♪".

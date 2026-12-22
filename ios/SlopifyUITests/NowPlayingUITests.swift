@@ -275,4 +275,43 @@ final class NowPlayingUITests: UITestCase {
         app.buttons["Close"].tap()
         XCTAssertTrue(queueButton.waitForExistence(timeout: 3))
     }
+
+    /// How many pixels of a picture are (nearly) white: the lit part of a lyric line. Words
+    /// still to come are drawn at half strength over the darkened cover, well below this.
+    private func litPixels(_ shot: XCUIScreenshot) throws -> Int {
+        let image = try XCTUnwrap(shot.image.cgImage)
+        let w = image.width, h = image.height
+        var px = [UInt8](repeating: 0, count: w * h * 4)
+        let ctx = try XCTUnwrap(CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
+                                          space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: w, height: h))
+        return stride(from: 0, to: px.count, by: 4).filter { px[$0] > 215 && px[$0 + 1] > 215 && px[$0 + 2] > 215 }.count
+    }
+
+    /// The first song's lyrics are timed word by word (the fixture's pretend lyrics source):
+    /// the line being sung fills in from the left, and is all lit once it is sung.
+    func testLyricsFillInWordByWord() throws {
+        openNowPlaying()
+        app.buttons["Lyrics"].tap()
+        XCTAssertTrue(app.descendants(matching: .any)["lyric-0"].waitForExistence(timeout: 10), "no lyrics shown")
+        try waitFor("a lit line", timeout: 10) { self.litLine() != nil }
+        // From the start of a line: the next one to light. Lines are 3.5 s apart and sung over 3.
+        let before = try XCTUnwrap(litLine())
+        try waitFor("the next line lighting", timeout: 12) { (self.litLine() ?? -1) > before }
+        let n = try XCTUnwrap(litLine())
+        let line = app.descendants(matching: .any)["lyric-\(n)"]
+        let early = try litPixels(line.screenshot())
+        pause(0.8)
+        let later = try litPixels(line.screenshot())
+        shot("lyrics-filling")
+        try waitFor("the line after it lighting", timeout: 12) { (self.litLine() ?? -1) > n }
+        pause(0.5)
+        let sung = try litPixels(line.screenshot())
+        XCTAssertGreaterThan(later, early, "the line did not fill in as it was sung")
+        XCTAssertGreaterThan(sung, 0)
+        XCTAssertGreaterThanOrEqual(sung, later)
+        XCTAssertLessThan(Double(early), Double(sung) * 0.9, "the line was lit as a whole from its start")
+        // The line still to come is dim throughout.
+        XCTAssertLessThan(Double(try litPixels(app.descendants(matching: .any)["lyric-\(n + 3)"].screenshot())), Double(sung) * 0.1)
+    }
 }

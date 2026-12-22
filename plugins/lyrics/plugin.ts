@@ -6,7 +6,11 @@
 //   Mooi    your own Mooi server, if you run one.
 //
 // A source with no address is not asked.
-import type { Host, LyricsFound, Plugin, SongWanted } from '../../server/src/plugins/api.ts';
+//
+// Mooi also times lyrics below the line (every word, every character) for
+// recordings it has listened to: that comes along, so the line fills in as
+// it is sung. A song that has its lyrics already is asked about at Mooi only.
+import type { Host, LyricsFound, Plugin, SongWanted, TimedLine } from '../../server/src/plugins/api.ts';
 
 type Source = (song: SongWanted) => Promise<LyricsFound | null>;
 
@@ -47,20 +51,49 @@ const lrclib = (host: Host, base: string): Source => async (song) => {
   return near[0] ? fromLrclib(near[0]) : null;
 };
 
-/** Mooi answers one question: the lyrics of this song, timed for a recording of this length. */
+/** 83450 -> "01:23.45" */
+const stamp = (ms: number) => {
+  const cs = Math.round(ms / 10);
+  const two = (n: number) => String(n).padStart(2, '0');
+  return `${two(Math.floor(cs / 6000))}:${two(Math.floor(cs / 100) % 60)}.${two(cs % 100)}`;
+};
+
+interface MooiLyrics {
+  synced?: string | null;
+  plain?: string | null;
+  instrumental?: boolean;
+  /** Mooi made the timing itself from the audio of this recording. */
+  verified?: boolean;
+  /** Lines, their words and their characters with times; only when verified. */
+  lines?: TimedLine[] | null;
+}
+
+/**
+ * Mooi answers one question: the lyrics of this song, timed for a recording
+ * of this length, down to the character where it has that. The recording id
+ * from the file's tags tells it exactly which recording.
+ */
 const mooi = (host: Host, base: string): Source => async (song) => {
   const found = (await get(host, 'Mooi', `${base}/v1/lyrics?${new URLSearchParams({
     title: song.title, artist: song.artist, album: song.album, duration: String(Math.round(song.durationMs / 1000)),
-  })}`)) as { synced?: string | null; plain?: string | null; instrumental?: boolean } | null;
+    ...(song.recording && UUID.test(song.recording) && { recording: song.recording.toLowerCase() }),
+    timing: 'char',
+  })}`)) as MooiLyrics | null;
   if (!found) return null;
   if (found.instrumental) return { instrumental: true };
-  return found.synced || found.plain ? { synced: found.synced ?? null, plain: found.plain ?? null } : null;
+  if (found.lines?.length) {
+    // The line times as plain LRC, as when only lines were asked for: that is what gets saved beside a song.
+    const synced = found.lines.map((l) => `[${stamp(l.startMs)}]${l.text}`).join('\n');
+    return { synced, plain: found.plain ?? null, timing: { verified: found.verified === true, source: 'mooi', lines: found.lines } };
+  }
+  return found.synced || found.plain ? { synced: found.synced ?? null, plain: found.plain ?? null, timing: null } : null;
 };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export default {
   id: 'lyrics',
   name: 'Lyrics',
-  description: 'Looks up lyrics for songs that have none, in the sources you rank: LRCLIB (a free community database) and your own Mooi server.',
+  description: 'Looks up lyrics for songs that have none, in the sources you rank: LRCLIB (a free community database) and your own Mooi server. Mooi also has, for songs it has listened to, the time of every word: the line then fills in as it is sung.',
   version: '1.0.0',
   enabledByDefault: true,
   settings: [
@@ -81,13 +114,16 @@ export default {
       lrclib: address('lrclib') ? lrclib(host, address('lrclib')) : null,
       mooi: address('mooi') ? mooi(host, address('mooi')) : null,
     };
-    const ranked = host.setting<string[]>('sources').flatMap((name) => (all[name] ? [{ name, ask: all[name] }] : []));
+    // Which sources time lyrics below the line.
+    const timed = new Set(['mooi']);
+    const ranked = host.setting<string[]>('sources').flatMap((name) => (all[name] ? [{ name, ask: all[name], timed: timed.has(name) }] : []));
     if (!ranked.length) return {};
     return {
       async lyrics(song) {
         // A source that could not be asked does not stop the next one; if none had it and one failed, say so.
         let failed: Error | null = null;
         for (const source of ranked) {
+          if (song.timed && !source.timed) continue;
           try {
             const found = await source.ask(song);
             if (found) return found;

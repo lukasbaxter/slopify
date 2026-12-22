@@ -1,8 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, call, routes } from '../../api/client.ts';
+import type { Word } from './karaoke.ts';
 
-/** One line as the lyrics view shows it. `gap`: a "♪" put in for an instrumental break. */
-export interface Line { text: string; startMs: number | null; gap?: boolean }
+/**
+ * One line as the lyrics view shows it. `gap`: a "♪" put in for an instrumental break.
+ * `words` and `endMs`: the line is timed word by word, and fills in as it is sung.
+ */
+export interface Line { text: string; startMs: number | null; gap?: boolean; endMs?: number; words?: Word[] }
 export type LyricsState = 'idle' | 'loading' | 'ok' | 'none';
 
 // Phone lyrics never show empty lines (Spotify): blanks are dropped, and a
@@ -49,7 +53,11 @@ export function useLyrics(trackId: string | null, phone: boolean): { state: Lyri
     const ask = (tries: number) => call(routes.lyrics, { params: { id: trackId } })
       .then((l) => {
         if (cancelled) return;
-        const lines = l.lines.map(({ text, startMs }) => ({ text, startMs }));
+        // Timed word by word when the server has that; not for someone who asked for less motion.
+        const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        const lines: Line[] = l.timing && !calm
+          ? l.timing.lines.map(({ text, startMs, endMs, words }) => ({ text, startMs, endMs, words }))
+          : l.lines.map(({ text, startMs }) => ({ text, startMs }));
         setGot(lines.length ? { state: 'ok', lines } : { state: 'none', lines: null });
       })
       .catch((e: unknown) => {

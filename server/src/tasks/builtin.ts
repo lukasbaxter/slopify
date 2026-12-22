@@ -195,7 +195,8 @@ export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scann
     name: 'Fetch lyrics',
     description:
       'Looks for the lyrics of songs that have none: a .lrc beside the song, the song\'s own tags, then the lyrics server. ' +
-      'A song with none is tried again daily for a week, then weekly.',
+      'A song with none is tried again daily for a week, then weekly. ' +
+      'Songs that have lyrics are asked about once more, for the timing of every word, so the line fills in as it is sung.',
     schedule: { mode: 'interval', hours: 6 },
     settings: [
       { key: 'online', label: 'Ask the lyrics server', help: 'Off: only files and tags are read.', type: 'toggle', default: true },
@@ -203,7 +204,8 @@ export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scann
     ],
     info: () => {
       const c = o.lyrics.counts();
-      return `${c.withLyrics.toLocaleString('en')} of ${c.songs.toLocaleString('en')} songs have lyrics, ${c.instrumental.toLocaleString('en')} are instrumental`;
+      const timed = c.timed ? `, ${c.timed.toLocaleString('en')} are timed word by word` : '';
+      return `${c.withLyrics.toLocaleString('en')} of ${c.songs.toLocaleString('en')} songs have lyrics, ${c.instrumental.toLocaleString('en')} are instrumental${timed}`;
     },
     async run(ctx) {
       const ids = o.lyrics.pending(ctx.setting<number>('perRun'));
@@ -213,7 +215,19 @@ export function addBuiltinTasks(scheduler: Scheduler, o: { config: Config; scann
         if (doc) found++;
         if (i % 20 === 0) ctx.step(`${i} of ${ids.length}`, i / ids.length);
       }
-      return ids.length ? `${found} of ${ids.length} songs got lyrics` : 'Nothing to look for';
+      // Then the songs that have lyrics, but not yet timed word by word. Only a server knows that.
+      const perRun = ctx.setting<number>('perRun');
+      const untimed = ctx.setting<boolean>('online') ? o.lyrics.pendingTiming(Math.max(0, perRun - ids.length)) : [];
+      let timed = 0;
+      for (const [i, id] of untimed.entries()) {
+        if (await o.lyrics.askTiming(id).catch(() => false)) timed++;
+        if (i % 20 === 0) ctx.step(`word timing: ${i} of ${untimed.length}`, i / untimed.length);
+      }
+      const said = [
+        ...(ids.length ? [`${found} of ${ids.length} songs got lyrics`] : []),
+        ...(untimed.length ? [`${timed} of ${untimed.length} got word timing`] : []),
+      ];
+      return said.join(', ') || 'Nothing to look for';
     },
   });
 }

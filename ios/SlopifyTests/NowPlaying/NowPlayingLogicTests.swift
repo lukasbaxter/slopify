@@ -277,3 +277,141 @@ final class NowPlayingFromTests: XCTestCase {
         XCTAssertEqual(NowPlayingMenus.sleepState(.afterCurrent)?.endOfTrack, true)
     }
 }
+
+final class NowPlayingKaraokeTests: XCTestCase {
+    /// A word whose characters each take 0.1 s from `start`.
+    private func word(_ text: String, _ start: Double) -> KaraokeWord {
+        let chars = text.enumerated().map { i, c in KaraokeChar(char: String(c), start: start + 0.1 * Double(i), end: start + 0.1 * Double(i + 1)) }
+        return KaraokeWord(text: text, start: start, end: start + 0.1 * Double(text.count), chars: chars)
+    }
+
+    private func fills(_ p: NowPlayingKaraoke.Placed, _ t: Double) -> [Double] {
+        p.pieces.map { (NowPlayingKaraoke.lit($0, at: t) * 1000).rounded() / 1000 }
+    }
+
+    func testWordsAreFoundInTheirLineInOrder() throws {
+        let line = "Wait, wait  for the tide"
+        let placed = try XCTUnwrap(NowPlayingKaraoke.place(line, [word("Wait,", 0), word("wait", 0.6), word("for", 1.1), word("the", 1.5), word("tide", 1.9)]))
+        XCTAssertEqual(placed.pieces.map(\.before), ["", " ", "  ", " ", " "])
+        XCTAssertEqual(placed.tail, "")
+        XCTAssertEqual(placed.pieces.map { $0.before + $0.word.text }.joined() + placed.tail, line)
+        // The same word twice is the first, then the next; what follows the last word is kept.
+        let la = try XCTUnwrap(NowPlayingKaraoke.place("la la la!", [word("la", 0), word("la", 0.3), word("la", 0.6)]))
+        XCTAssertEqual(la.pieces.map(\.before), ["", " ", " "])
+        XCTAssertEqual(la.tail, "!")
+        // An empty line, a line without words, words that are not the line's: lit as a whole line.
+        XCTAssertNil(NowPlayingKaraoke.place("", []))
+        XCTAssertNil(NowPlayingKaraoke.place("ooh", []))
+        XCTAssertNil(NowPlayingKaraoke.place("Hello there", [word("Hello", 0), word("you", 0.6)]))
+        XCTAssertNil(NowPlayingKaraoke.place("there Hello", [word("Hello", 0), word("there", 0.6)]))
+        XCTAssertNil(NowPlayingKaraoke.place("Hello", [KaraokeWord(text: "", start: 0, end: 1)]))
+    }
+
+    func testALineFillsInCharacterByCharacterAndHoldsBetweenWords() throws {
+        let p = try XCTUnwrap(NowPlayingKaraoke.place("Hey you", [word("Hey", 1), word("you", 2)]))
+        XCTAssertEqual(fills(p, 0), [0, 0])
+        XCTAssertEqual(fills(p, 1), [0, 0])
+        XCTAssertEqual(fills(p, 1.05), [0.167, 0]) // half of the first of three characters
+        XCTAssertEqual(fills(p, 1.25), [0.833, 0])
+        XCTAssertEqual(fills(p, 1.3), [1, 0])
+        XCTAssertEqual(fills(p, 1.7), [1, 0]) // between the words nothing moves
+        XCTAssertEqual(fills(p, 2.15), [1, 0.5])
+        XCTAssertEqual(fills(p, 99), [1, 1]) // a long break after the line: it stays lit
+    }
+
+    func testBetweenTwoCharactersTheFillHolds() throws {
+        let w = KaraokeWord(text: "oh", start: 0, end: 1, chars: [.init(char: "o", start: 0, end: 0.2), .init(char: "h", start: 0.8, end: 1)])
+        let p = try XCTUnwrap(NowPlayingKaraoke.place("oh", [w])).pieces[0]
+        XCTAssertEqual(NowPlayingKaraoke.lit(p, at: 0.1), 0.25, accuracy: 1e-9)
+        XCTAssertEqual(NowPlayingKaraoke.lit(p, at: 0.2), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(NowPlayingKaraoke.lit(p, at: 0.5), 0.5, accuracy: 1e-9)
+        XCTAssertEqual(NowPlayingKaraoke.lit(p, at: 0.9), 0.75, accuracy: 1e-9)
+        XCTAssertEqual(NowPlayingKaraoke.lit(p, at: 1), 1)
+    }
+
+    func testCharactersAreAsWideAsTheyAreDrawn() throws {
+        let p = try XCTUnwrap(NowPlayingKaraoke.place("il", [word("il", 0)])).pieces[0]
+        XCTAssertEqual(NowPlayingKaraoke.lit(p, at: 0.05), 0.25, accuracy: 1e-9)
+        XCTAssertEqual(NowPlayingKaraoke.lit(p, at: 0.05, cuts: [0.2, 1]), 0.1, accuracy: 1e-9)
+        XCTAssertEqual(NowPlayingKaraoke.lit(p, at: 0.15, cuts: [0.2, 1]), 0.6, accuracy: 1e-9)
+        // A measurement of another word is not used.
+        XCTAssertEqual(NowPlayingKaraoke.lit(p, at: 0.05, cuts: [0.2, 0.5, 1]), 0.25, accuracy: 1e-9)
+    }
+
+    func testMissingCharacterTimesFillEvenly() throws {
+        let p = try XCTUnwrap(NowPlayingKaraoke.place("slowly", [KaraokeWord(text: "slowly", start: 1, end: 3)])).pieces[0]
+        XCTAssertEqual([0.5, 1, 1.5, 2.5, 3, 4].map { NowPlayingKaraoke.lit(p, at: $0) }, [0, 0, 0.25, 0.75, 1, 1])
+        // A word with no length lights at once.
+        let q = try XCTUnwrap(NowPlayingKaraoke.place("x", [KaraokeWord(text: "x", start: 1, end: 1)])).pieces[0]
+        XCTAssertEqual([0.999, 1, 1.001].map { NowPlayingKaraoke.lit(q, at: $0) }, [0, 1, 1])
+        // Characters that do not spell the word, or none at all: the word's own times.
+        let r = try XCTUnwrap(NowPlayingKaraoke.place("abcd", [KaraokeWord(text: "abcd", start: 0, end: 0.4, chars: [.init(char: "a", start: 0, end: 0.399)])])).pieces[0]
+        XCTAssertEqual(NowPlayingKaraoke.lit(r, at: 0.2), 0.5, accuracy: 1e-9)
+        let s = try XCTUnwrap(NowPlayingKaraoke.place("abcd", [KaraokeWord(text: "abcd", start: 0, end: 0.4, chars: [])])).pieces[0]
+        XCTAssertEqual(NowPlayingKaraoke.lit(s, at: 0.1), 0.25, accuracy: 1e-9)
+    }
+
+    func testOverlappingTimesNeverMakeTheFillGoBack() throws {
+        let w = KaraokeWord(text: "abc", start: 0, end: 0.6, chars: [.init(char: "a", start: 0, end: 0.3), .init(char: "b", start: 0.1, end: 0.2), .init(char: "c", start: 0.15, end: 0.6)])
+        let p = try XCTUnwrap(NowPlayingKaraoke.place("abc", [w])).pieces[0]
+        var last = 0.0
+        for step in 0...70 {
+            let f = NowPlayingKaraoke.lit(p, at: Double(step) / 100)
+            XCTAssertTrue(f >= last && f <= 1, "at \(step): \(f) after \(last)")
+            last = f
+        }
+        XCTAssertEqual(last, 1)
+        // A character with no length counts from its moment on.
+        let q = try XCTUnwrap(NowPlayingKaraoke.place("ab", [KaraokeWord(text: "ab", start: 0, end: 0.5, chars: [.init(char: "a", start: 0.1, end: 0.1), .init(char: "b", start: 0.3, end: 0.4)])])).pieces[0]
+        XCTAssertEqual([0.05, 0.1, 0.2, 0.35, 0.45, 0.5].map { (NowPlayingKaraoke.lit(q, at: $0) * 1000).rounded() / 1000 }, [0, 0.5, 0.5, 0.75, 1, 1])
+        // Two words sung over each other each fill in their own time.
+        let both = try XCTUnwrap(NowPlayingKaraoke.place("you me", [word("you", 0), word("me", 0.1)]))
+        XCTAssertEqual(fills(both, 0.2), [0.667, 0.5])
+    }
+
+    func testRightToLeftTextLightsWordByWord() throws {
+        let p = try XCTUnwrap(NowPlayingKaraoke.place("שלום עולם", [word("שלום", 1), word("עולם", 2)]))
+        XCTAssertEqual(p.pieces.map(\.whole), [true, true])
+        XCTAssertEqual(fills(p, 0.999), [0, 0])
+        XCTAssertEqual(fills(p, 1.05), [1, 0])
+        XCTAssertEqual(fills(p, 2), [1, 1])
+        XCTAssertTrue(NowPlayingKaraoke.isRightToLeft("مرحبا بالعالم"))
+        XCTAssertFalse(NowPlayingKaraoke.isRightToLeft("Hello world, ça va? 你好"))
+    }
+
+    func testServerTimingBecomesLinesWithWords() throws {
+        let timing = LyricsTiming(verified: true, source: "x", lines: [
+            .init(startMs: 1000, endMs: 1900, text: "Hey you", words: [
+                .init(startMs: 1000, endMs: 1300, text: "Hey", chars: [.init(char: "H", startMs: 1000, endMs: 1100), .init(char: "e", startMs: 1100, endMs: 1200), .init(char: "y", startMs: 1200, endMs: 1300)]),
+                .init(startMs: 1500, endMs: 1900, text: "you"),
+            ]),
+            .init(startMs: 4000, endMs: 5000, text: "ooh", words: []),
+        ])
+        let l = Lyrics(kind: .synced, source: "file", lines: [.init(startMs: 900, text: "Hey you")], timing: timing)
+        let out = NowPlayingLyrics.lines(l)
+        XCTAssertEqual(out.map(\.text), ["Hey you", "ooh"])
+        XCTAssertEqual(out.map(\.start), [1, 4])
+        XCTAssertEqual(out.map(\.end), [1.9, 5])
+        XCTAssertEqual(out[0].words?.pieces.map(\.word.text), ["Hey", "you"])
+        XCTAssertEqual(out[0].words?.pieces[0].word.chars?.map(\.end), [1.1, 1.2, 1.3])
+        XCTAssertNil(out[0].words?.pieces[1].word.chars)
+        // A line without words lights as a whole.
+        XCTAssertNil(out[1].words)
+        // Reduce Motion: the lines as they are without word timing.
+        XCTAssertEqual(NowPlayingLyrics.lines(l, wordByWord: false), [NowPlayingLyricLine(text: "Hey you", start: 0.9)])
+        // The breaks' "♪" lines go between lines that keep their words.
+        let far = Lyrics(kind: .synced, source: "x", lines: [], timing: LyricsTiming(verified: true, source: "x", lines: [
+            .init(startMs: 20_000, endMs: 21_000, text: "a b", words: [.init(startMs: 20_000, endMs: 20_400, text: "a"), .init(startMs: 20_500, endMs: 21_000, text: "b")]),
+        ]))
+        let phone = NowPlayingLyrics.phoneLines(NowPlayingLyrics.lines(far))
+        XCTAssertEqual(phone.map(\.text), ["♪", "a b"])
+        XCTAssertNotNil(phone[1].words)
+    }
+
+    func testWhichLinesFill() {
+        // The lit line, and the one before it until its last word is over.
+        XCTAssertEqual([0, 1, 2, 3, 4].map { NowPlayingLyrics.stage(line: $0, active: 2) }, [.sung, .singing, .singing, .upcoming, .upcoming])
+        XCTAssertEqual([0, 1].map { NowPlayingLyrics.stage(line: $0, active: -1) }, [.upcoming, .upcoming])
+        XCTAssertEqual([0, 1].map { NowPlayingLyrics.stage(line: $0, active: 0) }, [.singing, .upcoming])
+    }
+}

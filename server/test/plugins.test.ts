@@ -5,6 +5,7 @@ import test from 'node:test';
 import type { Plugin } from '../src/plugins/api.ts';
 import lyricsPlugin from '../../plugins/lyrics/plugin.ts';
 import { testServer } from './helpers.ts';
+import { mooiUnverified, mooiVerified, timedLines } from './timed.ts';
 
 /** What the pretend internet answers, by path. */
 const internet = (routes: Record<string, { status: number; body?: unknown }>, calls: { url: string; agent: string | undefined }[] = []) =>
@@ -129,7 +130,7 @@ test('the lyrics plugin: its sources are asked in the order the admin ranks them
   await set({ mooi: 'http://mooi.home.example:8080/' });
   asked();
   routes = { '/v1/lyrics': { status: 200, body: { synced: '[00:03.00]from mooi', plain: null } }, '/api/get': { status: 200, body: { duration: 200, instrumental: false, syncedLyrics: null, plainLyrics: 'from lrclib' } } };
-  assert.deepEqual(await ask(), { synced: '[00:03.00]from mooi', plain: null });
+  assert.deepEqual(await ask(), { synced: '[00:03.00]from mooi', plain: null, timing: null });
   assert.deepEqual(asked(), ['mooi.home.example:8080/v1/lyrics']);
   delete routes['/v1/lyrics'];
   assert.deepEqual(await ask(), { synced: null, plain: 'from lrclib' });
@@ -147,11 +148,83 @@ test('the lyrics plugin: its sources are asked in the order the admin ranks them
   assert.deepEqual(await ask(), { synced: null, plain: 'from lrclib' });
   assert.deepEqual((await set({ sources: ['mooi', 'nonsense', 'mooi'] })).settings[0].value, ['mooi']);
   asked();
-  assert.deepEqual(await ask(), { synced: null, plain: 'from mooi' });
+  assert.deepEqual(await ask(), { synced: null, plain: 'from mooi', timing: null });
   assert.deepEqual(asked(), ['mooi.home.example:8080/v1/lyrics']);
   assert.equal((await s.call('PUT', '/plugins/lyrics', { token, body: { values: { sources: 'lrclib' } } })).status, 400);
   // Nothing left to ask: lyrics are not looked up at all.
   assert.deepEqual((await set({ sources: [] })).provides, []);
+});
+
+test('the lyrics plugin: Mooi is asked for the time of every character, by the recording when the file names it', async () => {
+  const calls: { url: string; agent: string | undefined }[] = [];
+  let routes: Record<string, { status: number; body?: unknown }> = {};
+  const s = await testServer({}, { pluginFetch: (url, init) => internet(routes, calls)(url, init) });
+  await s.services.plugins.add(lyricsPlugin, true);
+  const token = await s.login('admin', 'first-password');
+  await s.call('PUT', '/plugins/lyrics', { token, body: { values: { mooi: 'http://mooi.home.example:8080', sources: ['lrclib', 'mooi'] } } });
+  const song = { title: 'Song', artist: 'Band', album: 'LP', durationMs: 200_400 };
+  const ask = (more: object = {}) => s.services.plugins.providers('lyrics')[0]!.ask({ ...song, ...more });
+  const asked = () => calls.splice(0).map((c) => new URL(c.url));
+  const lrclib = { status: 200, body: { duration: 200, instrumental: false, syncedLyrics: null, plainLyrics: 'from lrclib' } };
+  const words: [number, string][] = [[12_340, 'Low water at the wall'], [83_450, 'Wait, wait']];
+
+  // A song that has its lyrics: only Mooi can add anything, so LRCLIB (ranked first) is left alone.
+  routes = { '/api/get': lrclib, '/v1/lyrics': { status: 200, body: mooiVerified(words) } };
+  const found = await ask({ timed: true, recording: '0A1B2C3D-1111-4222-8333-444455556666' });
+  const [url, ...rest] = asked();
+  assert.deepEqual([url!.host + url!.pathname, rest.length], ['mooi.home.example:8080/v1/lyrics', 0]);
+  assert.deepEqual(Object.fromEntries(url!.searchParams), { title: 'Song', artist: 'Band', album: 'LP', duration: '200', recording: '0a1b2c3d-1111-4222-8333-444455556666', timing: 'char' });
+  // Lines, words and characters come through as Mooi sent them; the LRC text has line times only.
+  assert.deepEqual(found, {
+    synced: '[00:12.34]Low water at the wall\n[01:23.45]Wait, wait',
+    plain: 'Low water at the wall\nWait, wait',
+    timing: { verified: true, source: 'mooi', lines: timedLines(words) },
+  });
+  assert.deepEqual(found!.timing!.lines[1]!.words[0], { startMs: 83_450, endMs: 83_950, text: 'Wait,', chars: [
+    { char: 'W', startMs: 83_450, endMs: 83_550 }, { char: 'a', startMs: 83_550, endMs: 83_650 }, { char: 'i', startMs: 83_650, endMs: 83_750 },
+    { char: 't', startMs: 83_750, endMs: 83_850 }, { char: ',', startMs: 83_850, endMs: 83_950 },
+  ] });
+
+  // Something in the tags that is no recording id is not sent along.
+  await ask({ timed: true, recording: 'not-an-id' });
+  assert.equal(asked()[0]!.searchParams.has('recording'), false);
+  // Mooi has only the text: it says so, and is then left alone for a while. Nothing at all, or down: as ever.
+  routes['/v1/lyrics'] = { status: 200, body: mooiUnverified(words) };
+  assert.deepEqual(await ask({ timed: true }), { synced: '[00:12.34] Low water at the wall\n[01:23.45] Wait, wait', plain: 'Low water at the wall\nWait, wait', timing: null });
+  routes['/v1/lyrics'] = { status: 404, body: { error: 'not_found', message: 'No lyrics for that song at that length' } };
+  assert.equal(await ask({ timed: true }), null);
+  routes['/v1/lyrics'] = { status: 500 };
+  await assert.rejects(ask({ timed: true }), /Mooi answered 500/);
+  // A song with no lyrics yet: the ranking stands, LRCLIB first.
+  routes['/v1/lyrics'] = { status: 200, body: mooiVerified(words) };
+  asked();
+  assert.deepEqual(await ask(), { synced: null, plain: 'from lrclib' });
+  assert.deepEqual(asked().map((u) => u.host), ['lrclib.net']);
+  // Without a source that times words, a song that has its lyrics is not asked about anywhere.
+  await s.call('PUT', '/plugins/lyrics', { token, body: { values: { sources: ['lrclib'] } } });
+  assert.equal(await ask({ timed: true }), null);
+  assert.deepEqual(asked(), []);
+});
+
+test('from Mooi to the app: a song gets its lyrics and the time of every word, and one that had lyrics gets the times later', async () => {
+  const words: [number, string][] = [[1000, 'Hello there'], [4000, 'you']];
+  const routes: Record<string, { status: number; body?: unknown }> = { '/v1/lyrics': { status: 200, body: mooiVerified(words) } };
+  const s = await testServer({ saveToLibrary: false }, { pluginFetch: (url, init) => internet(routes)(url, init) });
+  s.music.add('Band/LP/01 Song.mp3', { artists: ['Band'], album: 'LP', title: 'Song' });
+  s.music.add('Band/LP/02 Other.mp3', { artists: ['Band'], album: 'LP', title: 'Other' });
+  fs.writeFileSync(path.join(s.music.dir, 'Band/LP/02 Other.lrc'), '[00:01.00]Hello there\n[00:04.00]you\n');
+  await s.services.scanner.scan();
+  const token = await s.login('admin', 'first-password');
+  await s.services.plugins.add(lyricsPlugin, true);
+  await s.call('PUT', '/plugins/lyrics', { token, body: { values: { mooi: 'http://mooi.home.example:8080', sources: ['mooi'] } } });
+  const lyrics = async (title: string) => (await s.call('GET', `/tracks/${s.services.db.get<{ id: string }>('SELECT id FROM tracks WHERE title = ?', title)!.id}/lyrics`, { token })).body;
+
+  const timing = { verified: true, source: 'mooi', lines: timedLines(words) };
+  assert.deepEqual(await lyrics('Song'), { kind: 'synced', source: 'lyrics', lines: [{ startMs: 1000, text: 'Hello there' }, { startMs: 4000, text: 'you' }], timing });
+  assert.equal('timing' in (await lyrics('Other')), false);
+  await s.call('POST', '/tasks/lyrics/run', { token });
+  await s.services.scheduler.idle();
+  assert.deepEqual(await lyrics('Other'), { kind: 'synced', source: 'file', lines: [{ startMs: 1000, text: 'Hello there' }, { startMs: 4000, text: 'you' }], timing });
 });
 
 test('what a plugin finds for a song becomes its lyrics', async () => {

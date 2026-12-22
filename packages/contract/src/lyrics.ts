@@ -12,11 +12,43 @@ export const LyricLine = z
   })
   .meta({ id: 'LyricLine' });
 
+const Timed = { startMs: z.number().int(), endMs: z.number().int() };
+
+export const TimedWord = z
+  .object({
+    ...Timed,
+    text: z.string(),
+    chars: z
+      .array(z.object({ char: z.string(), ...Timed }).meta({ id: 'TimedChar' }))
+      .optional()
+      .describe('Every character of the word with its own time, when the source has that. Joined, they are `text`.'),
+  })
+  .meta({ id: 'TimedWord' });
+
+export const TimedLine = z
+  .object({
+    ...Timed,
+    text: z.string(),
+    words: z.array(TimedWord).describe('The words of `text` in order, without the spaces between them. Empty: only the line itself is timed.'),
+  })
+  .meta({ id: 'TimedLine' });
+
+export const LyricsTiming = z
+  .object({
+    verified: z.boolean().describe('The source checked this timing against the recording itself'),
+    source: z.string().describe('Who made the timing'),
+    lines: z.array(TimedLine),
+  })
+  .meta({ id: 'LyricsTiming' });
+
 export const Lyrics = z
   .object({
     kind: z.enum(['synced', 'plain', 'instrumental']),
     source: z.string().describe('"file" (a .lrc beside the song), "tag", or the name of a lyrics provider'),
     lines: z.array(LyricLine),
+    timing: LyricsTiming.optional().describe(
+      'The same words timed below the line, for a line that fills in as it is sung. When present, show its lines in place of `lines`.',
+    ),
   })
   .meta({ id: 'Lyrics' });
 

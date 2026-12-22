@@ -4,7 +4,7 @@
 #   uitest-server.sh stop <work folder>          stop it
 # The work folder gets the music (made once, with ffmpeg), the server's data (fresh every
 # start), its log and the process ids. The library and the account state are the same on
-# every start: see uitest-music.sh and uitest-seed.mjs. Beside the server runs a stand-in
+# every start: see uitest-music.sh, uitest-seed.mjs and uitest-words. Beside the server runs a stand-in
 # for a second device (uitest-device.mjs), so the sound can be moved somewhere.
 # Accounts: admin / $UITEST_PASSWORD and $UITEST_USER2 / $UITEST_PASSWORD2 (defaults below).
 set -euo pipefail
@@ -28,6 +28,8 @@ mkdir -p "$WORK"; WORK="$(cd "$WORK" && pwd)"
 stop "$WORK"
 [ -f "$WORK/music/.made-1" ] || { "$HERE/uitest-music.sh" "$WORK" && touch "$WORK/music/.made-1"; }
 rm -rf "$WORK/data"
+# A pretend lyrics source that has one song timed word by word (uitest-seed.mjs switches it on).
+mkdir -p "$WORK/data/plugins" && cp -R "$HERE/uitest-words" "$WORK/data/plugins/"
 
 ADDRESS="http://127.0.0.1:$PORT"
 # No sign-in limits: every test signs in, and one of them with a wrong password.

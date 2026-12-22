@@ -10,6 +10,7 @@ struct NowPlayingLyricsPane: View {
     @Environment(Connectivity.self) private var connectivity
     @Environment(\.theme) private var theme
     @Environment(\.apiClient) private var api
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     enum LoadState: Equatable { case idle, loading, none, ok }
     @State private var state: LoadState = .idle
@@ -109,11 +110,10 @@ struct NowPlayingLyricsPane: View {
                         .padding(.bottom, 12 - 22)
                 }
                 ForEach(Array(lines.enumerated()), id: \.offset) { i, l in
-                    Text(l.text)
+                    lineText(l, index: i, synced: synced)
                         .font(.system(size: 24, weight: .bold))
                         .tracking(l.gap ? 2.4 : -0.2)
                         .lineSpacing(24 * 0.3 - 4)
-                        .foregroundStyle(!synced || i <= activeIndex ? theme.fg : theme.fg(0.5))
                         .animation(.easeOut(duration: 0.1), value: activeIndex)
                         .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
                         .fixedSize(horizontal: false, vertical: true)
@@ -135,6 +135,17 @@ struct NowPlayingLyricsPane: View {
         }
     }
 
+    /// A line timed word by word fills in as it is sung; any other is lit or dim as a whole.
+    @ViewBuilder
+    private func lineText(_ l: NowPlayingLyricLine, index i: Int, synced: Bool) -> some View {
+        if let words = l.words {
+            NowPlayingKaraokeLine(placed: words, stage: NowPlayingLyrics.stage(line: i, active: activeIndex))
+                .foregroundStyle(theme.fg)
+        } else {
+            Text(l.text).foregroundStyle(!synced || i <= activeIndex ? theme.fg : theme.fg(0.5))
+        }
+    }
+
     private func note(_ s: String) -> some View {
         Text(s).font(.system(size: 16)).foregroundStyle(theme.fgSub).padding(.vertical, 8)
             .fixedSize(horizontal: false, vertical: true)
@@ -150,7 +161,7 @@ struct NowPlayingLyricsPane: View {
             do {
                 let l = try await api.call(Routes.lyrics, params: .init(id: id))
                 guard !Task.isCancelled else { return }
-                lines = NowPlayingLyrics.phoneLines(NowPlayingLyrics.lines(l))
+                lines = NowPlayingLyrics.phoneLines(NowPlayingLyrics.lines(l, wordByWord: !reduceMotion))
                 state = lines.isEmpty ? .none : .ok
                 let lit = pick()
                 if reset.loaded(trackId: id) { loadIndex = lit; jump = Jump() }

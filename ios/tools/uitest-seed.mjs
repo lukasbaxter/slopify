@@ -3,7 +3,7 @@
 // Admin: playlists (Road Trip, Morning Coffee, Empty One, and Gym Mix inside the folder
 // Workouts), liked songs, a saved album, a followed artist, and plays over the last months
 // and last year (Home's mixes, Listening history, Your Top Songs). A second account with a
-// playlist and a like of its own.
+// playlist and a like of its own. One song ("Low Water") with lyrics timed word by word.
 const [address, adminPassword, secondUser, secondPassword] = process.argv.slice(2);
 const base = address + '/api/v1';
 
@@ -84,6 +84,11 @@ for (const title of ['Glass Rivers', 'Tides', 'Goldberg Variations', 'Understudy
 }
 await play(tracks['Tides'][0], now - 180_000, { kind: 'playlist', id: road.id });
 await play(tracks['Paper Boats'][0], now - 90_000, { kind: 'artist', id: artist('Milo Finch').id });
+
+// "Low Water" gets the time of every word from the pretend lyrics source, so its lyrics fill in as it plays.
+await a('PUT', '/plugins/uitest-words', { enabled: true });
+const timed = await a('POST', `/tracks/${tracks['Tides'][0].id}/lyrics/refresh`);
+if (!timed.timing) throw new Error('"Low Water" did not get its word timing');
 
 // The second account, past its forced password change.
 const made = await a('POST', '/users', { name: secondUser });

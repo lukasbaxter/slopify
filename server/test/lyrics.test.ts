@@ -247,10 +247,15 @@ test('lyrics that come with the time of every word: served, kept in the database
   const task = (await s.call('GET', '/tasks', { token: s.token })).body.find((t: { id: string }) => t.id === 'lyrics');
   assert.equal(task.info, '2 of 2 songs have lyrics, 0 are instrumental, 1 are timed word by word');
 
-  // The file is edited to other words: it wins, and the timing of the old words is not shown.
+  // The file is edited to other words after the timing was made: it wins, and the timing of the old words is not shown.
   fs.writeFileSync(s.lrc('A/One/01 Alpha.lrc'), '[00:01.00]Something else entirely\n');
-  fs.utimesSync(s.lrc('A/One/01 Alpha.lrc'), new Date(), new Date(Date.now() + 5000));
+  fs.utimesSync(s.lrc('A/One/01 Alpha.lrc'), new Date(s.clock.now + 5000), new Date(s.clock.now + 5000));
   assert.deepEqual((await s.get('Alpha')).body, { kind: 'synced', source: 'file', lines: [{ startMs: 1000, text: 'Something else entirely' }] });
+
+  // A file of other words that was there before the timing gives way to timing checked against the recording.
+  fs.utimesSync(s.lrc('A/One/01 Alpha.lrc'), new Date(s.clock.now - 86_400_000), new Date(s.clock.now - 86_400_000));
+  const heard = (await s.get('Alpha')).body;
+  assert.deepEqual([heard.source, heard.lines.map((l: { text: string }) => l.text), 'timing' in heard], ['heard', ['Hello there', 'you'], true]);
 });
 
 test('songs that have lyrics already are asked about once for the time of every word, then weekly, then monthly', async () => {

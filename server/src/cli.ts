@@ -199,9 +199,11 @@ async function main(): Promise<number> {
   }
 }
 
+let code = 1;
 try {
-  process.exitCode = await main();
+  code = await main();
 } catch (err) {
   console.error(err instanceof HttpError ? err.message : err);
-  process.exitCode = 1;
 }
+// A command ends when its work is done, whatever a plugin it started has left open (a speaker search listens forever).
+process.exit(code);

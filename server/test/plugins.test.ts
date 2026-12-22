@@ -221,7 +221,8 @@ test('from Mooi to the app: a song gets its lyrics and the time of every word, a
 
   const timing = { verified: true, source: 'mooi', lines: timedLines(words) };
   assert.deepEqual(await lyrics('Song'), { kind: 'synced', source: 'lyrics', lines: [{ startMs: 1000, text: 'Hello there' }, { startMs: 4000, text: 'you' }], timing });
-  assert.equal('timing' in (await lyrics('Other')), false);
+  // A song with lyrics of its own gets the times the moment its lyrics are looked at.
+  assert.equal('timing' in (await lyrics('Other')), true);
   await s.call('POST', '/tasks/lyrics/run', { token });
   await s.services.scheduler.idle();
   assert.deepEqual(await lyrics('Other'), { kind: 'synced', source: 'file', lines: [{ startMs: 1000, text: 'Hello there' }, { startMs: 4000, text: 'you' }], timing });

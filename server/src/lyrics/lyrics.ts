@@ -42,6 +42,9 @@ const FS_TIMEOUT_MS = 2000;
 const soon = <T>(work: Promise<T>): Promise<T | null> =>
   Promise.race([work.catch(() => null), new Promise<null>((resolve) => setTimeout(() => resolve(null), FS_TIMEOUT_MS).unref())]);
 
+/** How long a reply waits for the timing below the line before going without it. */
+const TIMING_WAIT_MS = 2500;
+
 export class Lyrics {
   private readonly db: Db;
   private readonly musicDir: string;
@@ -191,6 +194,7 @@ export class Lyrics {
   private async fromProviders(id: string, t: ReturnType<Lyrics['track']>): Promise<LyricsDoc | null> {
     const wanted = this.wanted(t);
     const providers = this.providers;
+    this.justAsked.add(id);
     let answered = providers.length === 0;
     for (const provider of providers) {
       try {
@@ -260,23 +264,41 @@ export class Lyrics {
 
   /**
    * A song's lyrics, or null when it has none (yet). `fresh` asks the
-   * providers again even if they were asked recently.
+   * providers again even if they were asked recently. `timing`: someone is
+   * looking at the lyrics, so timing below the line is asked for now if it is due.
    */
-  get(id: string, options: { fresh?: boolean; localOnly?: boolean } = {}): Promise<LyricsDoc | null> {
-    const key = `${id}:${options.fresh ? 'f' : ''}${options.localOnly ? 'l' : ''}`;
+  get(id: string, options: { fresh?: boolean; localOnly?: boolean; timing?: boolean } = {}): Promise<LyricsDoc | null> {
+    const key = `${id}:${options.fresh ? 'f' : ''}${options.localOnly ? 'l' : ''}${options.timing ? 't' : ''}`;
     let running = this.looking.get(key);
     if (!running) {
       running = (async () => {
         const t = this.track(id);
         const doc = await this.lines(id, t, options);
+        // The sources were asked just now, for the lyrics: what they had of timing came with it.
+        const asked = this.justAsked.delete(id);
         if (!doc) return null;
         // "Look again now" is also for the timing below the line, if the song has none.
         if (options.fresh && doc.kind !== 'instrumental' && !this.db.get('SELECT 1 FROM lyrics_timing WHERE track_id = ?', id)) await this.askTiming(id);
+        // Someone is looking at this song's lyrics now: its timing is asked for now, not when the
+        // task gets to it. A quick answer is in this reply; a slow one is there the next time.
+        else if (options.timing && !asked && doc.kind !== 'instrumental' && this.timingDue(id)) {
+          const asking = this.askTiming(id).catch(() => false);
+          await Promise.race([asking, new Promise((done) => setTimeout(done, TIMING_WAIT_MS).unref())]);
+        }
         return this.withTiming(id, doc);
       })().finally(() => this.looking.delete(key));
       this.looking.set(key, running);
     }
     return running;
+  }
+
+  private readonly justAsked = new Set<string>();
+
+  /** No timing below the line yet, and the sources were not asked lately. */
+  private timingDue(id: string): boolean {
+    if (!this.providers.length || this.db.get('SELECT 1 FROM lyrics_timing WHERE track_id = ?', id)) return false;
+    const row = this.db.get<{ next_try_at: number }>('SELECT next_try_at FROM lyrics_timing_lookups WHERE track_id = ?', id);
+    return !row || row.next_try_at <= this.now();
   }
 
   /** Songs with no lyrics whose next look is due, for the background task. */

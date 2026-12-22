@@ -81,7 +81,11 @@ test('a .lrc beside the song is used, and an edit to it is noticed', async () =>
   fs.writeFileSync(s.lrc('A/One/01 Alpha.lrc'), '[00:01.00]From the file\n');
   const first = await s.get('Alpha');
   assert.deepEqual(first.body, { kind: 'synced', source: 'file', lines: [{ startMs: 1000, text: 'From the file' }] });
-  assert.equal(s.asked.length, 0, 'no server was asked');
+  assert.equal(s.asked.filter((a) => !a.timed).length, 0, 'no server was asked for lyrics');
+  // Opening the lyrics asks, once, for the time of every word of them.
+  assert.deepEqual(s.asked.map((a) => [a.title, a.timed]), [['Alpha', true]]);
+  await s.get('Alpha');
+  assert.equal(s.asked.length, 1, 'not asked again at once');
 
   fs.writeFileSync(s.lrc('A/One/01 Alpha.lrc'), 'Edited, plain now\n');
   fs.utimesSync(s.lrc('A/One/01 Alpha.lrc'), new Date(), new Date(Date.now() + 5000));
@@ -96,7 +100,7 @@ test('with none beside the song, the lyrics server is asked, and its answer save
   assert.equal(fs.readFileSync(s.lrc('A/One/01 Alpha.lrc'), 'utf8'), '[00:02.00]From the server\n');
   // Kept: asking again does not ask the server again.
   await s.get('Alpha');
-  assert.equal(s.asked.length, 1);
+  assert.equal((s.asked as { timed?: boolean }[]).filter((a) => !a.timed).length, 1);
   assert.equal((await s.call('GET', '/tracks/nope/lyrics', { token: s.token })).status, 404);
 });
 
@@ -259,6 +263,8 @@ test('songs that have lyrics already are asked about once for the time of every 
   fs.utimesSync(s.lrc('A/One/01 Alpha.lrc'), 1_700_000_500, 1_700_000_500);
   assert.equal((await s.get('Alpha')).body.source, 'file');
   assert.equal((await s.get('Beta')).body.source, 'fake');
+  // (Looking at them asked for the word times already; this test is about the task.)
+  s.services.db.run('DELETE FROM lyrics_timing_lookups');
   const before = fs.readdirSync(s.lrc('A/One')).sort();
   const run = async () => {
     s.asked.length = 0;

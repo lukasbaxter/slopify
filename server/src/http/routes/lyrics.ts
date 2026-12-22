@@ -4,7 +4,7 @@ import type { Implement, Services } from '../app.ts';
 
 export function registerLyricsRoutes(implement: Implement, { lyrics }: Services) {
   implement(routes.lyrics, async ({ params }) => {
-    const found = await lyrics.get(params.id);
+    const found = await lyrics.get(params.id, { timing: true });
     if (!found) throw notFound('lyrics');
     return found;
   });

@@ -3074,11 +3074,14 @@ public struct LyricsTiming: Codable, Sendable, Hashable {
     /// Who made the timing
     public var source: String
     public var lines: [TimedLine]
+    /// Where the bars of the song start, in milliseconds, in order, when the source knows
+    public var bars: [Int]?
 
-    public init(verified: Bool, source: String, lines: [TimedLine]) {
+    public init(verified: Bool, source: String, lines: [TimedLine], bars: [Int]? = nil) {
         self.verified = verified
         self.source = source
         self.lines = lines
+        self.bars = bars
     }
 }
 

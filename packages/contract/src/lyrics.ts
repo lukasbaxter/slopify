@@ -38,6 +38,7 @@ export const LyricsTiming = z
     verified: z.boolean().describe('The source checked this timing against the recording itself'),
     source: z.string().describe('Who made the timing'),
     lines: z.array(TimedLine),
+    bars: z.array(z.number().int()).optional().describe('Where the bars of the song start, in milliseconds, in order, when the source knows'),
   })
   .meta({ id: 'LyricsTiming' });
 

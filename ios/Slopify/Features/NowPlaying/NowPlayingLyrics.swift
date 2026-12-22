@@ -9,6 +9,8 @@ struct NowPlayingLyricLine: Hashable, Sendable {
     var gap = false
     var end: Double?
     var words: NowPlayingKaraoke.Placed?
+    /// When each of a break's three dots lights.
+    var dots: [Double] = []
 }
 
 /// Lyric rules.
@@ -40,11 +42,22 @@ enum NowPlayingLyrics {
         return i >= active - 1 ? .singing : .sung
     }
 
+    /// When each dot of a break from `from` to `to` lights: on the last three bars before the next
+    /// line (a bar within 0.4 s of it is the one it is sung on). A break with fewer bars starts with
+    /// the missing dots lit. Without the song's bars the dots share the break evenly.
+    static func dotTimes(from: Double, to: Double, bars: [Double]) -> [Double] {
+        let inside = bars.filter { $0 >= from && $0 <= to - 0.4 }.suffix(3)
+        if inside.isEmpty { return (0..<3).map { from + (to - from) * Double($0) / 3 } }
+        return Array(repeating: from, count: 3 - inside.count) + inside
+    }
+
+    static func bars(_ l: Lyrics) -> [Double] { (l.timing?.bars ?? []).map { Double($0) / 1000 } }
+
     /// `phoneLines`: blanks dropped; synced gaps longer than `max(5, 2.5 x median spacing)` get a "♪"
     /// (drawn as three dots). A line that says when it ends (timed word by word, or the lyrics mark
     /// its end) is exact about it: the break starts there, when 5 s or more follow before the next
     /// line, or 10 s before the end of the song (`duration`).
-    static func phoneLines(_ lines: [NowPlayingLyricLine], duration: Double? = nil) -> [NowPlayingLyricLine] {
+    static func phoneLines(_ lines: [NowPlayingLyricLine], duration: Double? = nil, bars: [Double] = []) -> [NowPlayingLyricLine] {
         let kept = lines.filter { !$0.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         guard kept.contains(where: { $0.start != nil }) else { return kept }
         var spacings: [Double] = []
@@ -59,20 +72,22 @@ enum NowPlayingLyrics {
             guard let s = l.start, let e = l.end, e > s, e < before else { return nil }
             return e
         }
-        func gap(at t: Double) -> NowPlayingLyricLine { NowPlayingLyricLine(text: "♪", start: t, gap: true) }
+        func gap(at t: Double, to: Double) -> NowPlayingLyricLine {
+            NowPlayingLyricLine(text: "♪", start: t, gap: true, dots: dotTimes(from: t, to: to, bars: bars))
+        }
         var out: [NowPlayingLyricLine] = []
-        if let first = kept.first?.start, first > threshold { out.append(gap(at: 0)) }
+        if let first = kept.first?.start, first > threshold { out.append(gap(at: 0, to: first)) }
         for (i, l) in kept.enumerated() {
             out.append(l)
             guard i + 1 < kept.count else {
-                if let duration, let end = over(l, before: duration), duration - end >= 2 * gapSeconds { out.append(gap(at: end)) }
+                if let duration, let end = over(l, before: duration), duration - end >= 2 * gapSeconds { out.append(gap(at: end, to: duration)) }
                 continue
             }
             guard let a = l.start, let b = kept[i + 1].start else { continue }
             if let end = over(l, before: b) {
-                if b - end >= gapSeconds { out.append(gap(at: end)) }
+                if b - end >= gapSeconds { out.append(gap(at: end, to: b)) }
             } else if b - a > threshold {
-                out.append(gap(at: a + min(5, (b - a) / 2)))
+                out.append(gap(at: a + min(5, (b - a) / 2), to: b))
             }
         }
         return out

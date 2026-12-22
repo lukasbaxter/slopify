@@ -99,8 +99,8 @@ export class Lyrics {
   }
 
   private storedTiming(id: string): Timing | null {
-    const row = this.db.get<{ verified: number; source: string; lines: Uint8Array }>('SELECT verified, source, lines FROM lyrics_timing WHERE track_id = ?', id);
-    return row ? { verified: !!row.verified, source: row.source, lines: unpack(row.lines) } : null;
+    const row = this.db.get<{ verified: number; source: string; lines: Uint8Array; bars: string | null }>('SELECT verified, source, lines, bars FROM lyrics_timing WHERE track_id = ?', id);
+    return row ? { verified: !!row.verified, source: row.source, lines: unpack(row.lines), ...(row.bars && { bars: JSON.parse(row.bars) as number[] }) } : null;
   }
 
   /** Keeps what a provider said about timing below the line: the timing, or (null) that it has none yet. */
@@ -109,9 +109,9 @@ export class Lyrics {
     if (timing) {
       this.db.transaction(() => {
         this.db.run(
-          `INSERT INTO lyrics_timing (track_id, verified, source, lines, updated_at) VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT (track_id) DO UPDATE SET verified = excluded.verified, source = excluded.source, lines = excluded.lines, updated_at = excluded.updated_at`,
-          id, timing.verified ? 1 : 0, timing.source, pack(timing.lines), now,
+          `INSERT INTO lyrics_timing (track_id, verified, source, lines, bars, updated_at) VALUES (?, ?, ?, ?, ?, ?)
+           ON CONFLICT (track_id) DO UPDATE SET verified = excluded.verified, source = excluded.source, lines = excluded.lines, bars = excluded.bars, updated_at = excluded.updated_at`,
+          id, timing.verified ? 1 : 0, timing.source, pack(timing.lines), timing.bars ? JSON.stringify(timing.bars) : null, now,
         );
         this.db.run('DELETE FROM lyrics_timing_lookups WHERE track_id = ?', id);
       });
@@ -310,10 +310,11 @@ export class Lyrics {
   /** No timing below the line yet, and the sources were not asked lately. */
   private timingDue(id: string): boolean {
     if (!this.providers.length) return false;
-    const has = this.db.get<{ verified: number; updated_at: number }>('SELECT verified, updated_at FROM lyrics_timing WHERE track_id = ?', id);
+    const has = this.db.get<{ verified: number; bars: string | null; updated_at: number }>('SELECT verified, bars, updated_at FROM lyrics_timing WHERE track_id = ?', id);
     // Timing a source has not checked against the recording may be bettered: asked again after two days.
     // Checked timing is bettered now and then too (a source learns to time a line it could not): monthly.
-    if (has) return has.updated_at + (has.verified ? 30 : 2) * DAY <= this.now();
+    // So may timing that came without the song's bars.
+    if (has) return has.updated_at + (has.verified && has.bars ? 30 : 2) * DAY <= this.now();
     const row = this.db.get<{ next_try_at: number }>('SELECT next_try_at FROM lyrics_timing_lookups WHERE track_id = ?', id);
     return !row || row.next_try_at <= this.now();
   }

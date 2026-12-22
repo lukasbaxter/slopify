@@ -16,6 +16,8 @@ struct NowPlayingLyricsPane: View {
     @State private var state: LoadState = .idle
     @State private var lines: [NowPlayingLyricLine] = []
     @State private var activeIndex = -1
+    /// How many dots of the break being played are lit.
+    @State private var litDots = 0
     @State private var manual = false
     /// How far the list is scrolled down, pt (for the top fade).
     @State private var scrolled: CGFloat = 0
@@ -139,8 +141,8 @@ struct NowPlayingLyricsPane: View {
     @ViewBuilder
     private func lineText(_ l: NowPlayingLyricLine, index i: Int, synced: Bool) -> some View {
         if l.gap {
-            NowPlayingLyricDots(active: synced && i == activeIndex, calm: reduceMotion)
-                .foregroundStyle(i <= activeIndex ? theme.fg : theme.fg(0.4))
+            NowPlayingLyricDots(lit: !synced || i > activeIndex ? 0 : i == activeIndex ? litDots : 3)
+                .foregroundStyle(theme.fg)
                 .accessibilityLabel(L("Music"))
         } else if let words = l.words {
             NowPlayingKaraokeLine(placed: words, stage: NowPlayingLyrics.stage(line: i, active: activeIndex))
@@ -165,7 +167,8 @@ struct NowPlayingLyricsPane: View {
             do {
                 let l = try await api.call(Routes.lyrics, params: .init(id: id))
                 guard !Task.isCancelled else { return }
-                lines = NowPlayingLyrics.phoneLines(NowPlayingLyrics.lines(l, wordByWord: !reduceMotion), duration: track.map { Double($0.durationMs) / 1000 })
+                lines = NowPlayingLyrics.phoneLines(NowPlayingLyrics.lines(l, wordByWord: !reduceMotion), duration: track.map { Double($0.durationMs) / 1000 },
+                                                      bars: NowPlayingLyrics.bars(l))
                 state = lines.isEmpty ? .none : .ok
                 let lit = pick()
                 if reset.loaded(trackId: id) { loadIndex = lit; jump = Jump() }
@@ -186,12 +189,19 @@ struct NowPlayingLyricsPane: View {
         }
     }
 
-    /// The active line from the live playhead, ten times a second.
+    /// The active line from the live playhead, ten times a second; more often in a break, so a dot
+    /// lights on its bar.
     private func follow() async {
         while !Task.isCancelled {
             let i = pick()
             if i != activeIndex { activeIndex = i }
-            try? await Task.sleep(nanoseconds: 100_000_000)
+            let inBreak = lines.indices.contains(i) && lines[i].gap
+            if inBreak {
+                let heard = player.positionNow() - player.outputLag()
+                let lit = lines[i].dots.filter { heard >= $0 }.count
+                if lit != litDots { litDots = lit }
+            }
+            try? await Task.sleep(nanoseconds: inBreak ? 30_000_000 : 100_000_000)
         }
     }
 
@@ -208,23 +218,16 @@ private struct LyricsScrollKey: PreferenceKey {
     static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) { value = nextValue() }
 }
 
-/// A break in the singing: three dots, lit one after the other while it lasts.
+/// A break in the singing: three dots that light one by one and stay lit. Nothing else moves.
 struct NowPlayingLyricDots: View {
-    let active: Bool
-    let calm: Bool
-    @State private var pulsing = false
+    let lit: Int
 
     var body: some View {
         HStack(spacing: 8) {
             ForEach(0..<3, id: \.self) { i in
-                Circle().frame(width: 11, height: 11)
-                    .opacity(active && !calm ? (pulsing ? 1 : 0.35) : 1)
-                    .scaleEffect(active && !calm && pulsing ? 1.25 : 1)
-                    .animation(active && !calm ? .easeInOut(duration: 0.9).repeatForever(autoreverses: true).delay(Double(i) * 0.3) : .default, value: pulsing)
+                Circle().frame(width: 11, height: 11).opacity(i < lit ? 1 : 0.35)
             }
         }
         .frame(height: 24 * 1.3, alignment: .center)
-        .onAppear { pulsing = active }
-        .onChange(of: active) { _, now in pulsing = now }
     }
 }

@@ -1,12 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ApiError, call, routes } from '../../api/client.ts';
+import { dotTimes } from './dots.ts';
 import type { Word } from './karaoke.ts';
 
 /**
  * One line as the lyrics view shows it. `gap`: put in for a break in the singing, drawn as three dots.
  * `words` and `endMs`: the line is timed word by word, and fills in as it is sung.
+ * `dots`: when each of a break's dots lights.
  */
-export interface Line { text: string; startMs: number | null; gap?: boolean; endMs?: number; words?: Word[] }
+export interface Line { text: string; startMs: number | null; gap?: boolean; dots?: [number, number, number]; endMs?: number; words?: Word[] }
 export type LyricsState = 'idle' | 'loading' | 'ok' | 'none';
 
 // Phone lyrics never show empty lines (Spotify): blanks are dropped, and a
@@ -19,7 +21,7 @@ export type LyricsState = 'idle' | 'loading' | 'ok' | 'none';
 const GAP = 5000;
 /** When the line is over, if that is known and it is before the next thing (`before`). */
 const over = (l: Line, before: number): number | null => (l.startMs != null && l.endMs != null && l.endMs > l.startMs && l.endMs < before ? l.endMs : null);
-export function phoneLines(lines: Line[], durationMs?: number): Line[] {
+export function phoneLines(lines: Line[], durationMs?: number, bars?: readonly number[]): Line[] {
   const kept = lines.filter((l) => l.text.trim());
   const synced = kept.some((l) => l.startMs != null);
   if (!synced) return kept;
@@ -31,22 +33,23 @@ export function phoneLines(lines: Line[], durationMs?: number): Line[] {
   const median = spacings.length ? spacings[Math.floor(spacings.length / 2)]! : GAP;
   const threshold = Math.max(GAP, 2.5 * median);
   const out: Line[] = [];
+  const gap = (from: number, to: number) => out.push({ text: '♪', startMs: from, gap: true, dots: dotTimes(from, to, bars) });
   const first = kept[0]?.startMs;
-  if (first != null && first > threshold) out.push({ text: '♪', startMs: 0, gap: true });
+  if (first != null && first > threshold) gap(0, first);
   kept.forEach((l, i) => {
     out.push(l);
     const next = kept[i + 1];
     if (!next) {
       const end = durationMs ? over(l, durationMs) : null;
-      if (end != null && durationMs! - end >= 2 * GAP) out.push({ text: '♪', startMs: end, gap: true });
+      if (end != null && durationMs! - end >= 2 * GAP) gap(end, durationMs!);
       return;
     }
     if (l.startMs == null || next.startMs == null) return;
     const end = over(l, next.startMs);
     if (end != null) {
-      if (next.startMs - end >= GAP) out.push({ text: '♪', startMs: end, gap: true });
+      if (next.startMs - end >= GAP) gap(end, next.startMs);
     } else if (next.startMs - l.startMs > threshold) {
-      out.push({ text: '♪', startMs: l.startMs + Math.min(GAP, (next.startMs - l.startMs) / 2), gap: true });
+      gap(l.startMs + Math.min(GAP, (next.startMs - l.startMs) / 2), next.startMs);
     }
   });
   return out;
@@ -54,7 +57,7 @@ export function phoneLines(lines: Line[], durationMs?: number): Line[] {
 
 /** A song's lyrics, loaded when the song changes. `phone`: without blank lines, with dots for the breaks. */
 export function useLyrics(trackId: string | null, phone: boolean, durationMs?: number): { state: LyricsState; lines: Line[] | null } {
-  const [got, setGot] = useState<{ state: LyricsState; lines: Line[] | null }>({ state: 'idle', lines: null });
+  const [got, setGot] = useState<{ state: LyricsState; lines: Line[] | null; bars?: number[] }>({ state: 'idle', lines: null });
 
   useEffect(() => {
     if (!trackId) { setGot({ state: 'idle', lines: null }); return undefined; }
@@ -72,7 +75,7 @@ export function useLyrics(trackId: string | null, phone: boolean, durationMs?: n
         const lines: Line[] = l.timing && !calm
           ? l.timing.lines.map(({ text, startMs, endMs, words }) => ({ text, startMs, endMs, words }))
           : l.lines.map(({ text, startMs }) => ({ text, startMs }));
-        setGot(lines.length ? { state: 'ok', lines } : { state: 'none', lines: null });
+        setGot(lines.length ? { state: 'ok', lines, bars: l.timing?.bars } : { state: 'none', lines: null });
       })
       .catch((e: unknown) => {
         if (cancelled) return;
@@ -84,6 +87,6 @@ export function useLyrics(trackId: string | null, phone: boolean, durationMs?: n
     return () => { cancelled = true; clearTimeout(timer); };
   }, [trackId]);
 
-  const lines = useMemo(() => (got.lines && phone ? phoneLines(got.lines, durationMs) : got.lines), [got.lines, phone, durationMs]);
+  const lines = useMemo(() => (got.lines && phone ? phoneLines(got.lines, durationMs, got.bars) : got.lines), [got.lines, got.bars, phone, durationMs]);
   return { state: got.state, lines };
 }

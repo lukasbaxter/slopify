@@ -179,6 +179,8 @@ export interface LyricsTiming {
   /** Who made the timing, in a word. */
   source: string;
   lines: TimedLine[];
+  /** Where the bars of the song start, when the source knows. */
+  bars?: number[] | null;
 }
 /** A line and its words in order: what spaces separate, without the spaces. */
 export interface TimedLine { startMs: number; endMs: number; text: string; words: TimedWord[] }

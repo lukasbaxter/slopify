@@ -9,7 +9,7 @@ import type { Found } from './lyrics.ts';
 export interface TimedChar { char: string; startMs: number; endMs: number }
 export interface TimedWord { startMs: number; endMs: number; text: string; chars?: TimedChar[] }
 export interface TimedLine { startMs: number; endMs: number; text: string; words: TimedWord[] }
-export interface Timing { verified: boolean; source: string; lines: TimedLine[] }
+export interface Timing { verified: boolean; source: string; lines: TimedLine[]; bars?: number[] }
 
 const ms = (v: unknown): number | null => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : null);
 
@@ -51,7 +51,8 @@ export function cleanTiming(raw: unknown): Timing | null {
   }
   if (!lines.some((l) => l.words.length)) return null;
   lines.sort((a, b) => a.startMs - b.startMs);
-  return { verified: t.verified === true, source: typeof t.source === 'string' ? t.source : '', lines };
+  const bars = [...new Set((Array.isArray(t.bars) ? t.bars : []).map(ms).filter((b) => b !== null))].sort((a, b) => a - b);
+  return { verified: t.verified === true, source: typeof t.source === 'string' ? t.source : '', lines, ...(bars.length && { bars }) };
 }
 
 /** What a plugin answered, as lyrics. Null: nothing in it. */

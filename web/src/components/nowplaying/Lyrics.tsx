@@ -1,5 +1,6 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { t } from '../../lib/i18n.ts';
+import { onEachFrame } from '../../player/clock.ts';
 import { currentPosition, seekTo } from '../../player/output.ts';
 import { intents, session } from '../../state/session.ts';
 import { isMobile } from '../../state/ui.ts';
@@ -19,6 +20,15 @@ function words(text: string, pieces: Piece[]): ReactNode[] {
   });
   if (at < text.length) out.push(text.slice(at));
   return out;
+}
+
+/** A break's three dots. Each lights when its time comes and stays lit; nothing else about them moves. */
+function LyricDots({ times, stage }: { times: readonly number[]; stage: 'sung' | 'now' | 'upcoming' }) {
+  const count = (at: number) => times.filter((at0) => at >= at0).length;
+  const [lit, setLit] = useState(() => count(currentPosition()));
+  useEffect(() => (stage === 'now' ? onEachFrame((at) => setLit(count(at))) : undefined), [stage, times]); // eslint-disable-line react-hooks/exhaustive-deps
+  const on = stage === 'now' ? lit : stage === 'sung' ? times.length : 0;
+  return <span className="lyric-dots" aria-label={t('Music')}>{times.map((_, i) => <i key={i} className={i < on ? 'lit' : ''} />)}</span>;
 }
 
 /**
@@ -122,7 +132,7 @@ export function Lyrics() {
           onClick={() => { if (l.startMs != null) seek(l.startMs); }}
           style={{ cursor: l.startMs != null ? 'pointer' : 'default' }}
         >
-          {l.gap ? <span className="lyric-dots" aria-label={t('Music')}><i /><i /><i /></span> : placed?.[i] ? words(l.text, placed[i]) : l.text || '\u00a0'}
+          {l.dots ? <LyricDots times={l.dots} stage={i === activeIndex ? 'now' : i < activeIndex ? 'sung' : 'upcoming'} /> : placed?.[i] ? words(l.text, placed[i]) : l.text || '\u00a0'}
         </button>
       ))}
       {manual && synced && (

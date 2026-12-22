@@ -150,6 +150,15 @@ final class NowPlayingLyricsTests: XCTestCase {
         XCTAssertEqual(NowPlayingLyrics.phoneLines(input).count, 9)
     }
 
+    func testDotsCountDownTheLastThreeBars() {
+        let bars = stride(from: 0.0, through: 30, by: 2).map { $0 }
+        XCTAssertEqual(NowPlayingLyrics.dotTimes(from: 9, to: 20.1, bars: bars), [14, 16, 18])
+        XCTAssertEqual(NowPlayingLyrics.dotTimes(from: 9, to: 13.5, bars: bars), [9, 10, 12])
+        XCTAssertEqual(NowPlayingLyrics.dotTimes(from: 9, to: 18, bars: []), [9, 12, 15])
+        let out = NowPlayingLyrics.phoneLines([line("a", 20), line("b", 22), line("c", 24)], bars: bars)
+        XCTAssertEqual(out[0].dots, [14, 16, 18])
+    }
+
     func testShortGapNoMarker() {
         let out = NowPlayingLyrics.phoneLines([line("a", 1), line("b", 3), line("c", 5.5)])
         XCTAssertEqual(out.count, 3)

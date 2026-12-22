@@ -198,6 +198,9 @@ test('timing below the line: what a plugin gives is checked', () => {
     ] },
     { startMs: 9000, endMs: 9500, text: 'ooh', words: [] },
   ] });
+  // The bars: whole milliseconds, in order, each once; none is the same as not known.
+  assert.deepEqual(cleanTiming({ verified: true, source: 'x', lines: [hello], bars: [4000.4, 2000, 'x', 2000, -1] })?.bars, [2000, 4000]);
+  assert.equal('bars' in cleanTiming({ verified: true, source: 'x', lines: [hello], bars: [] })!, false);
   // Nothing timed below the line in it: there is no such timing.
   for (const nothing of [null, {}, { lines: 'x' }, { lines: [] }, { lines: [{ startMs: 0, endMs: 9, text: 'only a line', words: [] }] }]) assert.equal(cleanTiming(nothing), null);
 });
@@ -225,7 +228,7 @@ test('timing below the line counts only for the words the song has', () => {
 });
 
 test('lyrics that come with the time of every word: served, kept in the database, and the .lrc is as plain as ever', async () => {
-  const timing = { verified: true, source: 'heard', lines: timedLines(WORDS) };
+  const timing = { verified: true, source: 'heard', lines: timedLines(WORDS), bars: [0, 2000, 4000] };
   const s = await setup({
     Alpha: { kind: 'synced', lines: [{ startMs: 1000, text: 'Hello there' }, { startMs: 4000, text: 'you' }], timing },
     Beta: { kind: 'plain', lines: [{ startMs: null, text: 'no timing here' }], timing: null },

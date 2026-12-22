@@ -229,7 +229,8 @@ export class Lyrics {
   async askTiming(id: string): Promise<boolean> {
     const wanted = { ...this.wanted(this.track(id)), timed: true };
     const providers = this.providers;
-    let answered = providers.length === 0;
+    // Nobody to ask is not a miss: the song is looked at again soon.
+    let answered = false;
     for (const provider of providers) {
       try {
         const found = await provider.find(wanted);

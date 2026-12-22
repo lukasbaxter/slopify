@@ -3,22 +3,37 @@
 // switched on).
 // What a provider finds is kept, and saved as a .lrc beside the song when
 // the library is writable, so it is there for any other player too.
+//
+// A provider may also have the lyrics timed below the line (every word,
+// every character): that is kept in the database only, and asked for once
+// for every song that has lyrics.
 import fsp from 'node:fs/promises';
 import path from 'node:path';
 import { parseFile } from 'music-metadata';
 import type { Db } from '../core/db.ts';
 import { notFound } from '../core/errors.ts';
 import { isSynced, parseLrc, toLrc, type LyricLine } from './lrc.ts';
+import { pack, sameWords, unpack, type Timing } from './timing.ts';
 
 export type Kind = 'synced' | 'plain' | 'instrumental';
-export interface Found { kind: Kind; lines: LyricLine[] }
-export interface Wanted { title: string; artist: string; album: string; durationMs: number }
+export interface Found {
+  kind: Kind; lines: LyricLine[];
+  /** Null: the provider times below the line but has not for this song. Left out: it never does. */
+  timing?: Timing | null;
+}
+export interface Wanted {
+  title: string; artist: string; album: string; durationMs: number;
+  /** The MusicBrainz recording id from the song's file. */
+  recording: string | null;
+  /** The song has its lyrics: only timing below the line is asked for. */
+  timed?: boolean;
+}
 export interface LyricsProvider {
   name: string;
   /** Null: this song has none here. Throws when it could not ask. */
   find(track: Wanted): Promise<Found | null>;
 }
-export interface LyricsDoc extends Found { source: string }
+export interface LyricsDoc { kind: Kind; lines: LyricLine[]; source: string; timing?: Timing }
 
 const DAY = 86_400_000;
 const FS_TIMEOUT_MS = 2000;
@@ -52,8 +67,8 @@ export class Lyrics {
   }
 
   private track(id: string) {
-    const row = this.db.get<{ path: string; title: string; duration_ms: number; album: string; artist: string | null }>(
-      `SELECT t.path, t.title, t.duration_ms, al.title AS album,
+    const row = this.db.get<{ path: string; title: string; duration_ms: number; mbid: string | null; album: string; artist: string | null }>(
+      `SELECT t.path, t.title, t.duration_ms, t.mbid, al.title AS album,
               (SELECT a.name FROM track_artists ta JOIN artists a ON a.id = ta.artist_id
                WHERE ta.track_id = t.id ORDER BY ta.position LIMIT 1) AS artist
        FROM tracks t JOIN albums al ON al.id = t.album_id WHERE t.id = ? AND t.missing_since IS NULL`, id);
@@ -77,7 +92,44 @@ export class Lyrics {
       );
       this.db.run('DELETE FROM lyrics_lookups WHERE track_id = ?', id);
     });
-    return { ...found, source };
+    return { kind: found.kind, lines: found.lines, source };
+  }
+
+  private storedTiming(id: string): Timing | null {
+    const row = this.db.get<{ verified: number; source: string; lines: Uint8Array }>('SELECT verified, source, lines FROM lyrics_timing WHERE track_id = ?', id);
+    return row ? { verified: !!row.verified, source: row.source, lines: unpack(row.lines) } : null;
+  }
+
+  /** Keeps what a provider said about timing below the line: the timing, or (null) that it has none yet. */
+  private settleTiming(id: string, timing: Timing | null, answered = true) {
+    const now = this.now();
+    if (timing) {
+      this.db.transaction(() => {
+        this.db.run(
+          `INSERT INTO lyrics_timing (track_id, verified, source, lines, updated_at) VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT (track_id) DO UPDATE SET verified = excluded.verified, source = excluded.source, lines = excluded.lines, updated_at = excluded.updated_at`,
+          id, timing.verified ? 1 : 0, timing.source, pack(timing.lines), now,
+        );
+        this.db.run('DELETE FROM lyrics_timing_lookups WHERE track_id = ?', id);
+      });
+      return;
+    }
+    // Sources get to a song in their own time: again weekly for a month, then monthly.
+    // Nobody could be asked: soon again, and it does not count as a try.
+    const before = this.db.get<{ tries: number; first_at: number }>('SELECT tries, first_at FROM lyrics_timing_lookups WHERE track_id = ?', id);
+    const wait = !answered ? DAY / 24 : now - (before?.first_at ?? now) < 28 * DAY ? 7 * DAY : 30 * DAY;
+    this.db.run(
+      `INSERT INTO lyrics_timing_lookups (track_id, tries, first_at, next_try_at) VALUES (?, ?, ?, ?)
+       ON CONFLICT (track_id) DO UPDATE SET tries = excluded.tries, next_try_at = excluded.next_try_at`,
+      id, (before?.tries ?? 0) + (answered ? 1 : 0), before?.first_at ?? now, now + wait,
+    );
+  }
+
+  /** The lyrics with their timing below the line, when there is one and it is of these words. */
+  private withTiming(id: string, doc: LyricsDoc): LyricsDoc {
+    if (doc.kind === 'instrumental') return doc;
+    const timing = this.storedTiming(id);
+    return timing && sameWords(doc.lines, timing) ? { ...doc, timing } : doc;
   }
 
   private sidecar(trackPath: string) {
@@ -125,6 +177,10 @@ export class Lyrics {
     return this.fromTags(id, trackPath);
   }
 
+  private wanted(t: ReturnType<Lyrics['track']>): Wanted {
+    return { title: t.title, artist: t.artist ?? '', album: t.album, durationMs: t.duration_ms, recording: t.mbid };
+  }
+
   /** Whether the providers should be asked (again) for this song now. */
   private due(id: string): boolean {
     const row = this.db.get<{ next_try_at: number }>('SELECT next_try_at FROM lyrics_lookups WHERE track_id = ?', id);
@@ -133,7 +189,7 @@ export class Lyrics {
 
   /** Asks the providers in order. Remembers a miss: again daily for a week, then weekly. */
   private async fromProviders(id: string, t: ReturnType<Lyrics['track']>): Promise<LyricsDoc | null> {
-    const wanted = { title: t.title, artist: t.artist ?? '', album: t.album, durationMs: t.duration_ms };
+    const wanted = this.wanted(t);
     const providers = this.providers;
     let answered = providers.length === 0;
     for (const provider of providers) {
@@ -142,6 +198,7 @@ export class Lyrics {
         answered = true;
         if (!found) continue;
         const doc = this.store(id, found, provider.name);
+        if (found.timing !== undefined && found.kind !== 'instrumental') this.settleTiming(id, found.timing);
         if (this.saveToLibrary && found.kind !== 'instrumental') await this.saveBeside(t.path, found.lines);
         return doc;
       } catch (err) {
@@ -160,6 +217,30 @@ export class Lyrics {
     return null;
   }
 
+  /**
+   * Asks the providers for the timing below the line of a song that has its
+   * lyrics. Nothing but the timing is taken from the answer, and nothing is
+   * written beside the song. True when there was one.
+   */
+  async askTiming(id: string): Promise<boolean> {
+    const wanted = { ...this.wanted(this.track(id)), timed: true };
+    const providers = this.providers;
+    let answered = providers.length === 0;
+    for (const provider of providers) {
+      try {
+        const found = await provider.find(wanted);
+        answered = true;
+        if (!found?.timing) continue;
+        this.settleTiming(id, found.timing);
+        return true;
+      } catch (err) {
+        this.log(`lyrics ${provider.name}: ${(err as Error).message}`);
+      }
+    }
+    this.settleTiming(id, null, answered);
+    return false;
+  }
+
   /** Writes the .lrc beside the song, never over one that is there. A read-only library is not an error. */
   private async saveBeside(trackPath: string, lines: LyricLine[]) {
     try {
@@ -168,6 +249,13 @@ export class Lyrics {
       const code = (err as NodeJS.ErrnoException).code;
       if (code !== 'EEXIST' && code !== 'EROFS' && code !== 'EACCES' && code !== 'EPERM') this.log(`lyrics: could not save beside ${trackPath}: ${(err as Error).message}`);
     }
+  }
+
+  private async lines(id: string, t: ReturnType<Lyrics['track']>, options: { fresh?: boolean; localOnly?: boolean }): Promise<LyricsDoc | null> {
+    const local = await this.local(id, t.path);
+    if (local && !(options.fresh && local.source !== 'file')) return local;
+    if (options.localOnly || !(options.fresh || this.due(id))) return local;
+    return (await this.fromProviders(id, t)) ?? local;
   }
 
   /**
@@ -180,10 +268,11 @@ export class Lyrics {
     if (!running) {
       running = (async () => {
         const t = this.track(id);
-        const local = await this.local(id, t.path);
-        if (local && !(options.fresh && local.source !== 'file')) return local;
-        if (options.localOnly || !(options.fresh || this.due(id))) return local;
-        return (await this.fromProviders(id, t)) ?? local;
+        const doc = await this.lines(id, t, options);
+        if (!doc) return null;
+        // "Look again now" is also for the timing below the line, if the song has none.
+        if (options.fresh && doc.kind !== 'instrumental' && !this.db.get('SELECT 1 FROM lyrics_timing WHERE track_id = ?', id)) await this.askTiming(id);
+        return this.withTiming(id, doc);
       })().finally(() => this.looking.delete(key));
       this.looking.set(key, running);
     }
@@ -202,9 +291,23 @@ export class Lyrics {
       .map((r) => r.id);
   }
 
+  /** Songs with lyrics but no timing below the line, whose next ask is due, for the background task. */
+  pendingTiming(limit: number): string[] {
+    return this.db
+      .all<{ id: string }>(
+        `SELECT t.id FROM lyrics l JOIN tracks t ON t.id = l.track_id
+         LEFT JOIN lyrics_timing g ON g.track_id = t.id LEFT JOIN lyrics_timing_lookups k ON k.track_id = t.id
+         WHERE t.missing_since IS NULL AND l.kind != 'instrumental' AND g.track_id IS NULL AND (k.track_id IS NULL OR k.next_try_at <= ?)
+         ORDER BY k.track_id IS NOT NULL, t.added_at DESC LIMIT ?`,
+        this.now(), limit,
+      )
+      .map((r) => r.id);
+  }
+
   counts() {
-    return this.db.get<{ songs: number; withLyrics: number; instrumental: number }>(
+    return this.db.get<{ songs: number; withLyrics: number; instrumental: number; timed: number }>(
       `SELECT (SELECT COUNT(*) FROM tracks WHERE missing_since IS NULL) AS songs,
+              (SELECT COUNT(*) FROM lyrics_timing) AS timed,
               (SELECT COUNT(*) FROM lyrics WHERE kind != 'instrumental') AS withLyrics,
               (SELECT COUNT(*) FROM lyrics WHERE kind = 'instrumental') AS instrumental`)!;
   }

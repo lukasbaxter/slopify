@@ -155,9 +155,36 @@ export interface PluginTask {
   run(step: (text: string) => void): Promise<string>;
 }
 
-export interface SongWanted { title: string; artist: string; album: string; durationMs: number }
+export interface SongWanted {
+  title: string; artist: string; album: string; durationMs: number;
+  /** The MusicBrainz recording id, when the song's file names one. */
+  recording?: string | null;
+  /** True: the song has its lyrics already. Only an answer with `timing` is of use; a source that has none need not be asked. */
+  timed?: boolean;
+}
 /** Lyrics as text. `synced` is in LRC form ("[00:12.34] line", optionally with <00:12.50> word times). */
-export interface LyricsFound { synced?: string | null; plain?: string | null; instrumental?: boolean }
+export interface LyricsFound {
+  synced?: string | null; plain?: string | null; instrumental?: boolean;
+  /**
+   * The lyrics timed below the line, for a line that fills in as it is sung.
+   * Null: this source times lyrics that way but has not for this song (it is
+   * then not asked again for a while). Left out: it never does.
+   */
+  timing?: LyricsTiming | null;
+}
+/** Times are milliseconds from the start of the song. */
+export interface LyricsTiming {
+  /** True: the source checked the timing against this very recording. */
+  verified: boolean;
+  /** Who made the timing, in a word. */
+  source: string;
+  lines: TimedLine[];
+}
+/** A line and its words in order: what spaces separate, without the spaces. */
+export interface TimedLine { startMs: number; endMs: number; text: string; words: TimedWord[] }
+/** `chars`: every character of the word with its own time, when the source has that. Joined, they are `text`. */
+export interface TimedWord { startMs: number; endMs: number; text: string; chars?: TimedChar[] }
+export interface TimedChar { char: string; startMs: number; endMs: number }
 
 /** A plain-text message. `senderName` is what the server is called, to show beside the from address. */
 export interface MailMessage { to: string; subject: string; text: string; senderName: string }

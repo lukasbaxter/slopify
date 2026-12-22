@@ -96,7 +96,10 @@ version is on `main`.
 - Pictures in sizes: `/art/<id>?size=320` is a square JPEG made on first
   request and kept in the cache folder.
 - Lyrics: a `.lrc` beside the song, the song's own tags, then the lyrics
-  plugin's sources. What is found is saved beside the song.
+  plugin's sources. What is found is saved beside the song. Where a source
+  has the time of every word or character (Mooi, for songs it has listened
+  to), the line fills in as it is sung; that timing is kept in the database,
+  never written into the music folder.
 - Per account: liked songs, saved albums, followed artists, playlists, the
   play log with Home, top songs of each year and listening statistics, and
   settings shared between devices, and Your Library in the person's own

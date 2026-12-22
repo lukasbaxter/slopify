@@ -5,7 +5,7 @@ import { Accounts } from './auth/accounts.ts';
 import { Passkeys } from './auth/passkeys.ts';
 import { Plugins, type FetchLike } from './plugins/plugins.ts';
 import { Pictures } from './library/pictures.ts';
-import { isSynced, parseLrc } from './lyrics/lrc.ts';
+import { fromPlugin } from './lyrics/timing.ts';
 import { Pairing } from './auth/pairing.ts';
 import { Mail } from './mail/mail.ts';
 import { Audit } from './auth/audit.ts';
@@ -108,14 +108,7 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
       ...(options.lyricsProviders ?? []),
       ...plugins.providers('lyrics').map(({ plugin, ask }) => ({
         name: plugin,
-        find: async (song: Parameters<typeof ask>[0]) => {
-          const found = await ask(song);
-          if (!found) return null;
-          if (found.instrumental) return { kind: 'instrumental' as const, lines: [] };
-          const lines = parseLrc(found.synced || found.plain || '').filter((l) => l.text || l.startMs !== null);
-          if (!lines.some((l) => l.text)) return null;
-          return { kind: isSynced(lines) ? ('synced' as const) : ('plain' as const), lines };
-        },
+        find: async (song: Parameters<typeof ask>[0]) => fromPlugin(await ask(song)),
       })),
     ],
     saveToLibrary: config.saveToLibrary,

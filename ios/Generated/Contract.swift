@@ -6,7 +6,7 @@
 //
 // Contract: @slopify/contract 0.2.0-dev, API prefix /api/v1. The contract carries no API version number
 // of its own; GET /capabilities answers with the running server's `apiVersion`.
-// 197 routes, 377 types (336 structs, 28 string enums, 13 unions).
+// 197 routes, 381 types (340 structs, 28 string enums, 13 unions).
 //
 // How the contract is read:
 // - A schema with a name in the contract keeps it (Track, Session). What a route takes and answers is named
@@ -3029,11 +3029,14 @@ public struct Lyrics: Codable, Sendable, Hashable {
     /// "file" (a .lrc beside the song), "tag", or the name of a lyrics provider
     public var source: String
     public var lines: [LyricLine]
+    /// The same words timed below the line, for a line that fills in as it is sung. When present, show its lines in place of `lines`.
+    public var timing: LyricsTiming?
 
-    public init(kind: Kind, source: String, lines: [LyricLine]) {
+    public init(kind: Kind, source: String, lines: [LyricLine], timing: LyricsTiming? = nil) {
         self.kind = kind
         self.source = source
         self.lines = lines
+        self.timing = timing
     }
 
     public enum Kind: OpenStringEnum {
@@ -3062,6 +3065,62 @@ public struct Lyrics: Codable, Sendable, Hashable {
             case .unknown(let value): value
             }
         }
+    }
+}
+
+public struct LyricsTiming: Codable, Sendable, Hashable {
+    /// The source checked this timing against the recording itself
+    public var verified: Bool
+    /// Who made the timing
+    public var source: String
+    public var lines: [TimedLine]
+
+    public init(verified: Bool, source: String, lines: [TimedLine]) {
+        self.verified = verified
+        self.source = source
+        self.lines = lines
+    }
+}
+
+public struct TimedLine: Codable, Sendable, Hashable {
+    public var startMs: Int
+    public var endMs: Int
+    public var text: String
+    /// The words of `text` in order, without the spaces between them. Empty: only the line itself is timed.
+    public var words: [TimedWord]
+
+    public init(startMs: Int, endMs: Int, text: String, words: [TimedWord]) {
+        self.startMs = startMs
+        self.endMs = endMs
+        self.text = text
+        self.words = words
+    }
+}
+
+public struct TimedWord: Codable, Sendable, Hashable {
+    public var startMs: Int
+    public var endMs: Int
+    public var text: String
+    /// Every character of the word with its own time, when the source has that. Joined, they are `text`.
+    public var chars: [TimedChar]?
+
+    public init(startMs: Int, endMs: Int, text: String, chars: [TimedChar]? = nil) {
+        self.startMs = startMs
+        self.endMs = endMs
+        self.text = text
+        self.chars = chars
+    }
+}
+
+public struct TimedChar: Codable, Sendable, Hashable {
+    public var char: String
+    public var startMs: Int
+    public var endMs: Int
+
+    public init(char: String, startMs: Int, endMs: Int) {
+        self.char = char
+        self.startMs = startMs
+        self.endMs = endMs
     }
 }
 

@@ -9,6 +9,7 @@
 //   slopify unblock [address]       list the addresses blocked after failed sign-ins, or let one in again
 //   slopify plugin [id] [show | enable | disable | set <setting> <value>]
 //                                   list the plugins; show one, switch it on or off, change a setting of it
+//   slopify scan <folder>...        read these folders of the library now ("Artist" or "Artist/Album"), without waiting for the nightly scan
 //   slopify openapi                 print the API contract
 import fs from 'node:fs';
 import path from 'node:path';
@@ -116,6 +117,16 @@ async function main(): Promise<number> {
       else console.log(lifted ? `${args[0]} is no longer blocked. The running server notices within a quarter of a minute.` : `${args[0]} was not blocked.`);
       services.db.close();
       return args[0] && !lifted ? 1 : 0;
+    }
+    case 'scan': {
+      if (!args.length) { console.error('Which folders? Give them as they are under the music folder: "Artist" or "Artist/Album".'); return 1; }
+      const missing = args.filter((d) => !fs.existsSync(path.resolve(config.musicDir, d)));
+      if (missing.length) { console.error(`Not in the music folder: ${missing.join(', ')}`); return 1; }
+      const services = createServices(config);
+      const r = await services.scanner.scan({ only: args });
+      console.log(JSON.stringify(r));
+      services.db.close();
+      return 0;
     }
     case 'plugin': {
       const usage = 'Usage: slopify plugin [id] [show | enable | disable | set <setting> <value>]\n' +

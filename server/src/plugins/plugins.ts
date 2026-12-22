@@ -18,7 +18,7 @@ function parseOrder(def: Extract<Setting, { type: 'order' }>, value: unknown): s
   return [...new Set(value.filter((v): v is string => typeof v === 'string' && known.has(v)))];
 }
 const CAPABILITIES: Capability[] = [
-  'lyrics', 'trackCredits', 'albumCover', 'artistPicture', 'artistBackdrop', 'sendMail', 'nextSongs', 'similarSongs', 'songsForWords', 'artistMix',
+  'lyrics', 'trackCredits', 'albumCover', 'artistPicture', 'artistBackdrop', 'sendMail', 'nextSongs', 'similarSongs', 'songsForWords', 'artistMix', 'outputs',
 ];
 const TIMEOUT_MS = 15_000;
 const LONGEST_TIMEOUT_MS = 60_000;
@@ -58,6 +58,7 @@ export class Plugins {
   private readonly loaded = new Map<string, Loaded>();
   private attached: Attached | null = null;
   private lookedAt = 0;
+  private readonly watchers: ((id: string, provides: Provides) => void | Promise<void>)[] = [];
 
   constructor(deps: { db: Db; log: (message: string) => void; version: string; fetch?: FetchLike }) {
     this.db = deps.db;
@@ -98,6 +99,11 @@ export class Plugins {
     if (this.loaded.has(plugin.id)) throw new Error(`there are two plugins called "${plugin.id}"`);
     this.loaded.set(plugin.id, { plugin, builtIn, provides: {}, error: null, serve: null, hasTask: false, timers: [], startedWith: '' });
     await this.start(plugin.id);
+  }
+
+  /** Calls back whenever a plugin has started, stopped or been set up anew, with what it answers now. */
+  watch(watcher: (id: string, provides: Provides) => void | Promise<void>) {
+    this.watchers.push(watcher);
   }
 
   // --- their state -------------------------------------------------------
@@ -147,6 +153,27 @@ export class Plugins {
     }
   }
 
+  /** What a plugin keeps for itself is stored beside its settings, under names no setting has. */
+  private keep(id: string, key: string, value?: string | null): string | null {
+    const state = this.state(id);
+    const name = `kept:${key}`;
+    if (value !== undefined) {
+      const settings = { ...state.settings };
+      if (value === null) delete settings[name];
+      else settings[name] = value;
+      this.db.run(
+        'INSERT INTO plugins (id, enabled, settings) VALUES (?, ?, ?) ON CONFLICT (id) DO UPDATE SET settings = excluded.settings',
+        id, (state.enabled ?? this.loaded.get(id)?.plugin.enabledByDefault === true) ? 1 : 0, JSON.stringify(settings),
+      );
+      // Its own note, not a change of its settings: no reason to start it again.
+      const l = this.loaded.get(id);
+      if (l) l.startedWith = JSON.stringify(this.saved(id) ?? null);
+      return value;
+    }
+    const kept = state.settings[name];
+    return typeof kept === 'string' ? kept : null;
+  }
+
   private host(l: Loaded): Host {
     const plugin = l.plugin;
     const settings = plugin.settings ?? [];
@@ -182,6 +209,7 @@ export class Plugins {
         timer.unref();
         l.timers.push(soon, timer);
       },
+      keep: (key, value) => this.keep(plugin.id, key, value),
       setting: <T extends Value>(key: string) => {
         const def = settings.find((s) => s.key === key);
         if (!def) throw new Error(`Plugin "${plugin.id}" has no setting "${key}"`);
@@ -226,13 +254,13 @@ export class Plugins {
     if (l.hasTask) this.attached?.setTask(id, null);
     l.hasTask = false;
     l.startedWith = JSON.stringify(this.saved(id) ?? null);
-    if (!this.enabled(l)) return;
     try {
-      l.provides = (await l.plugin.setup(this.host(l))) ?? {};
+      if (this.enabled(l)) l.provides = (await l.plugin.setup(this.host(l))) ?? {};
     } catch (err) {
       l.error = (err as Error).message || 'It failed to start';
       this.log(`Plugin "${id}" failed to start: ${l.error}`);
     }
+    for (const watcher of this.watchers) await watcher(id, l.provides);
   }
 
   // --- for the admin -------------------------------------------------------

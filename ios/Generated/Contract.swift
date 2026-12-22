@@ -6,7 +6,7 @@
 //
 // Contract: @slopify/contract 0.2.0-dev, API prefix /api/v1. The contract carries no API version number
 // of its own; GET /capabilities answers with the running server's `apiVersion`.
-// 196 routes, 375 types (334 structs, 28 string enums, 13 unions).
+// 197 routes, 377 types (336 structs, 28 string enums, 13 unions).
 //
 // How the contract is read:
 // - A schema with a name in the contract keeps it (Track, Session). What a route takes and answers is named
@@ -4578,6 +4578,38 @@ public struct DeviceInfo: Codable, Sendable, Hashable, Identifiable {
     }
 }
 
+public struct ConnectedDevice: Codable, Sendable, Hashable, Identifiable {
+    /// Made up by the device once and kept
+    public var id: String
+    public var name: String
+    public var kind: DeviceInfo.Kind
+    /// False for a remote control that makes no sound itself
+    public var canPlay: Bool
+    public var active: Bool
+    /// For a device the server plays on itself (a network speaker): what it is, "Sonos One"
+    public var model: String?
+    /// For such a device: its volume, set with setDeviceVolume. Null: it has none to set.
+    public var volume: Int?
+
+    public init(
+        id: String,
+        name: String,
+        kind: DeviceInfo.Kind,
+        canPlay: Bool,
+        active: Bool,
+        model: String? = nil,
+        volume: Int? = nil
+    ) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.canPlay = canPlay
+        self.active = active
+        self.model = model
+        self.volume = volume
+    }
+}
+
 public struct PlayContext: Codable, Sendable, Hashable {
     public var kind: Kind
     /// For radio: "<seed kind>:<seed id>"
@@ -4736,24 +4768,6 @@ public enum SessionServerMessage: Codable, Sendable, Hashable {
             self.topic = topic
             self.changeId = changeId
         }
-    }
-}
-
-public struct ConnectedDevice: Codable, Sendable, Hashable, Identifiable {
-    /// Made up by the device once and kept
-    public var id: String
-    public var name: String
-    public var kind: DeviceInfo.Kind
-    /// False for a remote control that makes no sound itself
-    public var canPlay: Bool
-    public var active: Bool
-
-    public init(id: String, name: String, kind: DeviceInfo.Kind, canPlay: Bool, active: Bool) {
-        self.id = id
-        self.name = name
-        self.kind = kind
-        self.canPlay = canPlay
-        self.active = active
     }
 }
 
@@ -4943,6 +4957,22 @@ public struct GetSessionQueueResponse: Codable, Sendable, Hashable {
         self.items = items
         self.total = total
         self.index = index
+    }
+}
+
+public struct SetDeviceVolumeParams: Codable, Sendable, Hashable, Identifiable {
+    public var id: String
+
+    public init(id: String) {
+        self.id = id
+    }
+}
+
+public struct SetDeviceVolumeBody: Codable, Sendable, Hashable {
+    public var level: Int
+
+    public init(level: Int) {
+        self.level = level
     }
 }
 
@@ -5259,6 +5289,12 @@ extension Routes {
     /// `GET /session/devices`, signed in
     public static let sessionDevices = Route<NoValue, NoValue, NoValue, [ConnectedDevice]>(
         id: "listSessionDevices", method: .get, path: "/session/devices", access: .user)
+
+    /// Set the volume of a device the server plays on itself (a network speaker)
+    ///
+    /// `POST /session/devices/:id/volume`, signed in
+    public static let setDeviceVolume = Route<SetDeviceVolumeParams, NoValue, SetDeviceVolumeBody, [ConnectedDevice]>(
+        id: "setDeviceVolume", method: .post, path: "/session/devices/:id/volume", access: .user)
 
     /// Play something new: an album, a playlist, an artist, liked songs, the whole library shuffled, or a list of songs
     ///

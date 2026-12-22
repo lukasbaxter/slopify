@@ -29,6 +29,9 @@ import type { Prefs } from '../user/prefs.ts';
 import * as Q from './queue.ts';
 
 export interface DeviceInfo { id: string; name: string; kind: 'web' | 'phone' | 'desktop' | 'tv' | 'speaker' | 'service'; canPlay: boolean }
+/** More about a device the server plays on itself: what it is, and its volume (0 to 100; null: it has none to set). */
+export interface DeviceExtra { model?: string; volume?: number | null }
+export type ListedDevice = DeviceInfo & DeviceExtra & { active: boolean };
 export type Sleep = { at: number } | { afterCurrent: true } | null;
 export interface Context { kind: 'album' | 'playlist' | 'artist' | 'liked' | 'library' | 'tracks' | 'radio'; id: string | null; name: string | null }
 export type ShuffleMode = 'off' | 'on' | 'smart';
@@ -37,7 +40,11 @@ export type Source =
   | { kind: 'liked' | 'library' }
   | { kind: 'radio'; seed: Seed; fresh?: boolean | undefined }
   | { kind: 'tracks'; ids: string[]; name?: string | undefined };
-export interface Report { entryId: string | null; positionMs: number; playing: boolean; controlSeq?: number | undefined }
+export interface Report {
+  entryId: string | null; positionMs: number; playing: boolean; controlSeq?: number | undefined;
+  /** From a device the server plays on itself: its clock was set anew, so every device is told, however small the step. */
+  moved?: boolean | undefined;
+}
 
 /** Songs sent along after the current one. */
 const UP_NEXT = 20;
@@ -90,7 +97,8 @@ interface Live {
   devices: Map<string, Known>;
   goneTimer: NodeJS.Timeout | null;
 }
-export type Listener = (message: { type: 'session'; session: SessionView } | { type: 'devices'; devices: (DeviceInfo & { active: boolean })[] }) => void;
+export type Listener = (message: { type: 'session'; session: SessionView } | { type: 'devices'; devices: ListedDevice[] }) => void;
+interface Shared { info: DeviceInfo; extra: DeviceExtra; open: (userId: string) => Listener; links: Map<string, { close: () => void }> }
 export type SessionView = ReturnType<Sessions['view']>;
 
 export class Sessions {
@@ -108,6 +116,8 @@ export class Sessions {
   /** The latest question put to a plugin, by listener and kind: the answer to an older one is dropped. */
   private readonly asked = new Map<string, number>();
   private questions = 0;
+  /** Devices the server plays on itself (see share). */
+  private readonly shared = new Map<string, Shared>();
 
   constructor(deps: { db: Db; library: Library; likes: Likes; playlists: Playlists; plays: Plays; prefs: Prefs; mixer: Mixer; pickers?: Pickers; now: () => number; random?: Q.Random }) {
     this.pickers = deps.pickers ?? null;
@@ -162,6 +172,7 @@ export class Sessions {
     };
     s.savedEntries = s.queue.entries;
     this.live.set(userId, s);
+    for (const d of this.shared.values()) d.links.set(userId, this.connect(userId, d.info, d.open(userId)));
     return s;
   }
 
@@ -286,17 +297,20 @@ export class Sessions {
     return { items: this.entryDocs(s.queue.entries.slice(offset, offset + limit)), total: s.queue.entries.length, index: s.queue.index };
   }
 
-  devices(userId: string): (DeviceInfo & { active: boolean })[] {
+  devices(userId: string): ListedDevice[] {
     const s = this.of(userId);
     return [...s.devices.values()]
       .filter((d) => this.online(s, d.info.id))
-      .map((d) => ({ ...d.info, active: d.info.id === s.device?.id }))
+      .map((d) => ({ ...d.info, active: d.info.id === s.device?.id, ...this.shared.get(d.info.id)?.extra }))
       .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
   }
 
   // --- devices -------------------------------------------------------------
 
   private seen(userId: string, s: Live, info: DeviceInfo, byRequest: boolean): Known {
+    // No device of an account's own can pass for one the server plays on.
+    const shared = this.shared.get(info.id);
+    if (shared && shared.info !== info) throw badRequest('Another device has that id');
     let d = s.devices.get(info.id);
     const wasOnline = !!this.online(s, info.id);
     const renamed = !!d && (d.info.name !== info.name || d.info.kind !== info.kind || d.info.canPlay !== info.canPlay);
@@ -336,6 +350,32 @@ export class Sessions {
           s.goneTimer = setTimeout(() => this.settle(userId, s), GONE_MS + 1000);
           s.goneTimer.unref();
         }
+      },
+    };
+  }
+
+  /**
+   * A device the server plays on itself (a network speaker, by way of a
+   * plugin): every account has it among its devices. `open` is asked once
+   * per account for what to tell about that account's session, as a device
+   * of its own is told over its connection; what the device plays is said
+   * with `report`. Returns how to change what is shown of it, and how to
+   * take it away again.
+   */
+  share(info: DeviceInfo, extra: DeviceExtra, open: (userId: string) => Listener) {
+    if (this.shared.has(info.id)) throw new Error(`There is a device "${info.id}" already`);
+    const d: Shared = { info, extra, open, links: new Map() };
+    this.shared.set(info.id, d);
+    for (const userId of [...this.live.keys()]) d.links.set(userId, this.connect(userId, info, open(userId)));
+    return {
+      show: (next: DeviceExtra) => {
+        d.extra = next;
+        for (const [userId, s] of this.live) this.tellDevices(userId, s);
+      },
+      withdraw: () => {
+        this.shared.delete(info.id);
+        for (const link of d.links.values()) link.close();
+        d.links.clear();
       },
     };
   }
@@ -439,7 +479,7 @@ export class Sessions {
         }
       }
       const entry = this.current(s)!;
-      if (Math.abs(this.position(s) - r.positionMs) > 1500 || s.playing !== r.playing || entry !== before) material = true;
+      if (Math.abs(this.position(s) - r.positionMs) > 1500 || s.playing !== r.playing || entry !== before || r.moved) material = true;
       s.positionMs = r.positionMs;
       s.playing = r.playing;
       s.at = now;

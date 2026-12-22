@@ -63,6 +63,12 @@ export interface Host {
    */
   fetch(url: string, init?: { method?: string; headers?: Record<string, string>; body?: string; timeoutMs?: number }): Promise<Answer>;
   log(message: string): void;
+  /**
+   * Something the plugin keeps for itself between starts (a pairing key, an
+   * id it made up once). With a value: keeps it; with null: forgets it.
+   * Returns what is kept now.
+   */
+  keep(key: string, value?: string | null): string | null;
   /** Slopify's version. */
   version: string;
   /** The songs and how they were listened to. Reading only: a plugin changes nothing here. */
@@ -207,6 +213,54 @@ export interface ArtistMixWanted extends PickFor {
 }
 /** Song ids, best first. Ones Slopify does not have, or may not pick, are left out by Slopify. */
 export type SongsFound = string[];
+/** A device a plugin plays on for the server: a network speaker, a TV. */
+export interface Output {
+  /** Never changes for the same device, and no other device of the plugin has it. */
+  id: string;
+  name: string;
+  kind: 'speaker' | 'tv';
+  /** What it is, for the list of devices: "Sonos One", "Chromecast". */
+  model: string;
+}
+/**
+ * A song to play on an output. `stream` and `art` are paths on this server,
+ * to put behind its address as the device reaches it. `stream` is the file
+ * itself and carries a ticket in its query; "/mp3" or "/track.<ext>" may be
+ * added to the path before the "?" (see the stream routes).
+ */
+export interface OutputSong { title: string; artist: string; album: string; durationMs: number; mime: string; stream: string; art: string | null }
+/**
+ * What an output is doing. `ended`: the song played to its end. `lost`: the
+ * device went away or something else took it over, and the plugin has let
+ * go of it. `volume` is 0 to 100; null when it cannot be set.
+ */
+export interface OutputState { playing: boolean; positionMs: number; ended?: boolean; lost?: boolean; volume?: number | null }
+/** What the server gives a plugin that has outputs. */
+export interface OutputsHost {
+  /** The devices there are now: the whole list, whenever it changes. */
+  announce(outputs: Output[]): void;
+  /** What a device is doing: when it changes, and every second or so while it plays. */
+  report(id: string, state: OutputState): void;
+  /** The server's address on the home network, when it knows it: "http://192.0.2.10:8096". */
+  readonly address: string | null;
+}
+/**
+ * What the server asks of a plugin's outputs. Each account's play session
+ * can be put on one; the server then says what to play, one song at a time
+ * (the next one when the plugin reports `ended`). A call returns once the
+ * device has taken the command, and throws when it did not.
+ */
+export interface OutputDriver {
+  play(id: string, song: OutputSong, positionMs: number): Promise<void>;
+  pause(id: string): Promise<void>;
+  resume(id: string): Promise<void>;
+  seek(id: string, positionMs: number): Promise<void>;
+  /** The music has moved elsewhere: the device goes quiet. */
+  stop(id: string): Promise<void>;
+  setVolume(id: string, level: number): Promise<void>;
+  /** The plugin is switched off or set up anew, or the server stops. */
+  close(): Promise<void>;
+}
 
 /**
  * What a plugin can answer. Every one is optional. Each returns null for
@@ -242,6 +296,12 @@ export interface Provides {
   /** Songs that fit a description in words: "rainy sunday morning, soft guitar". Slopify has no rules for this one. */
   songsForWords?(wanted: WordsWanted): Promise<SongsFound | null>;
   artistMix?(wanted: ArtistMixWanted): Promise<SongsFound | null>;
+  /**
+   * Devices to play on that the server drives itself. Called once after
+   * setup; the devices the plugin announces show up among every account's
+   * devices, and the music can be moved to them like to any other.
+   */
+  outputs?(server: OutputsHost): OutputDriver | Promise<OutputDriver>;
 }
 
 /** A button on the plugin's page in the admin's settings: "Send a test message", "Check the connection". */

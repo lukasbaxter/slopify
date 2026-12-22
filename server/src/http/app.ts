@@ -58,6 +58,7 @@ import type { Playlists } from '../user/playlists.ts';
 import type { Plays } from '../user/plays.ts';
 import type { Hidden } from '../user/hidden.ts';
 import type { Prefs } from '../user/prefs.ts';
+import type { Outputs } from '../session/outputs.ts';
 import type { Scrobbling } from '../user/scrobbling.ts';
 import type { YourLibrary } from '../user/yourlibrary.ts';
 import { registerYourLibraryRoutes } from './routes/yourlibrary.ts';
@@ -106,6 +107,7 @@ export interface Services {
   yourLibrary: YourLibrary;
   scheduler: Scheduler;
   sessions: Sessions;
+  outputs: Outputs;
   shares: Shares;
   history: History;
   server: ServerInfo;

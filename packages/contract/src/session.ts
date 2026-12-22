@@ -17,6 +17,13 @@ export const DeviceInfo = z
   })
   .meta({ id: 'DeviceInfo' });
 
+/** A device that is connected now, as the list of devices shows it. */
+export const ConnectedDevice = DeviceInfo.extend({
+  active: z.boolean(),
+  model: z.string().optional().describe('For a device the server plays on itself (a network speaker): what it is, "Sonos One"'),
+  volume: z.number().int().min(0).max(100).nullable().optional().describe('For such a device: its volume, set with setDeviceVolume. Null: it has none to set.'),
+}).meta({ id: 'ConnectedDevice' });
+
 export const QueueEntry = z
   .object({
     id: z.string().describe('This place in the queue. A song can be in the queue twice.'),
@@ -110,7 +117,13 @@ export const sessionRoutes = {
     path: '/session/devices',
     access: 'user',
     summary: "The account's devices that are connected now",
-    response: z.array(DeviceInfo.extend({ active: z.boolean() })),
+    response: z.array(ConnectedDevice),
+  }),
+  setDeviceVolume: route({
+    id: 'setDeviceVolume', method: 'POST', path: '/session/devices/:id/volume', access: 'user',
+    summary: 'Set the volume of a device the server plays on itself (a network speaker)',
+    params: z.object({ id: z.string() }), body: z.object({ level: z.number().int().min(0).max(100) }),
+    response: z.array(ConnectedDevice),
   }),
 
   play: route({
@@ -219,7 +232,7 @@ export const ClientMessage = z
 export const ServerMessage = z
   .discriminatedUnion('type', [
     z.object({ type: z.literal('session'), session: Session }).describe('Sent after hello and whenever the session changes'),
-    z.object({ type: z.literal('devices'), devices: z.array(DeviceInfo.extend({ active: z.boolean() })) }),
+    z.object({ type: z.literal('devices'), devices: z.array(ConnectedDevice) }),
     z
       .object({ type: z.literal('change'), topic: z.string(), changeId: z.string().nullable() })
       .describe("Something else of the account's changed (likes, playlists, ...): read it again. changeId is the x-change-id of the request that did it."),

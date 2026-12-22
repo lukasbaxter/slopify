@@ -40,10 +40,23 @@ export function creditParts(db: Db, credit: string): string[] | null {
   return row ? (JSON.parse(row.parts) as string[]) : null;
 }
 
+/** Mixed capitals beat all-small or all-capital; between equals, a fixed order. */
+function betterSpelling(a: string, b: string): boolean {
+  const mixed = (n: string) => (n !== n.toLowerCase() && n !== n.toUpperCase() ? 1 : 0);
+  return mixed(a) !== mixed(b) ? mixed(a) > mixed(b) : a < b;
+}
+
 export function upsertArtist(db: Db, name: string): string {
   const key = nameKey(name);
-  const found = db.get<{ id: string }>('SELECT id FROM artists WHERE name_key = ?', key);
-  if (found) return found.id;
+  const found = db.get<{ id: string; name: string }>('SELECT id, name FROM artists WHERE name_key = ?', key);
+  if (found) {
+    // Files spell the same artist differently ("cardi b", "Cardi B"). Which file is read first
+    // must not decide the name: the better spelling wins, whenever it turns up.
+    if (found.name !== name && betterSpelling(name, found.name)) {
+      db.run('UPDATE artists SET name = ?, sort_name = ? WHERE id = ?', name, sortKey(name), found.id);
+    }
+    return found.id;
+  }
   const id = newId();
   db.run('INSERT INTO artists (id, name, name_key, sort_name) VALUES (?, ?, ?, ?)', id, name, key, sortKey(name));
   return id;

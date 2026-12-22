@@ -5,3 +5,5 @@ data/
 .DS_Store
 .claude/
 dist/
+__pycache__/
+.pytest_cache/

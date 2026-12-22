@@ -1,0 +1,19 @@
+# The brain as a service of its own (see README.md). Copy next to a clone of
+# the Slopify source, or point `context` at its brain folder.
+# .env next to this file (chmod 600): BRAIN_KEY=<openssl rand -hex 32>, the
+# same key as in the Brain plugin's settings in Slopify.
+services:
+  brain:
+    build:
+      context: ./brain
+      args: { GPU: cpu }          # or nvidia, intel, amd
+    restart: unless-stopped
+    ports: ["8097:8097"]
+    environment:
+      BRAIN_KEY: ${BRAIN_KEY}
+      SLOPIFY_URL: http://slopify.example:8096   # as this container reaches Slopify
+    volumes:
+      - ./data:/data
+    # NVIDIA (needs the NVIDIA Container Toolkit):
+    #   deploy: { resources: { reservations: { devices: [{ driver: nvidia, count: all, capabilities: [gpu, utility] }] } } }
+    # Intel Arc:  devices: ["/dev/dri"]

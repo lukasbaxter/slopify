@@ -74,6 +74,13 @@ export interface Host {
   /** The songs and how they were listened to. Reading only: a plugin changes nothing here. */
   library: Library;
   /**
+   * Has Slopify look at folders of the music folder now, for a plugin that
+   * has new music put there. Paths are relative to the music folder
+   * ("Artist"). Returns how many songs were new or
+   * changed; throws when a folder is not there.
+   */
+  scan(folders: string[]): Promise<number>;
+  /**
    * Answers requests that the plugin's own service makes to Slopify, at
    * /api/v1/plugins/<plugin id>/serve/<path>. Only a caller that sends
    * `key` in the header X-Plugin-Key is let in; with an empty key nobody
@@ -340,6 +347,8 @@ export interface Action {
   help?: string;
   /** What to ask for before it runs. */
   input?: Exclude<Setting, { type: 'secret' } | { type: 'order' }>[];
+  /** Can be pressed while the plugin is off: for a check before it starts working. */
+  whileOff?: boolean;
   /** Does it, and returns one line saying what happened. What it throws is shown to the admin as it is. */
   run(host: Host, values: Record<string, Value>, provides: Provides): Promise<string>;
 }

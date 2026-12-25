@@ -44,6 +44,8 @@ interface Loaded {
 /** The rest of the server, as far as plugins use it. Given once everything is put together. */
 export interface Attached {
   library: Library;
+  /** Looks at folders of the music folder now. */
+  scan(folders: string[]): Promise<number>;
   /** Lists a plugin's task with the server's own, or takes it away again (null). */
   setTask(pluginId: string, task: PluginTask | null): void;
 }
@@ -194,6 +196,7 @@ export class Plugins {
       get library() {
         return attached().library;
       },
+      scan: (folders) => attached().scan(folders),
       serve: (key, answer) => {
         l.serve = { key, answer };
       },
@@ -277,7 +280,7 @@ export class Plugins {
       provides: CAPABILITIES.filter((c) => typeof l.provides[c] === 'function'),
       error: l.error,
       actions: (l.plugin.actions ?? []).map((a) => ({
-        id: a.id, label: a.label, ...(a.help && { help: a.help }),
+        id: a.id, label: a.label, ...(a.help && { help: a.help }), whileOff: a.whileOff === true,
         input: (a.input ?? []).map((def) => ({ ...def, value: def.default }) as z.infer<typeof TaskSetting>),
       })),
       settings: (l.plugin.settings ?? []).map((def) =>
@@ -325,7 +328,7 @@ export class Plugins {
     const l = this.loaded.get(id);
     const action = l?.plugin.actions?.find((a) => a.id === actionId);
     if (!l || !action) throw notFound('plugin action');
-    if (!this.enabled(l)) throw badRequest('Switch the plugin on first');
+    if (!this.enabled(l) && !action.whileOff) throw badRequest('Switch the plugin on first');
     const values: Record<string, Value> = {};
     for (const def of action.input ?? []) {
       const value = given[def.key] === undefined || Array.isArray(given[def.key]) ? def.default : parseSetting(def, given[def.key]);

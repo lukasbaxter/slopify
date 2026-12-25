@@ -22,16 +22,25 @@ function PluginAction({ plugin, action, unsaved }: { plugin: Plugin; action: Act
     setSaid(null);
     setSaid(await call(routes.runPluginAction, { params: { id: plugin.id, action: action.id }, body: { values } }));
   });
+  const wait = unsaved ? t('Save the settings first') : !plugin.enabled && !action.whileOff ? t('Switch the plugin on first') : null;
   return (
     <>
+      {action.input.length > 0 && <span><b>{action.label}</b>{action.help && <small style={{ display: 'block', color: 'var(--fg-dim)' }}>{action.help}</small>}</span>}
       {action.input.map((s) => (
-        <SettingField key={s.key} scope={`plugin-${plugin.id}-${action.id}`} s={{ ...s, value: values[s.key] ?? s.value } as typeof s} onSave={(k, v) => setValues((before) => ({ ...before, [k]: v }))} />
+        <SettingField key={s.key} live scope={`plugin-${plugin.id}-${action.id}`} s={{ ...s, value: values[s.key] ?? s.value } as typeof s} onSave={(k, v) => setValues((before) => ({ ...before, [k]: v }))} />
       ))}
       <div className="task-set" style={{ cursor: 'default' }}>
-        <span><b>{action.label}</b>{action.help && <small>{action.help}</small>}</span>
-        <button type="button" className="btn-secondary" style={{ padding: '6px 12px', fontSize: 13, flex: 'none' }} disabled={busy || unsaved} title={unsaved ? t('Save the settings first') : undefined} onClick={press}>{busy ? t('Running…') : action.label}</button>
+        <span>{action.input.length === 0 && <><b>{action.label}</b>{action.help && <small>{action.help}</small>}</>}{wait && <small>{wait}</small>}</span>
+        <button type="button" className="btn-secondary" style={{ padding: '6px 12px', fontSize: 13, flex: 'none' }} disabled={busy || wait !== null} onClick={press}>{busy ? t('Running…') : action.label}</button>
       </div>
-      {said && <div className={`settings-hint ${said.ok ? 'logs-sent' : 'logs-error'}`} style={{ margin: 0 }}>{said.message}</div>}
+      {said && (
+        <div className="settings-hint" style={{ margin: 0 }}>
+          {said.message.split('\n').map((line, i) => (
+            // A list of checks marks each line itself; else the whole answer is good or bad.
+            <div key={i} className={/^[✓!]/.test(line) ? 'logs-sent' : line.startsWith('✗') || !said.ok ? 'logs-error' : 'logs-sent'}>{line}</div>
+          ))}
+        </div>
+      )}
     </>
   );
 }

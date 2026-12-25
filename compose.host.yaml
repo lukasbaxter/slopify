@@ -1,0 +1,13 @@
+# Puts Slopify on the home network itself, which it needs to find and play on
+# speakers and TVs. To use it, in .env:
+#
+#   COMPOSE_FILE=compose.yaml:compose.host.yaml
+#
+# Slopify then listens on SLOPIFY_PORT of this machine directly, and reaches
+# Lidarr and slskd at http://127.0.0.1:<LIDARR_PORT and SLSKD_PORT>: fill those
+# in on the plugin's page. Speakers fetch the music from Slopify, so give it
+# its own address in slopify.env: LAN_URL=http://192.168.1.20:8096
+services:
+  slopify:
+    network_mode: host
+    ports: !reset []

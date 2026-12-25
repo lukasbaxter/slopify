@@ -1,133 +1,128 @@
 # Slopify
 
-Self-hosted music server. One container, your music folder.
+Spotify, but it is your music on your server. One container, pointed at your
+music folder; everyone in the house gets an account with likes, playlists,
+lyrics and mixes. Start a song on your phone and finish it on the speakers.
 
-**This branch is a rebuild from scratch and is not usable yet.** The working
-version is on `main`.
+> **This is the `rebuild` branch**: Slopify written again from scratch. It runs
+> and is used every day, but it still changes, and not everything from the
+> released version is in yet. The released version is on
+> [`main`](https://github.com/lukasbaxter/slopify/tree/main).
 
-## Layout
+## Start
 
-| Folder | What |
+You need Docker and a folder of music. Any folder layout works.
+
+    git clone -b rebuild https://github.com/lukasbaxter/slopify.git
+    cd slopify
+    cp .env.example .env            # fill in MUSIC_PATH, PUID and PGID
+    docker compose up -d --build
+
+Open `http://<this machine>:8096` and sign in as `admin`, with the password
+from `docker compose logs slopify`. The library is scanned by itself.
+
+- **Speakers and TVs:** Slopify has to be on the home network itself. Switch on
+  the `COMPOSE_FILE` line in `.env`; [`compose.host.yaml`](compose.host.yaml)
+  says what else to fill in.
+- **Fetching music:** the same compose file can run Lidarr and slskd (Soulseek).
+  If you want that, follow [the Sounbarr guide](plugins/sounbarr/README.md)
+  instead of the steps above.
+- **Ports, folders, the user it runs as:** all in `.env`. More settings:
+  [below](#settings).
+- **From the old Slopify:** `slopify import-old`, see
+  [Command line](#command-line).
+
+## What it does
+
+**Playing**
+- The original file, or AAC in three qualities, or lossless ALAC. What was
+  converted is kept in a cache with a size limit.
+- One session per person, on every device: see and control what plays
+  anywhere, and move it to another device.
+- Queue with undo, shuffle, smart shuffle, repeat, sleep timer, and the same
+  loudness for every song.
+- Music kept on the device for offline; what you play there is counted later.
+
+**Finding**
+- Search, genres, Daily Mixes, mixes by genre, decade and season, radio from any
+  song, artist, album or playlist, and autoplay when the queue ends. All of it
+  from your own library and listening; nothing is asked outside.
+- Lyrics that follow along, word by word where the timing is known.
+- One page per artist: "A feat. B" is filed under A, and B stays credited.
+
+**Your things**
+- Likes, saved albums, playlists, folders in folders, listening statistics, top
+  songs of each year.
+- Scrobbling to Last.fm and ListenBrainz (or Koito, Maloja). Listening history
+  in and out in the ListenBrainz and Koito formats.
+- Public links to a song, album or playlist, with an end date and optionally a
+  password.
+
+**Running it for others**
+- Invitations, two-step sign-in, passkeys, and quick connect with a code for TVs.
+- Guessing passwords gets an address blocked. An audit log.
+- Every background task in one list, with its schedule and how it last went.
+- The database is backed up every night.
+
+## Plugins
+
+Slopify by itself is the streaming service: your music folder, accounts,
+playback, playlists. It asks no outside service for anything. Everything
+that does (looking up lyrics and pictures, and more to come) is a plugin,
+switched on and set up by an admin in the app.
+
+- The plugins that come with the server are in [`plugins/`](plugins).
+  - `lyrics`: looks up lyrics in LRCLIB and your Mooi server.
+  - `metadata`: finds album covers, artist pictures and backdrops in your
+    Mooi server, MusicBrainz with the Cover Art Archive, Deezer and
+    TheAudioDB.
+  - `sounbarr`: gets the albums your Lidarr wants from Soulseek through your
+    slskd, and has Lidarr file them. Off until you switch it on; how to set
+    it up: [`plugins/sounbarr/README.md`](plugins/sounbarr/README.md).
+  - `speakers`: finds and plays on speakers and TVs in the house.
+  - `smtp`: sends mail through a mailbox you name.
+  - `brain`: picks what plays next, finds songs that sound like a song or
+    like words you type, and can make the Daily Mixes by sound, with a
+    recommender you run in a container of its own ([`brain/`](brain)).
+    Without it Slopify picks by its own rules, as it does whenever the
+    brain is slow or down.
+
+  `lyrics` and `metadata` are on from the start, and you rank the sources
+  each asks. Switch both off and the server talks to nobody.
+- Your own go in the plugins folder of the data directory: one folder
+  each, holding a `plugin.ts` or `plugin.js`. They are read at start.
+- What a plugin is and can do is one short file:
+  [`server/src/plugins/api.ts`](server/src/plugins/api.ts).
+- A plugin runs inside the server with all its rights. Add only ones you trust.
+
+## Command line
+
+In the container: `docker compose exec slopify slopify <command>`.
+
+| Command | |
 |---|---|
-| `packages/contract` | The API contract: every route and every shape that crosses the wire. The server and all clients use this one definition. |
-| `server` | The server |
+| `reset-password [name]` | A new temporary password for an account |
+| `reset-two-step <account>` | Switches two-step sign-in off for someone locked out |
+| `users` | The accounts |
+| `scan <folder>...` | Reads these folders of the library now |
+| `import-m3u <account> <file> [--name N] [--folder "A/B"] [--replace] [--dry-run]` | A playlist file into an account's playlists |
+| `import-old <old slopify.db>` | Accounts, likes, playlists, history and more from the old Slopify. After the first scan; running it again adds nothing twice. |
+| `plugin [id] [show \| enable \| disable \| set <setting> <value>]` | Lists the plugins, shows one, switches it, sets it up. A value of `-` is read from standard input, for keys and passwords. |
+| `unblock [address]` | Lists blocked addresses, or lets one in again |
 
-## The server so far
+## Settings
 
-- Accounts and sign-in.
-- The library: scans the music folder (only ever reads it), keeps artists,
-  albums and tracks, serves them with search and cover art. A moved or
-  retagged file keeps its id.
-- Streaming: the original file with byte ranges, adaptive HLS (AAC 96/160/320
-  and lossless ALAC), a live MP3 encode for speakers, one-file AAC for
-  offline, and downloads. Transcodes are kept in a cache with one size limit.
-- Volume normalisation: every song is measured once (EBU R128); tracks
-  carry their gain, and streams can be encoded with it for players that
-  cannot scale audio themselves.
-- The play session, one per account, owned by the server: the queue (play
-  next, add, remove with undo, move), shuffle, repeat, the sleep timer, which
-  device makes the sound and moving it to another. Devices send what the
-  listener wants and play what the session says; the queue rules exist once,
-  in `server/src/session/queue.ts`. The playing device gets the next songs
-  along with the current one and keeps playing when the server is out of
-  reach. Listening is logged from its reports (plays, and how each song was
-  left). Live over a WebSocket at `/api/v1/session/socket`; its messages are
-  `ClientMessage` and `ServerMessage` in `packages/contract/src/session.ts`.
-- What plays next, picked from the library and the listener's own history
-  alone (who is credited with whom, genre tags, plays, likes): autoplay when
-  the queue runs out, smart shuffle, radio stations around a song, artist,
-  album or playlist, an endless "Shuffle All". Hidden songs are never picked.
-- Public links to a song, an album or a playlist, for people without an
-  account: play in the browser, optionally download (a zip for albums),
-  optional password, an end date always, an optional number of plays.
-- Listening history in and out: import a ListenBrainz export (zip or
-  `.jsonl`) or a Koito export, export in the same formats. Listens of songs
-  the library does not have are kept and become plays when the song arrives,
-  or when you say which song they are.
-- Mixes on Home, the same for a day: a Daily Mix around each artist you
-  play most, a mix per genre and decade, seasonal mixes in their season,
-  "This Is" for your top artists. Browse by genre: every album gets one of
-  twenty broad genres from its songs' tags.
-- "Recommended" under a playlist: songs that go with it and are not in it.
-- Keeping music on a device: per-song versions so an app knows what to
-  download again, plays made offline handed in later (and still scrobbled),
-  an album or playlist as one zip with a playlist file.
-- Moving from the old Slopify: `slopify import-old <old slopify.db>` brings
-  accounts (with their passwords), likes, playlists, listening history,
-  hidden songs, share links and Your Library's order. Run it after the
-  first scan; running it again adds nothing twice.
-- Behind a reverse proxy: name it in `TRUSTED_PROXIES` and the server knows
-  who is really calling. An admin page of facts (`/admin/connection-check`)
-  says whether that is set up right.
-- Guessing passwords gets an address blocked until an admin lifts it
-  (`slopify unblock`); callers who are not signed in may ask only so often.
-- Problem reports from the apps, for the admin to read.
-- The database is backed up every night while the server runs; the newest
-  ten copies are kept (see `server/src/core/backup.ts` for how to restore).
-- Your Library folders can hold folders, five levels deep.
-- A playlist file (.m3u8) into an account's playlists:
-  `slopify import-m3u <account> <file> [--folder "A/B"] [--replace] [--dry-run]`.
-- Two-step sign-in: a code from any authenticator app after the password,
-  with recovery codes. Locked out: an admin turns it off for the account, or
-  `slopify reset-two-step <account>`.
-- Passkeys: sign in with a security key, a phone's fingerprint or face check,
-  or a passkey kept in a password manager (Bitwarden, Vaultwarden, ...), with
-  no password. Needs `PUBLIC_URL` to be the https address people use.
-- With the mail plugin (`smtp`) switched on and pointed at a mailbox: an
-  account may have an address, which signs in like its name does; a
-  forgotten password is replaced with a mailed code; a mailed code signs in.
-  Without it, `slopify reset-password` is the way back in.
-- Quick connect, as in Jellyfin: a new device (a TV, a car) shows six digits,
-  you type them on your phone where you are signed in, and it is in. The
-  other way round works too: a signed-in device shows a code for a new one
-  to type.
-- One artist, one page, one folder. A credit naming several people ("A & B",
-  "A feat. B") is filed under the first, where that artist has releases of
-  their own; the others stay on the songs as contributors. Real groups
-  ("Simon & Garfunkel") stay whole. The "Tidy artist folders" task moves
-  albums out of folders named after several people into the primary artist's
-  folder; it only reports until you switch moving on.
-- Pictures the library lacks: `artist.jpg` and `backdrop.jpg` in an artist's
-  folder are used; what is missing the metadata plugin looks up, and it is
-  saved beside the music (`cover.jpg`, `artist.jpg`, `backdrop.jpg`).
-- Scrobbling to Last.fm and to ListenBrainz (or Koito, Maloja), per account.
-  Plays wait in a queue until the service has taken them; a play is sent
-  once half the song or four minutes were heard.
-- Pictures in sizes: `/art/<id>?size=320` is a square JPEG made on first
-  request and kept in the cache folder.
-- Lyrics: a `.lrc` beside the song, the song's own tags, then the lyrics
-  plugin's sources. What is found is saved beside the song. Where a source
-  has the time of every word or character (Mooi, for songs it has listened
-  to), the line fills in as it is sung; that timing is kept in the database,
-  never written into the music folder.
-- Per account: liked songs, saved albums, followed artists, playlists, the
-  play log with Home, top songs of each year and listening statistics, and
-  settings shared between devices, and Your Library in the person's own
-  order and folders.
-- Scheduled tasks: one list of every background chore, with its schedule
-  (every N hours, daily, weekly, when files change, or off), how it last
-  went, and Run now.
-- Accounts: invitations, profile pictures, household sign-ins for a home
-  controller, an audit log.
-- `slopify reset-password [name]` gives an account a new temporary password
-  without the UI (run it inside the container).
-
-Needs Node 26 or newer and ffmpeg. There is no build step: Node runs the TypeScript
-directly, and SQLite and password hashing are built into Node.
-
-    npm install
-    npm test
-    npm start          # http://localhost:8096/api/v1/health
-
-On a first start with no accounts, an admin is created and its temporary
-password is printed in the log once.
+With Docker, folders, ports and the user are in `.env`. The settings here go in
+a file `slopify.env` beside `compose.yaml`, one `NAME=value` a line; then
+`docker compose up -d`. `PORT`, `DATA_DIR` and `MUSIC_DIR` are set by the compose
+file already.
 
 | Variable | Default | |
 |---|---|---|
 | `PORT` | `8096` | |
 | `HOST` | `0.0.0.0` | |
 | `DATA_DIR` | `./data` | The database and cover art live here |
-| `MUSIC_DIR` | `./music` | The music folder. Read, never written. |
+| `MUSIC_DIR` | `./music` | The music folder. Your songs are never changed; lyrics and pictures that were looked up are saved beside them (`SAVE_TO_LIBRARY`), and the "Tidy artist folders" task moves albums only if you switch that on. |
 | `SCAN_CONCURRENCY` | `4` | Files read at once during a scan |
 | `SAVE_TO_LIBRARY` | `1` | Lyrics that were looked up are also saved beside the music as `.lrc`. Never overwrites. `0`: the library is never written. |
 | `LASTFM_API_KEY`, `LASTFM_API_SECRET` | empty | A Last.fm API account. Both empty: no Last.fm. |
@@ -162,7 +157,26 @@ password is printed in the log once.
 Any setting can be given as a file instead: `ADMIN_PASSWORD_FILE=/run/secrets/admin`
 reads the value from that file. Use it for secrets.
 
-## How a route is made
+## Working on it
+
+| Folder | What |
+|---|---|
+| `packages/contract` | Every route and every shape that crosses the wire, defined once for the server and all clients |
+| `server` | The server |
+| `web` | The browser app |
+| `ios` | The iPhone app (SwiftUI) |
+| `plugins` | The plugins that come with the server |
+| `brain` | The optional recommender, a container of its own |
+
+Without Docker it needs Node 26 or newer and ffmpeg. There is no build step for
+the server: Node runs the TypeScript directly, and SQLite is built into Node.
+
+    npm install
+    npm run check && npm test
+    npm run build      # the web app
+    npm start          # http://localhost:8096
+
+### How a route is made
 
 1. Describe it in `packages/contract/src` (path, who may call it, input, output).
 2. Give it a handler in `server/src/http/routes` with `implement(route, handler)`.
@@ -171,7 +185,7 @@ The server refuses to start if a route in the contract has no handler, and
 the access rule comes from the contract, so neither can be forgotten.
 `npm run openapi` prints the contract as an OpenAPI document.
 
-## The web app
+### The web app
 
 `web/` is the browser app: React and TypeScript, built with Vite into
 `web/dist`, which the server hands out at its own address. The Docker image
@@ -181,34 +195,3 @@ builds it. Working on it:
 
 It calls the server only through the routes in `packages/contract`, so a
 route that changes shape fails the type check here.
-
-## Plugins
-
-Slopify by itself is the streaming service: your music folder, accounts,
-playback, playlists. It asks no outside service for anything. Everything
-that does (looking up lyrics and pictures, and more to come) is a plugin,
-switched on and set up by an admin in the app.
-
-- The plugins that come with the server are in [`plugins/`](plugins).
-  - `lyrics`: looks up lyrics in LRCLIB and your Mooi server.
-  - `metadata`: finds album covers, artist pictures and backdrops in your
-    Mooi server, MusicBrainz with the Cover Art Archive, Deezer and
-    TheAudioDB.
-  - `smtp`: sends mail through a mailbox you name.
-  - `brain`: picks what plays next, finds songs that sound like a song or
-    like words you type, and can make the Daily Mixes by sound, with a
-    recommender you run in a container of its own ([`brain/`](brain)).
-    Without it Slopify picks by its own rules, as it does whenever the
-    brain is slow or down.
-
-  `lyrics` and `metadata` are on from the start, and you rank the sources
-  each asks. Switch both off and the server talks to nobody.
-- Without the app: `slopify plugin` lists them, and
-  `slopify plugin <id> [show | enable | disable | set <setting> <value>]`
-  shows one, switches it and sets it up (inside the container). A value of
-  `-` is read from standard input, for keys and passwords.
-- Your own go in the plugins folder of the data directory: one folder
-  each, holding a `plugin.ts` or `plugin.js`. They are read at start.
-- What a plugin is and can do is one short file:
-  [`server/src/plugins/api.ts`](server/src/plugins/api.ts).
-- A plugin runs inside the server with all its rights. Add only ones you trust.

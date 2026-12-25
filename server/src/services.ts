@@ -1,5 +1,6 @@
 // Puts the parts of the server together. Used by the server itself, the
 // command line and the tests, so all three run the same thing.
+import fs from 'node:fs';
 import path from 'node:path';
 import { Accounts } from './auth/accounts.ts';
 import { Passkeys } from './auth/passkeys.ts';
@@ -131,6 +132,18 @@ export function createServices(config: Config, options: ServiceOptions = {}): Se
   // runs beside the others: it asks a service of its own, it does not walk the disks.
   plugins.attach({
     library: libraryReader({ db, sources, listening: () => sessions.listening() }),
+    async scan(folders) {
+      for (const f of folders) {
+        const full = path.resolve(config.musicDir, f);
+        if (!full.startsWith(config.musicDir + path.sep)) throw new Error(`"${f}" is not a folder inside the music folder`);
+        if (!fs.existsSync(full)) throw new Error(`there is no "${f}" in Slopify's music folder`);
+      }
+      // A scan that is running may have passed these folders already: wait for it, then look.
+      while (scanner.isRunning) await scanner.scan().catch(() => undefined);
+      if (!folders.length) return 0;
+      const r = await scanner.scan({ only: folders });
+      return r.added + r.changed + r.moved;
+    },
     setTask(pluginId, task) {
       scheduler.remove(`plugin-${pluginId}`);
       if (!task) return;

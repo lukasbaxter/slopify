@@ -1,0 +1,122 @@
+# Slopify, and if you want it to fetch music: Lidarr and slskd (Soulseek).
+#
+#   cp .env.example .env        then fill it in
+#   docker compose up -d --build
+#
+# Everything that differs between homes (folders, ports, keys, who the
+# containers run as, speakers on the network) is in .env; this file can stay
+# as it is. Lidarr and
+# slskd only start when .env has COMPOSE_PROFILES=sounbarr. How to set the
+# three up together: plugins/sounbarr/README.md.
+name: slopify
+
+services:
+  slopify:
+    build: .
+    image: slopify:local
+    restart: unless-stopped
+    ports:
+      - "${SLOPIFY_PORT:-8096}:${SLOPIFY_PORT:-8096}"
+    # Slopify's other settings (the table in README.md), if you want any: put
+    # them in a file slopify.env beside this one.
+    env_file:
+      - path: slopify.env
+        required: false
+    environment:
+      PORT: ${SLOPIFY_PORT:-8096}
+      TZ: ${TZ:-Etc/UTC}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+    volumes:
+      - ${DATA_PATH:-./data}/slopify:/data
+      - ${MUSIC_PATH:-./music}:/music
+
+  # Runs once at each start, before Lidarr and slskd, and stops. It says what
+  # is not filled in in .env (`docker compose logs folders`), and gives folders
+  # that are still empty to PUID:PGID: Docker makes missing ones as root, and
+  # the two could not write in them. A folder with anything in it is left alone.
+  folders:
+    image: busybox:1
+    profiles: ["sounbarr"]
+    environment:
+      OWNER: "${PUID:-1000}:${PGID:-1000}"
+      LIDARR_API_KEY: ${LIDARR_API_KEY:-}
+      SLSKD_API_KEY: ${SLSKD_API_KEY:-}
+      SOULSEEK_USER: ${SOULSEEK_USER:-}
+      SOULSEEK_PASSWORD: ${SOULSEEK_PASSWORD:-}
+      SLSKD_WEB_PASSWORD: ${SLSKD_WEB_PASSWORD:-}
+    command:
+      - sh
+      - -c
+      - |
+        bad=0
+        for v in LIDARR_API_KEY SLSKD_API_KEY SOULSEEK_USER SOULSEEK_PASSWORD SLSKD_WEB_PASSWORD; do
+          eval "x=\$$$$v"
+          [ -n "$$x" ] || { echo "Fill in $$v in .env"; bad=1; }
+        done
+        for v in LIDARR_API_KEY SLSKD_API_KEY; do
+          eval "x=\$$$$v"
+          [ -z "$$x" ] || [ "$${#x}" -ge 16 ] || { echo "$$v in .env has to be 16 characters or more"; bad=1; }
+        done
+        [ "$$bad" = 0 ] || exit 1
+        for d in /folders/*; do
+          [ -n "$$(ls -A "$$d")" ] || chown "$$OWNER" "$$d" || echo "Could not give $$d to $$OWNER"
+        done
+    volumes:
+      - ${DATA_PATH:-./data}/lidarr:/folders/lidarr
+      - ${DATA_PATH:-./data}/slskd:/folders/slskd
+      - ${INCOMPLETE_PATH:-${DATA_PATH:-./data}/slskd-incomplete}:/folders/incomplete
+      - ${DOWNLOADS_PATH:-./downloads}:/folders/downloads
+
+  lidarr:
+    image: lscr.io/linuxserver/lidarr:${LIDARR_VERSION:-3.1.6}
+    profiles: ["sounbarr"]
+    restart: unless-stopped
+    depends_on:
+      folders: { condition: service_completed_successfully }
+    ports:
+      - "${LIDARR_PORT:-8686}:8686"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      PUID: ${PUID:-1000}
+      PGID: ${PGID:-1000}
+      LIDARR__AUTH__APIKEY: ${LIDARR_API_KEY:-}
+    volumes:
+      - ${DATA_PATH:-./data}/lidarr:/config
+      # The same folder as Slopify's.
+      - ${MUSIC_PATH:-./music}:/music
+      # The same folder as slskd's.
+      - ${DOWNLOADS_PATH:-./downloads}:/downloads
+
+  slskd:
+    image: slskd/slskd:${SLSKD_VERSION:-0.26.2}
+    profiles: ["sounbarr"]
+    restart: unless-stopped
+    user: "${PUID:-1000}:${PGID:-1000}"
+    depends_on:
+      folders: { condition: service_completed_successfully }
+    ports:
+      - "${SLSKD_PORT:-5030}:5030"
+      # Other people on Soulseek connect to this one. Forward it in your
+      # router (to the same number) for more and faster downloads.
+      - "${SOULSEEK_PORT:-50300}:${SOULSEEK_PORT:-50300}"
+    environment:
+      TZ: ${TZ:-Etc/UTC}
+      SLSKD_API_KEY: ${SLSKD_API_KEY:-}
+      # To sign in to slskd's own page.
+      SLSKD_USERNAME: ${SLSKD_WEB_USER:-slskd}
+      SLSKD_PASSWORD: ${SLSKD_WEB_PASSWORD:-}
+      # Your Soulseek account. A new name makes a new account.
+      SLSKD_SLSK_USERNAME: ${SOULSEEK_USER:-}
+      SLSKD_SLSK_PASSWORD: ${SOULSEEK_PASSWORD:-}
+      SLSKD_SLSK_LISTEN_PORT: ${SOULSEEK_PORT:-50300}
+      SLSKD_DOWNLOADS_DIR: /downloads
+      SLSKD_INCOMPLETE_DIR: /incomplete
+      SLSKD_SHARED_DIR: /share
+    volumes:
+      - ${DATA_PATH:-./data}/slskd:/app
+      - ${DOWNLOADS_PATH:-./downloads}:/downloads
+      - ${INCOMPLETE_PATH:-${DATA_PATH:-./data}/slskd-incomplete}:/incomplete
+      # What others on Soulseek can download from you: SHARE_PATH in .env.
+      # Not set, it is an empty folder and you share nothing.
+      - ${SHARE_PATH:-${DATA_PATH:-./data}/slskd-share}:/share:ro

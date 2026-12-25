@@ -28,7 +28,7 @@ export const Plugin = z
     error: z.string().nullable().describe('Why it could not start, when it could not'),
     settings: z.array(PluginSetting),
     actions: z
-      .array(z.object({ id: z.string(), label: z.string(), help: z.string().optional(), input: z.array(TaskSetting).describe('What to ask for before running it') }))
+      .array(z.object({ id: z.string(), label: z.string(), help: z.string().optional(), whileOff: z.boolean().describe('Works while the plugin is off too'), input: z.array(TaskSetting).describe('What to ask for before running it') }))
       .describe('Buttons for its page: "Send a test message"'),
   })
   .meta({ id: 'Plugin' });

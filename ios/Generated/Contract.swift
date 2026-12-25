@@ -4115,13 +4115,16 @@ public struct Plugin: Codable, Sendable, Hashable, Identifiable {
         public var id: String
         public var label: String
         public var help: String?
+        /// Works while the plugin is off too
+        public var whileOff: Bool
         /// What to ask for before running it
         public var input: [TaskSetting]
 
-        public init(id: String, label: String, help: String? = nil, input: [TaskSetting]) {
+        public init(id: String, label: String, help: String? = nil, whileOff: Bool, input: [TaskSetting]) {
             self.id = id
             self.label = label
             self.help = help
+            self.whileOff = whileOff
             self.input = input
         }
     }
